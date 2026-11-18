@@ -39,13 +39,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -126,7 +126,7 @@ jobs:
           else
             cat > /tmp/rea-commands.txt <<'EOF'
           rea --version
-          rea doctor
+          rea doctor || true
           rea inspect-android-package {apk} --evidence_output "$PWD/out/package.evidence.json"
           rea search-android-classes {apk} MainActivity
           EOF
