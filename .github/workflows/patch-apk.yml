@@ -144,28 +144,28 @@ jobs:
           needle = ".method public static Start(Landroid/content/Context;)V"
           assert needle in src, "Start method not found"
           start_idx = src.index(needle)
-          tail = src[start_idx:]
-          lines = tail.splitlines(keepends=True)
-          out, i = [], 0
-          while i < len(lines):
-              out.append(lines[i])
-              if lines[i].startswith(needle):
-                  i += 1
-                  while i < len(lines) and (lines[i].lstrip().startswith(".") or lines[i].strip() == ""):
-                      out.append(lines[i]); i += 1
-                  m = re.search(r"\.registers (\d+)", "".join(out[-6:]))
-                  assert not (m and int(m.group(1)) < 2), "Start has <2 registers"
-                  for l in LOAD.rstrip("\n").split("\n"):
-                      out.append(l + "\n")
-                  break
+          after_needle = start_idx + len(needle)
+          # find end of leading directives (.registers/.locals/.annotation...)
+          pos = src.index("\n", after_needle) + 1
+          while True:
+              nl = src.index("\n", pos)
+              line = src[pos:nl]
+              if line.strip() == "" or line.lstrip().startswith("."):
+                  pos = nl + 1
               else:
-                  i += 1
-          joined = "".join(out)
-          if CATCH:
-              end_idx = joined.index(".end method", joined.index("boot: pre-original"))
-              joined = joined[:end_idx] + CATCH + joined[end_idx:]
-          src = src[:start_idx] + joined + tail[len(joined):]
-          src = src.replace(needle, DBG_METHOD + needle, 1)
+                  break
+          m = re.search(r"\.registers (\d+)", src[after_needle:pos])
+          assert not (m and int(m.group(1)) < 2), "Start has <2 registers"
+
+          # insert dbg method before Start, LOAD after directives, CATCH before method end
+          # ordered splice: [before] + dbg-method + [header+directives] + LOAD + [original body] + CATCH + [rest]
+          method_end = src.index(".end method", pos)
+          newsrc = (src[:start_idx] + DBG_METHOD + src[start_idx:pos]
+                    + LOAD.rstrip("\n") + "\n"
+                    + src[pos:method_end]
+                    + (CATCH if CATCH else "")
+                    + src[method_end:])
+          src = newsrc
 
           bneedle = ".method public static b(Landroid/content/Context;)V"
           assert bneedle in src
