@@ -1,0 +1,6 @@
+out/
+work/
+results/
+node_modules/
+_reference/
+*.apk

@@ -1,0 +1,166 @@
+name: rea-analysis
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'Direct URL to the APK (release asset or any http(s) URL)'
+        required: false
+        default: ''
+      release_asset:
+        description: 'Filename of an APK attached to the "targets" release in this repo'
+        required: false
+        default: ''
+      apk_path:
+        description: 'Path to the APK inside this repo (e.g. targets/App.apk)'
+        required: false
+        default: ''
+      commands:
+        description: 'One rea CLI command per line; {apk} is replaced by the APK path'
+        required: false
+        default: ''
+      rea_version:
+        description: 'rea-agents npm version/tag (default: latest)'
+        required: false
+        default: 'latest'
+  push:
+    branches: [main]
+    paths: ['targets/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rea-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install rea-agents
+        env:
+          REA_VERSION: ${{ github.event.inputs.rea_version || 'latest' }}
+        run: |
+          set -euo pipefail
+          npm install --global "rea-agents@${REA_VERSION}"
+          rea --version
+          java -version
+          java --list-modules | grep -q jdk.compiler && echo "full JDK: ok"
+          command -v ps >/dev/null && echo "procps: ok"
+
+      - name: Fetch pinned JADX engine jar
+        run: |
+          set -euo pipefail
+          dest="$HOME/.local/share/rea/android"
+          mkdir -p "$dest"
+          cd "$dest"
+          url='https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.7.1/jadx-headless-mcp-0.7.1-all.jar'
+          for i in 1 2 3; do curl -fL --retry 2 -o jadx.jar "$url" && break; echo "retry $i"; sleep 5; done
+          echo '6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75  jadx.jar' | sha256sum -c -
+          mv jadx.jar jadx-headless-mcp-0.7.1-all.jar
+          {
+            echo "REA_JADX_MCP_JAR=$PWD/jadx-headless-mcp-0.7.1-all.jar"
+            echo "REA_JADX_OPERATION_TIMEOUT_MS=600000"
+            echo "REA_JADX_HEAP_MIB=8192"
+          } >> "$GITHUB_ENV"
+
+      - name: Resolve APK
+        env:
+          APK_URL: ${{ github.event.inputs.apk_url }}
+          RELEASE_ASSET: ${{ github.event.inputs.release_asset }}
+          APK_PATH: ${{ github.event.inputs.apk_path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work out
+          APK=''
+          if [ -n "$APK_URL" ]; then
+            echo "Downloading APK from URL"
+            curl -fL --retry 3 -o work/target.apk "$APK_URL"
+            APK="$PWD/work/target.apk"
+          elif [ -n "$RELEASE_ASSET" ]; then
+            echo "Downloading '$RELEASE_ASSET' from release 'targets'"
+            gh release download targets --pattern "$RELEASE_ASSET" -D work
+            APK="$PWD/work/$RELEASE_ASSET"
+          elif [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
+            APK="$PWD/$APK_PATH"
+          else
+            APK=$(ls -t targets/*.apk 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
+            echo "::error::No APK found. Set apk_url / release_asset / apk_path, or commit one under targets/."
+            exit 1
+          fi
+          echo "APK: $APK"
+          ls -lh "$APK"
+          file "$APK" || true
+          sha256sum "$APK" | tee out/apk.sha256
+          echo "APK=$APK" >> "$GITHUB_ENV"
+          {
+            echo "### REA analysis"
+            echo "- APK: \`$APK\`"
+            echo "- SHA-256: \`$(cut -d' ' -f1 out/apk.sha256)\`"
+            echo "- rea: \`$(rea --version 2>/dev/null || echo pending)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare commands
+        env:
+          COMMANDS_INPUT: ${{ github.event.inputs.commands }}
+        run: |
+          set -euo pipefail
+          if [ -n "$COMMANDS_INPUT" ]; then
+            printf '%s\n' "$COMMANDS_INPUT" > /tmp/rea-commands.txt
+          else
+            cat > /tmp/rea-commands.txt <<'EOF'
+          rea --version
+          rea doctor
+          rea inspect-android-package {apk} --evidence_output "$PWD/out/package.evidence.json"
+          rea search-android-classes {apk} MainActivity
+          EOF
+          fi
+          sed 's/^/  /' /tmp/rea-commands.txt
+
+      - name: Run REA commands
+        run: |
+          set -uo pipefail
+          failed=0
+          i=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            if [ -z "${line//[[:space:]]/}" ]; then continue; fi
+            i=$((i+1))
+            cmd="${line//\{apk\}/${APK}}"
+            safe=$(printf '%s' "$line" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)
+            log_file=$(printf 'out/%02d-%s.log' "$i" "$safe")
+            echo "::group::[$i] $cmd"
+            if bash -c "$cmd" 2>&1 | tee "$log_file"; then
+              echo "[ok] command $i"
+            else
+              echo "::error title=REA command $i failed::$cmd (see $log_file)"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done < /tmp/rea-commands.txt
+          exit "$failed"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rea-results
+          path: out/
+          if-no-files-found: warn
+          retention-days: 30
