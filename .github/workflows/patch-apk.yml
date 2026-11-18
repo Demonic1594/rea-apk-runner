@@ -156,19 +156,26 @@ jobs:
           path = cand[0]
           src = open(path).read()
 
+          def body_start(text, from_idx):
+              # skip directives, .param lines and whole .annotation blocks
+              pos = text.index("\n", from_idx) + 1
+              in_ann = 0
+              while True:
+                  nl = text.index("\n", pos)
+                  s = text[pos:nl].strip()
+                  if s.startswith(".annotation"):
+                      in_ann += 1
+                  elif s.startswith(".end annotation"):
+                      in_ann -= 1
+                  elif in_ann == 0 and s != "" and not s.startswith("."):
+                      return pos
+                  pos = nl + 1
+
           needle = ".method public static Start(Landroid/content/Context;)V"
           assert needle in src, "Start method not found"
           start_idx = src.index(needle)
           after_needle = start_idx + len(needle)
-          # find end of leading directives (.registers/.locals/.annotation...)
-          pos = src.index("\n", after_needle) + 1
-          while True:
-              nl = src.index("\n", pos)
-              line = src[pos:nl]
-              if line.strip() == "" or line.lstrip().startswith("."):
-                  pos = nl + 1
-              else:
-                  break
+          pos = body_start(src, after_needle)
           m = re.search(r"\.registers (\d+)", src[after_needle:pos])
           assert not (m and int(m.group(1)) < 2), "Start has <2 registers"
 
@@ -217,15 +224,7 @@ jobs:
                   if " native " in mline:
                       continue  # no body to patch
                   is_static = " static " in mline
-                  after = wsrc.index("\n", m.end()) + 1
-                  pos = after
-                  while True:
-                      nl = wsrc.index("\n", pos)
-                      line = wsrc[pos:nl]
-                      if line.strip() == "" or line.lstrip().startswith("."):
-                          pos = nl + 1
-                      else:
-                          break
+                  pos = body_start(wsrc, m.end())
                   hdr = wsrc[m.start():pos]
                   if ".registers" in hdr:
                       rr = re.search(r"\.registers (\d+)", hdr)
