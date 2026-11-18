@@ -1,0 +1,120 @@
+evidence_id: ev_6b1aa32d06518ff122c3258551da0481541faf0e82504dababd6110a8104c127
+subject:
+  name: target.so
+  digest:
+    sha256: 92805a3efc5b42bd9ebd76d75cfad1096cc5350ed54d511ea5032b30ea819cf7
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/target.so
+  format: elf
+  architecture: arm64
+provider:
+  id: rea-workflow
+  name: REA composed investigation workflow
+  version: "1"
+analysis_profile:
+  provider:
+    id: rea-workflow
+    name: REA composed investigation workflow
+    version: "1"
+  parameters:
+    upstream_analysis_profile:
+      provider:
+        id: ghidra
+        name: Ghidra
+        version: 12.1.4
+      parameters:
+        target_kind: executable
+        target_format: elf
+        architecture: arm64
+        available_architectures[1]: arm64
+        import_mode: ephemeral-source-immutable
+        annotation_policy: atomic-function-entry-metadata-v1
+        byte_search_boundary: contiguous-eligible-initialized-blocks-v1
+        load_image_observations: source-mappings-entry-context-relocation-symbol-v3
+        function_body_evidence: complete-inclusive-ranges-v1
+        function_references: complete-body-and-entry-reference-manager-v3
+        call_relationship_coverage: observed-call-inventory-and-discovery-v7
+        function_dossier_coverage: observed-facets-and-call-relationships-v1
+        native_value_flow_projection: accepted-runtime-budgets-v1
+        value_flow_effect_scope: pcode-load-store-explicit-v1
+        string_inventory_evidence: defined-data-coverage-v1
+        inventory_search_projection: provider-inventory-facts-v1
+        data_type_observations: bit-field-base-and-lookup-v1
+        location_resolution: explicit-address-exact-entry-symbol-first-v3
+        procedure_search: primary-and-exact-entry-symbol-names-v1
+        procedure_file_offset_resolution: address-first-unique-target-source-mapping-v2
+        instruction_flow_evidence: decoded-return-pcode-v1
+        instruction_status: unlisted-and-containing-code-data-v3
+        instruction_references: exact-address-incoming-without-synthetic-entry-v3
+        byte_search_coverage: separate-loaded-overlays-v1
+        function_boundary_observations: ghidra-function-boundary-limitations-v4
+        no_return_repair: returning-imports-decoded-return-v2
+        process_launch: inspected-jvm-launch-support-v1
+        jump_table_evidence: typed-case-default-blocks-v1
+        decompiler_jump_loads: true
+        loader: auto-from-header
+        language_id: auto-from-header
+        compiler_spec_id: auto-default
+        analyzer_preset: ghidra-default
+        function_coordinate_context:
+          kind: native-function-coordinate-context-v1
+          selected_image: null
+          mapping_sha256: 55a7964dc0bcdf067484a281c658e6ca8457a49405e0ea9dbd080366ee4c3198
+      digest: bfd5134cc17245172401ee81de69d3f99e6cb1b8c5add0415bf4ef23162b187e
+    source_limitations: provider-operation-caveats-v1
+    workflow_revision: 5
+  digest: 5e430eab67e4630e31a6ddf7e43b637cebdcd8e0e1ce7368a02f0003d2c31840
+predicate_type: rea.analysis
+operation: binary_overview
+parameters:
+raw_result: null
+normalized_result:
+  document: target-92805a3efc5b.so
+  image_base: 0x100000
+  segments[33]{name,start,end,length,image_base,address_space}:
+    segment_1.1,0x100000,0x100238,568,0x100000,ram
+    .note.android.ident,0x100238,0x1002d0,152,0x100000,ram
+    .note.gnu.build-id,0x1002d0,0x1002f4,36,0x100000,ram
+    .dynsym,0x1002f8,0x1029c8,9936,0x100000,ram
+    .gnu.version,0x1029c8,0x102d04,828,0x100000,ram
+    .gnu.version_r,0x102d04,0x102d64,96,0x100000,ram
+    .gnu.hash,0x102d68,0x103160,1016,0x100000,ram
+    .hash,0x103160,0x103e58,3320,0x100000,ram
+    .dynstr,0x103e58,0x106bfe,11686,0x100000,ram
+    .rela.dyn,0x106c00,0x16b9a0,413088,0x100000,ram
+    .rela.plt,0x16b9a0,0x16d230,6288,0x100000,ram
+    .rodata,0x16d240,0x21f6e4,730276,0x100000,ram
+    .gcc_except_table,0x21f6e4,0x25f298,261044,0x100000,ram
+    .eh_frame_hdr,0x25f298,0x27b4bc,115236,0x100000,ram
+    .eh_frame,0x27b4c0,0x30c434,593780,0x100000,ram
+    .text,0x30c440,0xc55758,9736984,0x100000,ram
+    .stack,0xc55758,0xc55774,28,0x100000,ram
+    .dyncall,0xc55774,0xc5c2f4,27520,0x100000,ram
+    .plt,0xc5c300,0xc5d380,4224,0x100000,ram
+    .data.rel.ro,0xc5e380,0xc85f88,162824,0x100000,ram
+    .fini_array,0xc85f88,0xc85f98,16,0x100000,ram
+    .init_array,0xc85f98,0xc866a0,1800,0x100000,ram
+    .dynamic,0xc866a0,0xc86870,464,0x100000,ram
+    .got,0xc86870,0xc88718,7848,0x100000,ram
+    .got.plt,0xc88718,0xc88f60,2120,0x100000,ram
+    .gnu.plt,0xc89f60,0xc89f65,5,0x100000,ram
+    .data,0xc89f70,0xe8c0b0,2105664,0x100000,ram
+    .adi,0xe8c0b0,0xe8c700,1616,0x100000,ram
+    .bss,0xe8c700,0xea3b48,95304,0x100000,ram
+    EXTERNAL,0xea4000,0xea4840,2112,0x100000,ram
+    .comment,".comment:0x0",".comment:0x494",1172,0x100000,.comment
+    .shstrtab,".shstrtab:0x0",".shstrtab:0x12d",301,0x100000,.shstrtab
+    _elfSectionHeaders,"_elfSectionHeaders:0x0","_elfSectionHeaders:0x7c0",1984,0x100000,_elfSectionHeaders
+  segment_count: 33
+  procedure_count: 15513
+  string_count: 4811
+  inventory_coverage:
+    scope: provider_inventory
+    discovery_coverage: unknown
+confidence: derived
+authority: shipped-artifact
+environment: null
+limitations[8]: Derived by an REA composed workflow.,"Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Cancelling an active Ghidra request terminates its ephemeral database and discards session annotations. The selected target remains open; the next provider query imports the original artifact again.","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Counts use the complete defined-string inventory and the same local/external function inventory as list_strings and list_procedures. They do not establish discovery of undefined strings or unidentified functions.","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Memory-block end addresses are exclusive; segment lengths use those observed address coordinates.","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.","Ghidra (ghidra 12.1.4) read_binary_inventory_summary: The session serves operations only after Ghidra reports default auto-analysis complete; incomplete analysis does not expose partial results."
+relationship_coverage: null
+locations: []
+evidence_links[1]: ev_499f8207520c0bfa3d7a8f83c1d6e98ce3a52c9fdd19a787f267ab14a0b20c26
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/target.so

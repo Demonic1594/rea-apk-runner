@@ -64,6 +64,22 @@ R8/ProGuard builds: add `--mapping-path /abs/path/mapping.txt` (absolute path re
 For slow cold loads (large multidex APKs) the workflow already sets
 `REA_JADX_OPERATION_TIMEOUT_MS=600000` and `REA_JADX_HEAP_MIB=8192`.
 
+## Native analysis (Ghidra)
+
+`ghidra.yml` runs REA's Ghidra provider (12.1.4, pinned by URL+size) on a `.so`
+extracted from the APK. Defaults target the injected `libzstd-jni-1.5.7-6.so`;
+override with `lib_path`. Commands use `{so}` (extracted library) and `{apk}`:
+
+```sh
+gh workflow run rea-ghidra -R Demonic1594/rea-apk-runner \
+  -f lib_path='lib/arm64-v8a/libzstd-jni-1.5.7-6.so' \
+  -f commands='rea decompile {so} 0xc583ac --provider ghidra'
+gh run download -R Demonic1594/rea-apk-runner --name rea-ghidra-results -D g
+```
+
+A 14 MB lib analyzes in a few minutes; a 100 MB+ lib can take the full 120-min
+job budget.
+
 ## Notes
 
 - Private repo; Actions minutes on free tier are ~2,000/month. A default run takes ~2–4 min.

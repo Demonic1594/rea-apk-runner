@@ -29,6 +29,15 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
   `-f release_asset=App.apk`. Repo `targets/` dir works for <50 MB APKs.
 - Evidence bundles land in the artifact under `out/`. Logs per command: `out/NN-*.log`.
 
+## Two workflows
+
+- `analyze.yml` — JADX/Android analysis (`release_asset`/`apk_url`/`commands`, `{apk}` placeholder)
+- `ghidra.yml` — native `.so` via REA's Ghidra provider (`{so}`/`{apk}` placeholders,
+  `lib_path` picks the library inside the APK; Ghidra 12.1.4 pinned by URL+size)
+
+Ghidra addresses seen so far in the injected `libzstd-jni-1.5.7-6.so`:
+URL string `0x17e757`, key routine `FUN_00c583ac`, packed `JNI_OnLoad` `0x8ca184`.
+
 ## On-device REA (no Java needed)
 
 `npm i -g rea-agents` then these run locally: `inspect-apk-signature`,

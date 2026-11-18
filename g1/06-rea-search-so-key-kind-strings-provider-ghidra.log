@@ -1,0 +1,1644 @@
+evidence_id: ev_fa2baa2ebfe12508677ba56c889b1b1aae36d5cc815f719f1202c48d93c5d39b
+subject:
+  name: target.so
+  digest:
+    sha256: 92805a3efc5b42bd9ebd76d75cfad1096cc5350ed54d511ea5032b30ea819cf7
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/target.so
+  format: elf
+  architecture: arm64
+provider:
+  id: ghidra
+  name: Ghidra
+  version: 12.1.4
+analysis_profile:
+  provider:
+    id: ghidra
+    name: Ghidra
+    version: 12.1.4
+  parameters:
+    target_kind: executable
+    target_format: elf
+    architecture: arm64
+    available_architectures[1]: arm64
+    import_mode: ephemeral-source-immutable
+    annotation_policy: atomic-function-entry-metadata-v1
+    byte_search_boundary: contiguous-eligible-initialized-blocks-v1
+    load_image_observations: source-mappings-entry-context-relocation-symbol-v3
+    function_body_evidence: complete-inclusive-ranges-v1
+    function_references: complete-body-and-entry-reference-manager-v3
+    call_relationship_coverage: observed-call-inventory-and-discovery-v7
+    function_dossier_coverage: observed-facets-and-call-relationships-v1
+    native_value_flow_projection: accepted-runtime-budgets-v1
+    value_flow_effect_scope: pcode-load-store-explicit-v1
+    string_inventory_evidence: defined-data-coverage-v1
+    inventory_search_projection: provider-inventory-facts-v1
+    data_type_observations: bit-field-base-and-lookup-v1
+    location_resolution: explicit-address-exact-entry-symbol-first-v3
+    procedure_search: primary-and-exact-entry-symbol-names-v1
+    procedure_file_offset_resolution: address-first-unique-target-source-mapping-v2
+    instruction_flow_evidence: decoded-return-pcode-v1
+    instruction_status: unlisted-and-containing-code-data-v3
+    instruction_references: exact-address-incoming-without-synthetic-entry-v3
+    byte_search_coverage: separate-loaded-overlays-v1
+    function_boundary_observations: ghidra-function-boundary-limitations-v4
+    no_return_repair: returning-imports-decoded-return-v2
+    process_launch: inspected-jvm-launch-support-v1
+    jump_table_evidence: typed-case-default-blocks-v1
+    decompiler_jump_loads: true
+    loader: auto-from-header
+    language_id: auto-from-header
+    compiler_spec_id: auto-default
+    analyzer_preset: ghidra-default
+    function_coordinate_context:
+      kind: native-function-coordinate-context-v1
+      selected_image: null
+      mapping_sha256: 55a7964dc0bcdf067484a281c658e6ca8457a49405e0ea9dbd080366ee4c3198
+  digest: bfd5134cc17245172401ee81de69d3f99e6cb1b8c5add0415bf4ef23162b187e
+predicate_type: rea.analysis
+operation: search_strings
+parameters:
+  pattern: key
+  mode: literal
+  case_sensitive: false
+raw_result[131]:
+  - address: 0x106a2c
+    value: pthread_key_delete
+    string:
+      encoding: UTF-8
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x106b31
+    value: pthread_key_create
+    string:
+      encoding: UTF-8
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x171020
+    value: Keypad5
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x17159d
+    value: keyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 9
+  - address: 0x1716da
+    value: psk key callback error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x17185d
+    value: Setting Subject Key Identifier error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x1718c7
+    value: Required key not set
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x171e3d
+    value: "Expected `type` keyword after `extern`, but got %s instead"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 59
+  - address: 0x17223a
+    value: Keypad2
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x172764
+    value: pbeWithSHA1And3-KeyTripleDES-CBC
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 33
+  - address: 0x172ba9
+    value: SSLKEYLOGFILE
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x173b96
+    value: ASN no Authority Key Identifier found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 44
+  - address: 0x173db2
+    value: "TF_SignerBase: this algorithm does not support message recovery or the key is too short"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 88
+  - address: 0x174547
+    value: KeypadAdd
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 10
+  - address: 0x1748e0
+    value: anyExtendedKeyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 20
+  - address: 0x1749ec
+    value: Bad ECC Peer Key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x174ca0
+    value: " is not a valid derived key length"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x1752f7
+    value: "Sec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==\r\n"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 46
+  - address: 0x1753b8
+    value: Keypad6
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1753c0
+    value: Keypad9
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1753cf
+    value: "[io] %s: Key \"%s\" %s\n"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x17590f
+    value: Wrong key size for Falcon.
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x175a70
+    value: "Sec-WebSocket-Key:"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x1766fd
+    value: id-ecPublicKey
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x176996
+    value: "\n-----END PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x17775d
+    value: DH Check Public Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 28
+  - address: 0x1785af
+    value: Setting Authority Key Identifier error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x178644
+    value: "-----BEGIN PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x1794b1
+    value: dhKeyAgreement
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x179564
+    value: Bad user session ticket key callback Size Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x179d85
+    value: KeypadMultiply
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x17a4b1
+    value: ECC key too small
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 18
+  - address: 0x17a7bc
+    value: " for this key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17acfa
+    value: KeypadEnter
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 12
+  - address: 0x17b1a5
+    value: ProcessBufferPrivateKey
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x17b255
+    value: bad index to key rounds
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x17b335
+    value: Invalid use of private only ECC key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x17c4c3
+    value: ECC Make Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x17c4d8
+    value: Key Use digitalSignature not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x17c8b0
+    value: unable to set private key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x17ce73
+    value: Keypad3
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x17e1ac
+    value: "ASN key init error, invalid input"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 34
+  - address: 0x17e233
+    value: ASN no Subject Key Identifier found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 42
+  - address: 0x17e25d
+    value: Unsupported key wrap algorithm error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x17ef8f
+    value: need the private key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x17f844
+    value: KeyValuePairs
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17f8c7
+    value: KeypadDecimal
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17f8d5
+    value: KeypadDivide
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 13
+  - address: 0x17fe13
+    value: RSA Key Pair-Wise Consistency check fail
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 41
+  - address: 0x1809f4
+    value: X509v3 Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x180b6d
+    value: "ECC ASN1 bad key data, invalid input"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x180ba6
+    value: Thread Storage Key Create error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x180cb6
+    value: "SSL: failed retrieving public key from server certificate"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 58
+  - address: 0x180d20
+    value: setting key and IV
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x180dbd
+    value: " for this public key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x180f0f
+    value: invalid key to 'next'
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x18190e
+    value: Private key decode error (EVP)
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x1819b9
+    value: ASN no Key Usage found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x1819d6
+    value: Extended Key Usage value error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x181bea
+    value: key is set
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 11
+  - address: 0x18220a
+    value: KeypadSubtract
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x1828aa
+    value: Ext Key Use server/client auth not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 45
+  - address: 0x182a22
+    value: Key no longer usable for operation
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x182ae9
+    value: " public key hash: sha256//%s"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x182b65
+    value: "peer entry %zu key recovered: %s"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 33
+  - address: 0x182f11
+    value: this %s does not have a key named '%s'
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x183346
+    value: "map::at:  key not found"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x183d13
+    value: key values mismatch
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 20
+  - address: 0x183ee6
+    value: ": this key is too short to encrypt any messages"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x184ca6
+    value: ECC Export Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x184dbb
+    value: KeyUpdate
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 10
+  - address: 0x184e80
+    value: "Invalid OCSP Responder, missing specific key usage extensions"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 62
+  - address: 0x185bc7
+    value: X509v3 Subject Key Identifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x185c13
+    value: Key Use keyEncipherment not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 38
+  - address: 0x185c39
+    value: DH key too small Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x185d98
+    value: ECC private key is not valid error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x185dbb
+    value: SRP bad key values error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 25
+  - address: 0x185dd4
+    value: ML-KEM priv key's stored hash doesn't match encoded pub key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 60
+  - address: 0x186d6d
+    value: RSA key too small
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 18
+  - address: 0x186d7f
+    value: Error importing client cert or key from callback
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 49
+  - address: 0x186e0a
+    value: FIPS Mode HMAC Minimum Key or Salt Length error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x187665
+    value: Keypad8
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x187c09
+    value: can't decode peer key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x187e1c
+    value: "TF_SignerBase: the recoverable message part is too long for the given key and algorithm"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 88
+  - address: 0x187e74
+    value: "PK_Signer: key too short for this signature scheme"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 51
+  - address: 0x1893b5
+    value: Keypad4
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1893bd
+    value: Keypad7
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1893c5
+    value: KeypadEqual
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 12
+  - address: 0x18970d
+    value: SSL public key does not match pinned public key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x1899a6
+    value: The Key Share data contains a group which is invalid
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 53
+  - address: 0x189aaa
+    value: Setting Cert Public Key error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x189d0e
+    value: KeySize
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x18a9b6
+    value: authorityKeyIdentifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x18ac6e
+    value: "Key size error, either too small or large"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 42
+  - address: 0x18ac98
+    value: Unable to find a prime for RSA key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x18ad81
+    value: "SSL: public key does not match pinned public key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 49
+  - address: 0x18b752
+    value: SSL peer certificate or SSH remote key was not OK
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 50
+  - address: 0x18ba6a
+    value: Decrypted AES key wrap IV does not match expected
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 50
+  - address: 0x18bf2a
+    value: "Expected `with` keyword before listing properties of the external type, but got %s instead"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 91
+  - address: 0x18c69c
+    value: X509v3 Extended Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x18c748
+    value: Key share extension did not contain a valid named group
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 56
+  - address: 0x18c780
+    value: Wrong key size for Dilithium.
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x18c87e
+    value: "ASN sig error, unsupported key type"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x18ca2d
+    value: " is not a valid key length"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x18ca88
+    value: "GeneratableCryptoMaterial: this object does not support key/parameter generation"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 81
+  - address: 0x18d7dd
+    value: Any Extended Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x18d9b2
+    value: Key Usage value error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x18e52a
+    value: X509v3 Authority Key Identifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x18edb9
+    value: Only constants keys 'use' and 'reason' are allowed for @deprecated attribute
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 77
+  - address: 0x18f52e
+    value: subjectKeyIdentifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x18f5af
+    value: need peer's key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 16
+  - address: 0x18f6dd
+    value: DH Check Private Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x18f6fa
+    value: "Cannot export private key, locked"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 34
+  - address: 0x1905f7
+    value: extendedKeyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x207dbe
+    value: "-----BEGIN EC PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x207ddd
+    value: "-----END EC PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x207e34
+    value: "-----BEGIN RSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x207e54
+    value: "-----END RSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x207e72
+    value: "-----BEGIN PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x207e8d
+    value: "-----END PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 25
+  - address: 0x207ea6
+    value: "-----BEGIN RSA PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x207ec5
+    value: "-----END RSA PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x207ee2
+    value: "-----BEGIN PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 28
+  - address: 0x207efe
+    value: "-----END PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x207f18
+    value: "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 38
+  - address: 0x207f3e
+    value: "-----END ENCRYPTED PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x207ff4
+    value: "-----BEGIN DSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x208014
+    value: "-----END DSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x208032
+    value: PRIVATE KEY-----
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x20893c
+    value: key expansion
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x2166bc
+    value: "assertion failed: self.function.successor_blocks(source).count() == 1no entry found for keyassertion failed: then_changed && else_changedassertion failed: self.function.unconditional_edge(node).is_some()assertion failed: then_edge.target() == headercapacity overflowassertion failed: <Ix as IndexType>::max().index() == !0 || NodeIndex::end() != node_idxlocalsNilBooleanNumberStringVectorBecause the root is initialized to dominate itself, and is the first node in every path, there must exist a predecessor to this node that also has a dominatorUnconditionalThenElseprefixobject_localindexthen_blockelse_blockRefNotNegateLengthvalueargumentsMutexparametersis_variadicres_localsgeneratorstatemethodRcLocalcounterlimitinitialassertion failed: <Ix as IndexType>::max().index() == !0 || EdgeIndex::end() != edge_idxCommentAssignIfLabelNumForInitNumForNextNumericForGenericForInitGenericForNextGenericForBreakCloseSetListBlockWhileconditionblockRepeatAddSubMulDivModPowConcatEqualNotEqualLessThanOrEqualGreaterThanOrEqualLessThanGreaterThanAndOrIDivLocalGlobalMethodCallLiteralIndexUnaryBinaryClosureSelectrightoperationByAddressReturnvaluesVarArgTable @ FilterMap{recursion limit reached}?`fmt::Error`s should be impossible without a `fmt::Formatter`> , Cunsafe \" -fn() + : punycode{}.llvm.0[]::::{closure:#<>& *const ; (,"
+    string:
+      encoding: US-ASCII
+      termination: missing
+      byte_length: 1319
+normalized_result[131]:
+  - address: 0x106a2c
+    value: pthread_key_delete
+    string:
+      encoding: UTF-8
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x106b31
+    value: pthread_key_create
+    string:
+      encoding: UTF-8
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x171020
+    value: Keypad5
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x17159d
+    value: keyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 9
+  - address: 0x1716da
+    value: psk key callback error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x17185d
+    value: Setting Subject Key Identifier error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x1718c7
+    value: Required key not set
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x171e3d
+    value: "Expected `type` keyword after `extern`, but got %s instead"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 59
+  - address: 0x17223a
+    value: Keypad2
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x172764
+    value: pbeWithSHA1And3-KeyTripleDES-CBC
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 33
+  - address: 0x172ba9
+    value: SSLKEYLOGFILE
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x173b96
+    value: ASN no Authority Key Identifier found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 44
+  - address: 0x173db2
+    value: "TF_SignerBase: this algorithm does not support message recovery or the key is too short"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 88
+  - address: 0x174547
+    value: KeypadAdd
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 10
+  - address: 0x1748e0
+    value: anyExtendedKeyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 20
+  - address: 0x1749ec
+    value: Bad ECC Peer Key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x174ca0
+    value: " is not a valid derived key length"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x1752f7
+    value: "Sec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==\r\n"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 46
+  - address: 0x1753b8
+    value: Keypad6
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1753c0
+    value: Keypad9
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1753cf
+    value: "[io] %s: Key \"%s\" %s\n"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x17590f
+    value: Wrong key size for Falcon.
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x175a70
+    value: "Sec-WebSocket-Key:"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x1766fd
+    value: id-ecPublicKey
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x176996
+    value: "\n-----END PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x17775d
+    value: DH Check Public Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 28
+  - address: 0x1785af
+    value: Setting Authority Key Identifier error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x178644
+    value: "-----BEGIN PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x1794b1
+    value: dhKeyAgreement
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x179564
+    value: Bad user session ticket key callback Size Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x179d85
+    value: KeypadMultiply
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x17a4b1
+    value: ECC key too small
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 18
+  - address: 0x17a7bc
+    value: " for this key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17acfa
+    value: KeypadEnter
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 12
+  - address: 0x17b1a5
+    value: ProcessBufferPrivateKey
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x17b255
+    value: bad index to key rounds
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x17b335
+    value: Invalid use of private only ECC key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x17c4c3
+    value: ECC Make Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x17c4d8
+    value: Key Use digitalSignature not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x17c8b0
+    value: unable to set private key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x17ce73
+    value: Keypad3
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x17e1ac
+    value: "ASN key init error, invalid input"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 34
+  - address: 0x17e233
+    value: ASN no Subject Key Identifier found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 42
+  - address: 0x17e25d
+    value: Unsupported key wrap algorithm error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x17ef8f
+    value: need the private key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x17f844
+    value: KeyValuePairs
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17f8c7
+    value: KeypadDecimal
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x17f8d5
+    value: KeypadDivide
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 13
+  - address: 0x17fe13
+    value: RSA Key Pair-Wise Consistency check fail
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 41
+  - address: 0x1809f4
+    value: X509v3 Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x180b6d
+    value: "ECC ASN1 bad key data, invalid input"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 37
+  - address: 0x180ba6
+    value: Thread Storage Key Create error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x180cb6
+    value: "SSL: failed retrieving public key from server certificate"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 58
+  - address: 0x180d20
+    value: setting key and IV
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 19
+  - address: 0x180dbd
+    value: " for this public key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x180f0f
+    value: invalid key to 'next'
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x18190e
+    value: Private key decode error (EVP)
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x1819b9
+    value: ASN no Key Usage found error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x1819d6
+    value: Extended Key Usage value error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x181bea
+    value: key is set
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 11
+  - address: 0x18220a
+    value: KeypadSubtract
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 15
+  - address: 0x1828aa
+    value: Ext Key Use server/client auth not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 45
+  - address: 0x182a22
+    value: Key no longer usable for operation
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x182ae9
+    value: " public key hash: sha256//%s"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x182b65
+    value: "peer entry %zu key recovered: %s"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 33
+  - address: 0x182f11
+    value: this %s does not have a key named '%s'
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 39
+  - address: 0x183346
+    value: "map::at:  key not found"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 24
+  - address: 0x183d13
+    value: key values mismatch
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 20
+  - address: 0x183ee6
+    value: ": this key is too short to encrypt any messages"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x184ca6
+    value: ECC Export Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x184dbb
+    value: KeyUpdate
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 10
+  - address: 0x184e80
+    value: "Invalid OCSP Responder, missing specific key usage extensions"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 62
+  - address: 0x185bc7
+    value: X509v3 Subject Key Identifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x185c13
+    value: Key Use keyEncipherment not set Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 38
+  - address: 0x185c39
+    value: DH key too small Error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x185d98
+    value: ECC private key is not valid error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x185dbb
+    value: SRP bad key values error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 25
+  - address: 0x185dd4
+    value: ML-KEM priv key's stored hash doesn't match encoded pub key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 60
+  - address: 0x186d6d
+    value: RSA key too small
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 18
+  - address: 0x186d7f
+    value: Error importing client cert or key from callback
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 49
+  - address: 0x186e0a
+    value: FIPS Mode HMAC Minimum Key or Salt Length error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x187665
+    value: Keypad8
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x187c09
+    value: can't decode peer key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x187e1c
+    value: "TF_SignerBase: the recoverable message part is too long for the given key and algorithm"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 88
+  - address: 0x187e74
+    value: "PK_Signer: key too short for this signature scheme"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 51
+  - address: 0x1893b5
+    value: Keypad4
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1893bd
+    value: Keypad7
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x1893c5
+    value: KeypadEqual
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 12
+  - address: 0x18970d
+    value: SSL public key does not match pinned public key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 48
+  - address: 0x1899a6
+    value: The Key Share data contains a group which is invalid
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 53
+  - address: 0x189aaa
+    value: Setting Cert Public Key error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x189d0e
+    value: KeySize
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 8
+  - address: 0x18a9b6
+    value: authorityKeyIdentifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x18ac6e
+    value: "Key size error, either too small or large"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 42
+  - address: 0x18ac98
+    value: Unable to find a prime for RSA key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 35
+  - address: 0x18ad81
+    value: "SSL: public key does not match pinned public key"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 49
+  - address: 0x18b752
+    value: SSL peer certificate or SSH remote key was not OK
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 50
+  - address: 0x18ba6a
+    value: Decrypted AES key wrap IV does not match expected
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 50
+  - address: 0x18bf2a
+    value: "Expected `with` keyword before listing properties of the external type, but got %s instead"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 91
+  - address: 0x18c69c
+    value: X509v3 Extended Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x18c748
+    value: Key share extension did not contain a valid named group
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 56
+  - address: 0x18c780
+    value: Wrong key size for Dilithium.
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x18c87e
+    value: "ASN sig error, unsupported key type"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x18ca2d
+    value: " is not a valid key length"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x18ca88
+    value: "GeneratableCryptoMaterial: this object does not support key/parameter generation"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 81
+  - address: 0x18d7dd
+    value: Any Extended Key Usage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 23
+  - address: 0x18d9b2
+    value: Key Usage value error
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 22
+  - address: 0x18e52a
+    value: X509v3 Authority Key Identifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x18edb9
+    value: Only constants keys 'use' and 'reason' are allowed for @deprecated attribute
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 77
+  - address: 0x18f52e
+    value: subjectKeyIdentifier
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 21
+  - address: 0x18f5af
+    value: need peer's key
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 16
+  - address: 0x18f6dd
+    value: DH Check Private Key failure
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x18f6fa
+    value: "Cannot export private key, locked"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 34
+  - address: 0x1905f7
+    value: extendedKeyUsage
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x207dbe
+    value: "-----BEGIN EC PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x207ddd
+    value: "-----END EC PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x207e34
+    value: "-----BEGIN RSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x207e54
+    value: "-----END RSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x207e72
+    value: "-----BEGIN PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 27
+  - address: 0x207e8d
+    value: "-----END PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 25
+  - address: 0x207ea6
+    value: "-----BEGIN RSA PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 31
+  - address: 0x207ec5
+    value: "-----END RSA PUBLIC KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 29
+  - address: 0x207ee2
+    value: "-----BEGIN PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 28
+  - address: 0x207efe
+    value: "-----END PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 26
+  - address: 0x207f18
+    value: "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 38
+  - address: 0x207f3e
+    value: "-----END ENCRYPTED PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 36
+  - address: 0x207ff4
+    value: "-----BEGIN DSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 32
+  - address: 0x208014
+    value: "-----END DSA PRIVATE KEY-----"
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 30
+  - address: 0x208032
+    value: PRIVATE KEY-----
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 17
+  - address: 0x20893c
+    value: key expansion
+    string:
+      encoding: US-ASCII
+      termination: present_or_not_required
+      byte_length: 14
+  - address: 0x2166bc
+    value: "assertion failed: self.function.successor_blocks(source).count() == 1no entry found for keyassertion failed: then_changed && else_changedassertion failed: self.function.unconditional_edge(node).is_some()assertion failed: then_edge.target() == headercapacity overflowassertion failed: <Ix as IndexType>::max().index() == !0 || NodeIndex::end() != node_idxlocalsNilBooleanNumberStringVectorBecause the root is initialized to dominate itself, and is the first node in every path, there must exist a predecessor to this node that also has a dominatorUnconditionalThenElseprefixobject_localindexthen_blockelse_blockRefNotNegateLengthvalueargumentsMutexparametersis_variadicres_localsgeneratorstatemethodRcLocalcounterlimitinitialassertion failed: <Ix as IndexType>::max().index() == !0 || EdgeIndex::end() != edge_idxCommentAssignIfLabelNumForInitNumForNextNumericForGenericForInitGenericForNextGenericForBreakCloseSetListBlockWhileconditionblockRepeatAddSubMulDivModPowConcatEqualNotEqualLessThanOrEqualGreaterThanOrEqualLessThanGreaterThanAndOrIDivLocalGlobalMethodCallLiteralIndexUnaryBinaryClosureSelectrightoperationByAddressReturnvaluesVarArgTable @ FilterMap{recursion limit reached}?`fmt::Error`s should be impossible without a `fmt::Formatter`> , Cunsafe \" -fn() + : punycode{}.llvm.0[]::::{closure:#<>& *const ; (,"
+    string:
+      encoding: US-ASCII
+      termination: missing
+      byte_length: 1319
+confidence: observed
+authority: shipped-artifact
+environment: null
+limitations[7]: The session serves operations only after Ghidra reports default auto-analysis complete; incomplete analysis does not expose partial results.,"Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).",Cancelling an active Ghidra request terminates its ephemeral database and discards session annotations. The selected target remains open; the next provider query imports the original artifact again.,"Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.","Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.",Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.,"For this case-insensitive literal search, raw_result contains Ghidra's candidate rows before REA's Unicode-aware filtering; normalized_result contains the matches."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/target.so
