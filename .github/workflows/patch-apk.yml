@@ -15,6 +15,10 @@ on:
         description: 'Embed frida-gadget (true/false). false = markers-only diagnostic build'
         required: false
         default: 'true'
+      instrument_webview:
+        description: 'Smali-log key-system methods in AXWebViewController (URLs, redirects, JS). Works with or without gadget'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -72,6 +76,7 @@ jobs:
         env:
           NEW_PACKAGE: ${{ github.event.inputs.new_package || 'com.something.clientdbg' }}
           EMBED_GADGET: ${{ github.event.inputs.embed_gadget || 'true' }}
+          INSTRUMENT_WEBVIEW: ${{ github.event.inputs.instrument_webview || 'true' }}
         run: |
           set -euo pipefail
           python3 - <<'EOF'
@@ -189,6 +194,49 @@ jobs:
           src = src[:bi] + bblock + src[bend:]
           open(path, "w").write(src)
           print("Main.smali: dbg + markers injected")
+
+          if os.environ.get("INSTRUMENT_WEBVIEW", "true") == "true":
+              # log key-system arguments in AXWebViewController (java-bodied methods)
+              targets = {
+                  "openControlledWebView": 1,   # (Activity, String url)
+                  "nativeOnRedirect": 0, "nativeOnPageStarted": 0, "nativeOnPageFinished": 0,
+                  "nativeOnJsMessage": 0, "nativeOnButtonClicked": None, "evalJs": 0,
+                  "getRandomUserAgent": None,
+              }
+              cand = glob.glob("work/dec/smali*/com/axjava/AXWebViewController.smali")
+              assert cand, "AXWebViewController.smali not found"
+              wpath = cand[0]
+              wsrc = open(wpath).read()
+              done = []
+              for name, sidx in targets.items():
+                  pat = re.compile(r"^\.method ((?:public|private|protected|static|final|synchronized|native|abstract|bridge|synthetic|varargs) *)*" + re.escape(name) + r"\(", re.M)
+                  m = re.search(r"\.method [^\n]*\b" + re.escape(name) + r"\(", wsrc)
+                  if not m:
+                      continue
+                  mline = m.group(0)
+                  if " native " in mline:
+                      continue  # no body to patch
+                  is_static = " static " in mline
+                  after = wsrc.index("\n", m.end()) + 1
+                  pos = after
+                  while True:
+                      nl = wsrc.index("\n", pos)
+                      line = wsrc[pos:nl]
+                      if line.strip() == "" or line.lstrip().startswith("."):
+                          pos = nl + 1
+                      else:
+                          break
+                  if sidx is None:
+                      ins = f'    const-string v0, "wv: {name}\\n"\n    invoke-static {{v0}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
+                  else:
+                      preg = f"p{sidx + (0 if is_static else 1)}"
+                      ins = (f'    const-string v0, "wv: {name}"\n'
+                             f'    invoke-static {{v0}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
+                             f'    invoke-static {{{preg}}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n')
+                  wsrc = wsrc[:pos] + ins + wsrc[pos:]
+                  done.append(name)
+              open(wpath, "w").write(wsrc)
+              print("AXWebViewController instrumented:", ", ".join(done))
 
           if embed_gadget:
               libdir = "work/dec/lib/arm64-v8a"
