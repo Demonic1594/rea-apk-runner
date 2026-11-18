@@ -7,6 +7,10 @@ on:
         description: 'APK filename in the "targets" release'
         required: false
         default: 'something_clone.apk'
+      new_package:
+        description: 'Rename manifest package to this (empty = keep com.something.client; rename also rewrites provider authorities + custom permissions)'
+        required: false
+        default: 'com.something.clientdbg'
 
 permissions:
   contents: read
@@ -61,10 +65,22 @@ jobs:
           find work/dec/smali* -name 'Main.smali' -path '*axjava*' | head -3
 
       - name: Patch smali + embed gadget
+        env:
+          NEW_PACKAGE: ${{ github.event.inputs.new_package || 'com.something.clientdbg' }}
         run: |
           set -euo pipefail
           python3 - <<'EOF'
-          import glob, json, shutil, sys
+          import glob, json, os, shutil, re, sys
+          new_pkg = os.environ.get("NEW_PACKAGE", "").strip()
+          if new_pkg:
+              mpath = "work/dec/AndroidManifest.xml"
+              man = open(mpath).read()
+              n = man.count("com.something.client")
+              man2 = man.replace("com.something.client", new_pkg)
+              open(mpath, "w").write(man2)
+              changed = [l.strip() for a, b in zip(man.splitlines(), man2.splitlines()) if a != b]
+              print(f"manifest: {n} occurrences rewritten to {new_pkg}; {len(changed)} lines changed")
+              for c in changed[:20]: print("  ~", c[:150])
           # 1. patch com.axjava.Main.Start to load the gadget first
           cand = [p for p in glob.glob("work/dec/smali*/com/axjava/Main.smali")]
           assert cand, "Main.smali not found"
