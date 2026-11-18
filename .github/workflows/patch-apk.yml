@@ -124,9 +124,10 @@ jobs:
 
           """
 
+          variant = ("gadget" if embed_gadget else "nogadget") + ("+wv" if os.environ.get("INSTRUMENT_WEBVIEW", "true") == "true" else "")
           if embed_gadget:
-              LOAD = """    const-string v0, "boot: Main.Start enter"
-              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+              LOAD = f"""    const-string v0, "boot: Main.Start enter [{variant}]"
+              invoke-static {{v0}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
               const-string v0, "axgadget"
               :try_start_axg
               invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
@@ -146,8 +147,8 @@ jobs:
               goto :goto_axg
           """
           else:
-              LOAD = """    const-string v0, "boot: Main.Start enter (no-gadget build)"
-              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+              LOAD = f"""    const-string v0, "boot: Main.Start enter [{variant}]"
+              invoke-static {{v0}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
           """
               CATCH = ""
 
@@ -199,6 +200,15 @@ jobs:
           bmark = '    const-string v0, "boot: Main.b done"\n    invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
           bblock = bblock[:last_ret] + bmark + bblock[last_ret:]
           src = src[:bi] + bblock + src[bend:]
+
+          # label the native-init wrapper (key check starts under here)
+          inneedle = ".method public static lIIlIIlIIlII(Landroid/app/Activity;)V"
+          if inneedle in src:
+              ii = src.index(inneedle)
+              ipos = body_start(src, ii + len(inneedle))
+              ins = '    const-string v0, "boot: native-init (lIIlIIlIIlII) enter"\n    invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
+              src = src[:ipos] + ins + src[ipos:]
+              print("native-init marker added")
           open(path, "w").write(src)
           print("Main.smali: dbg + markers injected")
 
