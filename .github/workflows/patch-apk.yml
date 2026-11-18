@@ -226,6 +226,23 @@ jobs:
                           pos = nl + 1
                       else:
                           break
+                  hdr = wsrc[m.start():pos]
+                  if ".registers" in hdr:
+                      rr = re.search(r"\.registers (\d+)", hdr)
+                      nv = int(rr.group(1)) + 1
+                      wsrc = wsrc[:m.start()] + hdr.replace(rr.group(0), f".registers {nv}", 1) + wsrc[pos:]
+                      pos = m.start() + len(hdr)
+                  else:
+                      lr = re.search(r"\.locals (\d+)", hdr)
+                      if lr and int(lr.group(1)) == 0:
+                          nv = 1
+                          newhdr = hdr.replace(lr.group(0), ".locals 1", 1)
+                          wsrc = wsrc[:m.start()] + newhdr + wsrc[pos:]
+                          pos = m.start() + len(newhdr)
+                      elif not lr:
+                          newhdr = hdr.rstrip("\n") + "\n    .locals 1\n"
+                          wsrc = wsrc[:m.start()] + newhdr + wsrc[pos:]
+                          pos = m.start() + len(newhdr)
                   if sidx is None:
                       ins = f'    const-string v0, "wv: {name}\\n"\n    invoke-static {{v0}}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
                   else:
@@ -268,6 +285,15 @@ jobs:
           "$BT/apksigner" verify --print-certs work/patched.apk | head -5
           sha256sum work/patched.apk | tee out/patched.apk.sha256
           ls -lh work/patched.apk
+
+      - name: Upload smali (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-smali-debug
+          path: work/dec/smali*/com/axjava/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload patched APK
         uses: actions/upload-artifact@v4
