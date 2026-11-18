@@ -78,7 +78,7 @@ jobs:
               n = man.count("com.something.client")
               man2 = man.replace("com.something.client", new_pkg)
               open(mpath, "w").write(man2)
-              changed = [l.strip() for a, b in zip(man.splitlines(), man2.splitlines()) if a != b]
+              changed = [b.strip() for a, b in zip(man.splitlines(), man2.splitlines()) if a != b]
               print(f"manifest: {n} occurrences rewritten to {new_pkg}; {len(changed)} lines changed")
               for c in changed[:20]: print("  ~", c[:150])
           # 1. patch com.axjava.Main.Start to load the gadget first
