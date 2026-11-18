@@ -1,0 +1,146 @@
+name: patch-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_asset:
+        description: 'APK filename in the "targets" release'
+        required: false
+        default: 'something_clone.apk'
+
+permissions:
+  contents: read
+
+env:
+  GADGET_URL: 'https://github.com/frida/frida/releases/download/17.27.0/frida-gadget-17.27.0-android-arm64.so.xz'
+  GADGET_SHA256: '3e51b1499b6a27bd8fa6e07242edae8e496e5d303afcb3539c9b6490d523a927'
+  APKTOOL_URL: 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar'
+  BUILDTOOLS_URL: 'https://dl.google.com/android/repository/build-tools_r34-linux.zip'
+  GADGET_LIB: 'libaxgadget'
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Fetch APK and tools
+        env:
+          RELEASE_ASSET: ${{ github.event.inputs.release_asset || 'something_clone.apk' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p tools work out
+          gh release download targets --pattern "$RELEASE_ASSET" -D work
+          mv "work/$RELEASE_ASSET" work/app.apk
+          curl -fsSL --retry 3 -o tools/apktool.jar "$APKTOOL_URL"
+          curl -fsSL --retry 3 -o tools/buildtools.zip "$BUILDTOOLS_URL"
+          unzip -q tools/buildtools.zip -d tools/bt
+          bt_dir=$(find tools/bt -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          echo "BT=$PWD/$bt_dir" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 -o work/gadget.so.xz "$GADGET_URL"
+          python3 - <<'EOF'
+          import lzma, hashlib
+          d = lzma.open("work/gadget.so.xz").read()
+          h = hashlib.sha256(d).hexdigest()
+          assert h == "3e51b1499b6a27bd8fa6e07242edae8e496e5d303afcb3539c9b6490d523a927", h
+          open("work/gadget.so", "wb").write(d)
+          print("gadget verified:", h, len(d), "bytes")
+          EOF
+
+      - name: Decode APK
+        run: |
+          set -euo pipefail
+          java -jar tools/apktool.jar d -f -o work/dec work/app.apk
+          find work/dec/smali* -name 'Main.smali' -path '*axjava*' | head -3
+
+      - name: Patch smali + embed gadget
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import glob, json, shutil, sys
+          # 1. patch com.axjava.Main.Start to load the gadget first
+          cand = [p for p in glob.glob("work/dec/smali*/com/axjava/Main.smali")]
+          assert cand, "Main.smali not found"
+          path = cand[0]
+          src = open(path).read()
+          needle = ".method public static Start(Landroid/content/Context;)V"
+          assert needle in src, "Start method not found"
+          lines = src.splitlines(keepends=True)
+          out, i, patched = [], 0, False
+          while i < len(lines):
+              out.append(lines[i])
+              if lines[i].startswith(needle):
+                  i += 1
+                  # skip directives (.registers/.locals/.annotation...) then insert
+                  while i < len(lines) and (lines[i].lstrip().startswith(".") or lines[i].strip() == ""):
+                      out.append(lines[i]); i += 1
+                  # sanity: v0 must exist (static method, .registers includes params)
+                  hdr = "".join(out[-6:])
+                  import re as _re
+                  m = _re.search(r"\.registers (\d+)", hdr)
+                  assert not (m and int(m.group(1)) < 2), "Start has <2 registers; needs manual patch"
+                  out.append('    const-string v0, "axgadget"\n')
+                  out.append('    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n')
+                  patched = True
+              else:
+                  i += 1
+          assert patched
+          open(path, "w").write("".join(out))
+          print("smali patched:", path)
+          # 2. gadget + config into lib/arm64-v8a
+          libdir = "work/dec/lib/arm64-v8a"
+          shutil.copy("work/gadget.so", f"{libdir}/libaxgadget.so")
+          cfg = {
+            "interaction": {
+              "type": "script",
+              "path": "/storage/emulated/0/ArceusXDebug/script.js",
+              "on_change": "reload"
+            }
+          }
+          open(f"{libdir}/libaxgadget.config.so", "w").write(json.dumps(cfg, indent=2))
+          print("gadget embedded with config:", json.dumps(cfg))
+          EOF
+          grep -n 'axgadget' work/dec/smali*/com/axjava/Main.smali
+
+      - name: Build, align, sign
+        run: |
+          set -euo pipefail
+          java -jar tools/apktool.jar b work/dec -o work/patched-unsigned.apk
+          "$BT/zipalign" -f 4 work/patched-unsigned.apk work/patched-aligned.apk
+          if [ -f keys/debug.keystore ]; then
+            echo "using committed keystore"
+          else
+            mkdir -p keys out
+            keytool -genkeypair -keystore keys/debug.keystore -storetype PKCS12 \
+              -alias androiddebugkey -storepass android -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          "$BT/apksigner" sign --ks keys/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --out work/patched.apk work/patched-aligned.apk
+          "$BT/apksigner" verify --print-certs work/patched.apk | head -5
+          sha256sum work/patched.apk | tee out/patched.apk.sha256
+          ls -lh work/patched.apk
+
+      - name: Upload patched APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-apk
+          path: |
+            work/patched.apk
+            out/patched.apk.sha256
+          retention-days: 14
+
+      - name: Upload keystore
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore
+          path: keys/debug.keystore
+          retention-days: 90
