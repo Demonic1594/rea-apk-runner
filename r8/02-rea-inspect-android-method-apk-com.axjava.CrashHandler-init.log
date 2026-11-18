@@ -1,0 +1,97 @@
+evidence_id: ev_6ffc540deecff74a30d60ceff0c8b61b4e64b0a64f8435f70489bc28ad7efebe
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: inspect_android_method
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.CrashHandler
+  method_name: init
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-jQMovx/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[4]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"metadata_scope\":\"parsed_members\",\"max_heap_bytes\":8589934592,\"java_version\":\"21.0.13\",\"available_processors\":2,\"engine_reported_version\":\"0.7.1\"}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-jQMovx/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-jQMovx/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":12365,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.CrashHandler
+      response:
+        content[1]{type,text}:
+          text,"{\"name\":\"CrashHandler\",\"raw_name\":\"com.axjava.CrashHandler\",\"method_count\":3,\"field_count\":1,\"inner_classes\":[\"com.axjava.CrashHandler.AnonymousClass1\"],\"full_name\":\"com.axjava.CrashHandler\",\"methods\":[{\"signature\":\"\\u003cclinit\\u003e(): void\",\"name\":\"\\u003cclinit\\u003e\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"\\u003cclinit\\u003e\",\"dex_descriptor\":\"()V\"},{\"signature\":\"\\u003cinit\\u003e(): void\",\"name\":\"\\u003cinit\\u003e\",\"is_constructor\":true,\"def_pos\":0,\"raw_name\":\"\\u003cinit\\u003e\",\"dex_descriptor\":\"()V\"},{\"signature\":\"init(android.content.Context, boolean): void\",\"name\":\"init\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"init\",\"dex_descriptor\":\"(Landroid/content/Context;Z)V\"}],\"fields\":[{\"def_pos\":0,\"type\":\"java.lang.Thread$UncaughtExceptionHandler\",\"name\":\"DEFAULT_UNCAUGHT_EXCEPTION_HANDLER\",\"raw_name\":\"DEFAULT_UNCAUGHT_EXCEPTION_HANDLER\",\"dex_type\":\"Ljava/lang/Thread$UncaughtExceptionHandler;\"}],\"inner_class_raw_names\":[\"com.axjava.CrashHandler$1\"],\"inner_class_count\":1}"
+        isError: false
+    - operation: get_method_body
+      input:
+        class_name: com.axjava.CrashHandler
+        method_name: init
+        overload_index: 0
+        smali_fallback: true
+      response:
+        content[1]{type,text}:
+          text,"{\"fell_back\":false,\"full_name\":\"com.axjava.CrashHandler.init\",\"overload_index\":0,\"method_name\":\"init\",\"overload_count\":1,\"dex_descriptor\":\"(Landroid/content/Context;Z)V\",\"class_name\":\"com.axjava.CrashHandler\",\"mode\":\"java\",\"body\":\"    public static void init(final Context app, boolean overlayRequired) {\\n        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() { // from class: com.axjava.CrashHandler.1\\n            @Override // java.lang.Thread.UncaughtExceptionHandler\\n            public void uncaughtException(Thread thread, Throwable throwable) {\\n                Log.e(\\\"AppCrash\\\", \\\"Error just lunched \\\");\\n                try {\\n                    tryUncaughtException(thread, throwable);\\n                } catch (Throwable e10) {\\n                    e10.printStackTrace();\\n                    if (CrashHandler.DEFAULT_UNCAUGHT_EXCEPTION_HANDLER !\\u003d null) {\\n                        CrashHandler.DEFAULT_UNCAUGHT_EXCEPTION_HANDLER.uncaughtException(thread, throwable);\\n                    } else {\\n                        System.exit(2);\\n                    }\\n                }\\n            }\\n\\n            private void tryUncaughtException(Thread thread, Throwable throwable) {\\n                String dirName;\\n                Log.e(\\\"AppCrash\\\", \\\"Try saving log\\\");\\n                String time \\u003d new SimpleDateFormat(\\\"yyyy_MM_dd-HH_mm_ss\\\").format(new Date());\\n                String fileName \\u003d \\\"mod_menu_crash_\\\" + time + \\\".txt\\\";\\n                if (Build.VERSION.SDK_INT \\u003e\\u003d 30) {\\n                    dirName \\u003d \\\"/storage/emulated/0/Documents/\\\";\\n                } else {\\n                    dirName \\u003d String.valueOf(app.getExternalFilesDir(null));\\n                }\\n                File crashFile \\u003d new File(dirName, fileName);\\n                String versionName \\u003d EnvironmentCompat.MEDIA_UNKNOWN;\\n                long versionCode \\u003d 0;\\n                try {\\n                    PackageInfo packageInfo \\u003d app.getPackageManager().getPackageInfo(app.getPackageName(), 0);\\n                    versionName \\u003d packageInfo.versionName;\\n                    versionCode \\u003d Build.VERSION.SDK_INT \\u003e\\u003d 28 ? -1L : packageInfo.versionCode;\\n                } catch (PackageManager.NameNotFoundException e10) {\\n                }\\n                StringWriter sw \\u003d new StringWriter();\\n                PrintWriter pw \\u003d new PrintWriter(sw);\\n                throwable.printStackTrace(pw);\\n                String fullStackTrace \\u003d sw.toString();\\n                pw.close();\\n                StringBuilder devInfo \\u003d new StringBuilder();\\n                devInfo.append(\\\"************* Crash Head ****************\\\\n\\\");\\n                devInfo.append(\\\"Time Of Crash      : \\\").append(time).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"Device Manufacturer: \\\").append(Build.MANUFACTURER).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"Device Model       : \\\").append(Build.MODEL).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"Android Version    : \\\").append(Build.VERSION.RELEASE).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"Android SDK        : \\\").append(Build.VERSION.SDK_INT).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"App VersionName    : \\\").append(versionName).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"App VersionCode    : \\\").append(versionCode).append(\\\"\\\\n\\\");\\n                devInfo.append(\\\"************* Crash Head ****************\\\\n\\\");\\n                devInfo.append(\\\"\\\\n\\\").append(fullStackTrace);\\n                String errorLog \\u003d devInfo.toString();\\n                try {\\n                    writeFile(crashFile, errorLog);\\n                } catch (IOException e11) {\\n                }\\n                Toast.makeText(app, \\\"Game has crashed unexpectedly\\\", 1).show();\\n                Toast.makeText(app, \\\"Log saved to: \\\" + String.valueOf(crashFile).replace(\\\"/storage/emulated/0/\\\", \\\"\\\"), 1).show();\\n                Log.e(\\\"AppCrash\\\", \\\"Done\\\");\\n                System.exit(2);\\n            }\\n\\n            private void writeFile(File file, String content) throws IOException {\\n                File parentFile \\u003d file.getParentFile();\\n                if (parentFile !\\u003d null \\u0026\\u0026 !parentFile.exists()) {\\n                    parentFile.mkdirs();\\n                }\\n                file.createNewFile();\\n                FileOutputStream fos \\u003d new FileOutputStream(file);\\n                fos.write(content.getBytes());\\n                try {\\n                    fos.close();\\n                } catch (IOException e10) {\\n                }\\n            }\\n        });\\n    }\",\"markers\":[]}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  class_name: com.axjava.CrashHandler
+  method:
+    name: init
+    reported_signature: "init(android.content.Context, boolean): void"
+    overload_index: 0
+    is_constructor: false
+    dex_descriptor: (Landroid/content/Context;Z)V
+  overload_count: 1
+  representation: java
+  body_status: available
+  fell_back: false
+  markers: []
+  source:
+    status: complete
+    text: "    public static void init(final Context app, boolean overlayRequired) {\n        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() { // from class: com.axjava.CrashHandler.1\n            @Override // java.lang.Thread.UncaughtExceptionHandler\n            public void uncaughtException(Thread thread, Throwable throwable) {\n                Log.e(\"AppCrash\", \"Error just lunched \");\n                try {\n                    tryUncaughtException(thread, throwable);\n                } catch (Throwable e10) {\n                    e10.printStackTrace();\n                    if (CrashHandler.DEFAULT_UNCAUGHT_EXCEPTION_HANDLER != null) {\n                        CrashHandler.DEFAULT_UNCAUGHT_EXCEPTION_HANDLER.uncaughtException(thread, throwable);\n                    } else {\n                        System.exit(2);\n                    }\n                }\n            }\n\n            private void tryUncaughtException(Thread thread, Throwable throwable) {\n                String dirName;\n                Log.e(\"AppCrash\", \"Try saving log\");\n                String time = new SimpleDateFormat(\"yyyy_MM_dd-HH_mm_ss\").format(new Date());\n                String fileName = \"mod_menu_crash_\" + time + \".txt\";\n                if (Build.VERSION.SDK_INT >= 30) {\n                    dirName = \"/storage/emulated/0/Documents/\";\n                } else {\n                    dirName = String.valueOf(app.getExternalFilesDir(null));\n                }\n                File crashFile = new File(dirName, fileName);\n                String versionName = EnvironmentCompat.MEDIA_UNKNOWN;\n                long versionCode = 0;\n                try {\n                    PackageInfo packageInfo = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);\n                    versionName = packageInfo.versionName;\n                    versionCode = Build.VERSION.SDK_INT >= 28 ? -1L : packageInfo.versionCode;\n                } catch (PackageManager.NameNotFoundException e10) {\n                }\n                StringWriter sw = new StringWriter();\n                PrintWriter pw = new PrintWriter(sw);\n                throwable.printStackTrace(pw);\n                String fullStackTrace = sw.toString();\n                pw.close();\n                StringBuilder devInfo = new StringBuilder();\n                devInfo.append(\"************* Crash Head ****************\\n\");\n                devInfo.append(\"Time Of Crash      : \").append(time).append(\"\\n\");\n                devInfo.append(\"Device Manufacturer: \").append(Build.MANUFACTURER).append(\"\\n\");\n                devInfo.append(\"Device Model       : \").append(Build.MODEL).append(\"\\n\");\n                devInfo.append(\"Android Version    : \").append(Build.VERSION.RELEASE).append(\"\\n\");\n                devInfo.append(\"Android SDK        : \").append(Build.VERSION.SDK_INT).append(\"\\n\");\n                devInfo.append(\"App VersionName    : \").append(versionName).append(\"\\n\");\n                devInfo.append(\"App VersionCode    : \").append(versionCode).append(\"\\n\");\n                devInfo.append(\"************* Crash Head ****************\\n\");\n                devInfo.append(\"\\n\").append(fullStackTrace);\n                String errorLog = devInfo.toString();\n                try {\n                    writeFile(crashFile, errorLog);\n                } catch (IOException e11) {\n                }\n                Toast.makeText(app, \"Game has crashed unexpectedly\", 1).show();\n                Toast.makeText(app, \"Log saved to: \" + String.valueOf(crashFile).replace(\"/storage/emulated/0/\", \"\"), 1).show();\n                Log.e(\"AppCrash\", \"Done\");\n                System.exit(2);\n            }\n\n            private void writeFile(File file, String content) throws IOException {\n                File parentFile = file.getParentFile();\n                if (parentFile != null && !parentFile.exists()) {\n                    parentFile.mkdirs();\n                }\n                file.createNewFile();\n                FileOutputStream fos = new FileOutputStream(file);\n                fos.write(content.getBytes());\n                try {\n                    fos.close();\n                } catch (IOException e10) {\n                }\n            }\n        });\n    }"
+    reported_total_bytes: null
+confidence: derived
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

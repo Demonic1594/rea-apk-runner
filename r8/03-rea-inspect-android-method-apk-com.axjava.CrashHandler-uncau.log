@@ -1,0 +1,54 @@
+code: invalid_request
+category: invalid_input
+message: Analysis input is invalid. Check the arguments and try again.
+retryable: false
+remediation:
+  action: "Read the declared input schema or CLI usage for inspect_android_method; if using MCP and the catalog may be stale, call tools/list. Correct the listed fields, then retry. Do not repeat the unchanged call."
+recovery:
+  kind: inspect_input_contract
+  operation: inspect_android_method
+details:
+  operation: inspect_android_method
+  issues[1]:
+    - path[1]: method_name
+      reason: invalid_value
+      message: Method com.axjava.CrashHandler.uncaughtException was not found; inspect_android_class lists available methods.
+  partial_observation:
+    provider_id: jadx
+    operation: inspect_android_method
+    target:
+      selected_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+      path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+      sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+      format: apk
+    provider_facts:
+      jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+      bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+      bridge_name: rea-jadx-bridge
+      bridge_version: "10"
+      server_name: rea-jadx-bridge
+      server_version: "10"
+      engine_version: 0.7.1
+    calls[3]:
+      - operation: rea_jvm_status
+        input:
+        response:
+          content[1]{type,text}:
+            text,"{\"available_processors\":2,\"engine_reported_version\":\"0.7.1\",\"metadata_scope\":\"parsed_members\",\"max_heap_bytes\":8589934592,\"java_version\":\"21.0.13\"}"
+          isError: false
+      - operation: load_apk
+        input:
+          path: /tmp/rea-android-zDtwRG/target.apk
+          threads: 1
+          resources: full
+        response:
+          content[1]{type,text}:
+            text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-zDtwRG/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":12122,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+          isError: false
+      - operation: get_class_summary
+        input:
+          class_name: com.axjava.CrashHandler
+        response:
+          content[1]{type,text}:
+            text,"{\"methods\":[{\"raw_name\":\"\\u003cclinit\\u003e\",\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cclinit\\u003e(): void\",\"name\":\"\\u003cclinit\\u003e\",\"is_constructor\":false,\"def_pos\":0},{\"raw_name\":\"\\u003cinit\\u003e\",\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cinit\\u003e(): void\",\"name\":\"\\u003cinit\\u003e\",\"is_constructor\":true,\"def_pos\":0},{\"raw_name\":\"init\",\"dex_descriptor\":\"(Landroid/content/Context;Z)V\",\"signature\":\"init(android.content.Context, boolean): void\",\"name\":\"init\",\"is_constructor\":false,\"def_pos\":0}],\"fields\":[{\"name\":\"DEFAULT_UNCAUGHT_EXCEPTION_HANDLER\",\"raw_name\":\"DEFAULT_UNCAUGHT_EXCEPTION_HANDLER\",\"dex_type\":\"Ljava/lang/Thread$UncaughtExceptionHandler;\",\"def_pos\":0,\"type\":\"java.lang.Thread$UncaughtExceptionHandler\"}],\"inner_class_raw_names\":[\"com.axjava.CrashHandler$1\"],\"inner_class_count\":1,\"name\":\"CrashHandler\",\"raw_name\":\"com.axjava.CrashHandler\",\"method_count\":3,\"field_count\":1,\"inner_classes\":[\"com.axjava.CrashHandler.AnonymousClass1\"],\"full_name\":\"com.axjava.CrashHandler\"}"
+          isError: false

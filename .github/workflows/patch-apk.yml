@@ -11,6 +11,10 @@ on:
         description: 'Rename manifest package to this (empty = keep com.something.client; rename also rewrites provider authorities + custom permissions)'
         required: false
         default: 'com.something.clientdbg'
+      embed_gadget:
+        description: 'Embed frida-gadget (true/false). false = markers-only diagnostic build'
+        required: false
+        default: 'true'
 
 permissions:
   contents: read
@@ -67,11 +71,13 @@ jobs:
       - name: Patch smali + embed gadget
         env:
           NEW_PACKAGE: ${{ github.event.inputs.new_package || 'com.something.clientdbg' }}
+          EMBED_GADGET: ${{ github.event.inputs.embed_gadget || 'true' }}
         run: |
           set -euo pipefail
           python3 - <<'EOF'
-          import glob, json, os, shutil, re, sys
+          import glob, json, os, re, shutil
           new_pkg = os.environ.get("NEW_PACKAGE", "").strip()
+          embed_gadget = os.environ.get("EMBED_GADGET", "true") == "true"
           if new_pkg:
               mpath = "work/dec/AndroidManifest.xml"
               man = open(mpath).read()
@@ -81,49 +87,109 @@ jobs:
               changed = [b.strip() for a, b in zip(man.splitlines(), man2.splitlines()) if a != b]
               print(f"manifest: {n} occurrences rewritten to {new_pkg}; {len(changed)} lines changed")
               for c in changed[:20]: print("  ~", c[:150])
-          # 1. patch com.axjava.Main.Start to load the gadget first
-          cand = [p for p in glob.glob("work/dec/smali*/com/axjava/Main.smali")]
+
+          DBG_METHOD = """.method public static dbg(Ljava/lang/String;)V
+              .locals 3
+              :try_start_0
+              new-instance v0, Ljava/io/FileWriter;
+              const-string v1, "/storage/emulated/0/ArceusXDebug/boot.log"
+              const/4 v2, 0x1
+              invoke-direct {v0, v1, v2}, Ljava/io/FileWriter;-><init>(Ljava/lang/String;Z)V
+              invoke-virtual {v0, p0}, Ljava/io/FileWriter;->write(Ljava/lang/String;)V
+              const-string v1, "\\n"
+              invoke-virtual {v0, v1}, Ljava/io/FileWriter;->write(Ljava/lang/String;)V
+              invoke-virtual {v0}, Ljava/io/FileWriter;->close()V
+              :try_end_0
+              .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
+              return-void
+              :catch_0
+              move-exception v0
+              return-void
+          .end method
+
+          """
+
+          if embed_gadget:
+              LOAD = """    const-string v0, "boot: Main.Start enter"
+              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+              const-string v0, "axgadget"
+              :try_start_axg
+              invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+              const-string v0, "gadget: loaded ok"
+              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+              :try_end_axg
+              .catch Ljava/lang/Throwable; {:try_start_axg .. :try_end_axg} :catch_axg
+              :goto_axg
+              const-string v0, "boot: pre-original"
+              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+          """
+              CATCH = """    :catch_axg
+              move-exception v0
+              invoke-static {v0}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
+              move-result-object v0
+              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+              goto :goto_axg
+          """
+          else:
+              LOAD = """    const-string v0, "boot: Main.Start enter (no-gadget build)"
+              invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V
+          """
+              CATCH = ""
+
+          cand = glob.glob("work/dec/smali*/com/axjava/Main.smali")
           assert cand, "Main.smali not found"
           path = cand[0]
           src = open(path).read()
+
           needle = ".method public static Start(Landroid/content/Context;)V"
           assert needle in src, "Start method not found"
-          lines = src.splitlines(keepends=True)
-          out, i, patched = [], 0, False
+          start_idx = src.index(needle)
+          tail = src[start_idx:]
+          lines = tail.splitlines(keepends=True)
+          out, i = [], 0
           while i < len(lines):
               out.append(lines[i])
               if lines[i].startswith(needle):
                   i += 1
-                  # skip directives (.registers/.locals/.annotation...) then insert
                   while i < len(lines) and (lines[i].lstrip().startswith(".") or lines[i].strip() == ""):
                       out.append(lines[i]); i += 1
-                  # sanity: v0 must exist (static method, .registers includes params)
-                  hdr = "".join(out[-6:])
-                  import re as _re
-                  m = _re.search(r"\.registers (\d+)", hdr)
-                  assert not (m and int(m.group(1)) < 2), "Start has <2 registers; needs manual patch"
-                  out.append('    const-string v0, "axgadget"\n')
-                  out.append('    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n')
-                  patched = True
+                  m = re.search(r"\.registers (\d+)", "".join(out[-6:]))
+                  assert not (m and int(m.group(1)) < 2), "Start has <2 registers"
+                  for l in LOAD.rstrip("\n").split("\n"):
+                      out.append(l + "\n")
+                  break
               else:
                   i += 1
-          assert patched
-          open(path, "w").write("".join(out))
-          print("smali patched:", path)
-          # 2. gadget + config into lib/arm64-v8a
-          libdir = "work/dec/lib/arm64-v8a"
-          shutil.copy("work/gadget.so", f"{libdir}/libaxgadget.so")
-          cfg = {
-            "interaction": {
-              "type": "script",
-              "path": "/storage/emulated/0/ArceusXDebug/script.js",
-              "on_change": "reload"
-            }
-          }
-          open(f"{libdir}/libaxgadget.config.so", "w").write(json.dumps(cfg, indent=2))
-          print("gadget embedded with config:", json.dumps(cfg))
+          joined = "".join(out)
+          if CATCH:
+              end_idx = joined.index(".end method", joined.index("boot: pre-original"))
+              joined = joined[:end_idx] + CATCH + joined[end_idx:]
+          src = src[:start_idx] + joined + tail[len(joined):]
+          src = src.replace(needle, DBG_METHOD + needle, 1)
+
+          bneedle = ".method public static b(Landroid/content/Context;)V"
+          assert bneedle in src
+          bi = src.index(bneedle)
+          bend = src.index(".end method", bi)
+          bblock = src[bi:bend]
+          last_ret = bblock.rfind("    return-void")
+          assert last_ret != -1, "no return-void in b()"
+          bmark = '    const-string v0, "boot: Main.b done"\n    invoke-static {v0}, Lcom/axjava/Main;->dbg(Ljava/lang/String;)V\n'
+          bblock = bblock[:last_ret] + bmark + bblock[last_ret:]
+          src = src[:bi] + bblock + src[bend:]
+          open(path, "w").write(src)
+          print("Main.smali: dbg + markers injected")
+
+          if embed_gadget:
+              libdir = "work/dec/lib/arm64-v8a"
+              shutil.copy("work/gadget.so", f"{libdir}/libaxgadget.so")
+              cfg = {"interaction": {"type": "script", "path": "/storage/emulated/0/ArceusXDebug/script.js", "on_change": "reload"}}
+              open(f"{libdir}/libaxgadget.config.so", "w").write(json.dumps(cfg, indent=2))
+              print("gadget embedded:", json.dumps(cfg))
+          else:
+              print("diagnostic build: no gadget embedded")
           EOF
-          grep -n 'axgadget' work/dec/smali*/com/axjava/Main.smali
+          grep -n 'axgadget\|dbg(' work/dec/smali*/com/axjava/Main.smali | head -8
 
       - name: Build, align, sign
         run: |
