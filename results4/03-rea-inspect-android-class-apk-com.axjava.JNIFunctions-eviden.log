@@ -1,0 +1,143 @@
+evidence_id: ev_0b308dfe97b7ff5879f56b676594f4c9b60b99596d435958a275422753b25c84
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: inspect_android_class
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.JNIFunctions
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-H1er9A/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[3]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"metadata_scope\":\"parsed_members\",\"max_heap_bytes\":8589934592,\"java_version\":\"21.0.13\",\"available_processors\":2,\"engine_reported_version\":\"0.7.1\"}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-H1er9A/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-H1er9A/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":9685,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.JNIFunctions
+        dex_static_values: true
+      response:
+        content[1]{type,text}:
+          text,"{\"fields\":[{\"dex_type\":\"Lcom/axjava/JNIFunctions;\",\"def_pos\":0,\"type\":\"com.axjava.JNIFunctions\",\"name\":\"INSTANCE\",\"raw_name\":\"INSTANCE\"},{\"dex_type\":\"Ljava/lang/ref/WeakReference;\",\"def_pos\":0,\"type\":\"java.lang.ref.WeakReference\\u003candroid.app.Activity\\u003e\",\"name\":\"activityRef\",\"raw_name\":\"activityRef\"},{\"dex_type\":\"Ljava/util/List;\",\"def_pos\":0,\"type\":\"java.util.List\\u003cjava.lang.String\\u003e\",\"name\":\"clipboardHistory\",\"raw_name\":\"clipboardHistory\"},{\"dex_type\":\"Lcom/axjava/ClipboardService;\",\"def_pos\":0,\"type\":\"com.axjava.ClipboardService\",\"name\":\"clipboardService\",\"raw_name\":\"clipboardService\"},{\"dex_type\":\"Z\",\"def_pos\":0,\"type\":\"boolean\",\"name\":\"isClipboardServiceStarted\",\"raw_name\":\"isClipboardServiceStarted\"},{\"dex_type\":\"Landroid/os/Handler;\",\"def_pos\":0,\"type\":\"android.os.Handler\",\"name\":\"sUiHandler\",\"raw_name\":\"sUiHandler\"},{\"dex_type\":\"Landroid/app/AlertDialog;\",\"def_pos\":0,\"type\":\"android.app.AlertDialog\",\"name\":\"sUpdateDialog\",\"raw_name\":\"sUpdateDialog\"}],\"inner_class_raw_names\":[\"com.axjava.JNIFunctions$a\",\"com.axjava.JNIFunctions$b\",\"com.axjava.JNIFunctions$c\",\"com.axjava.JNIFunctions$d\"],\"inner_class_count\":4,\"name\":\"JNIFunctions\",\"raw_name\":\"com.axjava.JNIFunctions\",\"method_count\":61,\"field_count\":7,\"inner_classes\":[\"com.axjava.JNIFunctions.a\",\"com.axjava.JNIFunctions.b\",\"com.axjava.JNIFunctions.c\",\"com.axjava.JNIFunctions.d\"],\"full_name\":\"com.axjava.JNIFunctions\",\"methods\":[{\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cclinit\\u003e(): void\",\"name\":\"\\u003cclinit\\u003e\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"\\u003cclinit\\u003e\"},{\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cinit\\u003e(): void\",\"name\":\"\\u003cinit\\u003e\",\"is_constructor\":true,\"def_pos\":0,\"raw_name\":\"\\u003cinit\\u003e\"},{\"dex_descriptor\":\"(Landroid/content/Context;ILjava/lang/String;)V\",\"signature\":\"AX_UpdatePopupAndMaybeInstall(android.content.Context, int, java.lang.String): void\",\"name\":\"AX_UpdatePopupAndMaybeInstall\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"AX_UpdatePopupAndMaybeInstall\"},{\"dex_descriptor\":\"()V\",\"signature\":\"AX_attachOverlay(): void\",\"name\":\"AX_attachOverlay\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"AX_attachOverlay\"},{\"dex_descriptor\":\"()I\",\"signature\":\"AX_getGameFocus(): int\",\"name\":\"AX_getGameFocus\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"AX_getGameFocus\"},{\"dex_descriptor\":\"()Ljava/lang/String;\",\"signature\":\"AX_pollOverlayEvent(): java.lang.String\",\"name\":\"AX_pollOverlayEvent\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"AX_pollOverlayEvent\"},{\"dex_descriptor\":\"(Z)Z\",\"signature\":\"AX_setOverlayFocus(boolean): boolean\",\"name\":\"AX_setOverlayFocus\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"AX_setOverlayFocus\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V\",\"signature\":\"File_WriteFile(android.content.Context, java.lang.String, java.lang.String): void\",\"name\":\"File_WriteFile\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_WriteFile\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Z\",\"signature\":\"File_createFolder(android.content.Context, java.lang.String): boolean\",\"name\":\"File_createFolder\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_createFolder\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Z\",\"signature\":\"File_delete(android.content.Context, java.lang.String): boolean\",\"name\":\"File_delete\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_delete\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Z\",\"signature\":\"File_doesFileOrFolderExist(android.content.Context, java.lang.String): boolean\",\"name\":\"File_doesFileOrFolderExist\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_doesFileOrFolderExist\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;\",\"signature\":\"File_getArceusFolder(android.content.Context, java.lang.String): java.lang.String\",\"name\":\"File_getArceusFolder\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_getArceusFolder\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Z\",\"signature\":\"File_isFile(android.content.Context, java.lang.String): boolean\",\"name\":\"File_isFile\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_isFile\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)[Ljava/lang/String;\",\"signature\":\"File_listFiles(android.content.Context, java.lang.String): java.lang.String[]\",\"name\":\"File_listFiles\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_listFiles\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)[Ljava/lang/String;\",\"signature\":\"File_listFiles2(android.content.Context, java.lang.String): java.lang.String[]\",\"name\":\"File_listFiles2\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_listFiles2\"},{\"dex_descriptor\":\"(Landroid/content/Context;)[Ljava/lang/String;\",\"signature\":\"File_readAutoExec(android.content.Context): java.lang.String[]\",\"name\":\"File_readAutoExec\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_readAutoExec\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;\",\"signature\":\"File_readFile(android.content.Context, java.lang.String): java.lang.String\",\"name\":\"File_readFile\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"File_readFile\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/util/HashMap;)Ljava/util/Map;\",\"signature\":\"Http_request(android.content.Context, java.lang.String, java.lang.String, java.util.HashMap\\u003cjava.lang.String, java.lang.String\\u003e): java.util.Map\\u003cjava.lang.String, java.lang.Object\\u003e\",\"name\":\"Http_request\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"Http_request\"},{\"dex_descriptor\":\"(ZIIZI)V\",\"signature\":\"JAVA_Test(boolean, int, int, boolean, int): void\",\"name\":\"JAVA_Test\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"JAVA_Test\"},{\"dex_descriptor\":\"(Landroid/view/MotionEvent;)V\",\"signature\":\"JAVA_Test2(android.view.MotionEvent): void\",\"name\":\"JAVA_Test2\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"JAVA_Test2\"},{\"dex_descriptor\":\"(IFFII)V\",\"signature\":\"ReCallerMouseBtn(int, float, float, int, int): void\",\"name\":\"ReCallerMouseBtn\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"ReCallerMouseBtn\"},{\"dex_descriptor\":\"()Z\",\"signature\":\"SendButton(): boolean\",\"name\":\"SendButton\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"SendButton\"},{\"dex_descriptor\":\"(ZIIZI)V\",\"signature\":\"SendParamsToArceus(boolean, int, int, boolean, int): void\",\"name\":\"SendParamsToArceus\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"SendParamsToArceus\"},{\"dex_descriptor\":\"(IFFI)V\",\"signature\":\"SendParamsToArceusTouch(int, float, float, int): void\",\"name\":\"SendParamsToArceusTouch\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"SendParamsToArceusTouch\"},{\"dex_descriptor\":\"(Landroid/app/Activity;Landroid/content/Intent;)V\",\"signature\":\"a(android.app.Activity, android.content.Intent): void\",\"name\":\"a\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"a\"},{\"dex_descriptor\":\"()Lcom/axjava/ClipboardService;\",\"signature\":\"access$000(): com.axjava.ClipboardService\",\"name\":\"access$000\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"access$000\"},{\"dex_descriptor\":\"(Lcom/axjava/ClipboardService;)Lcom/axjava/ClipboardService;\",\"signature\":\"access$002(com.axjava.ClipboardService): com.axjava.ClipboardService\",\"name\":\"access$002\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"access$002\"},{\"dex_descriptor\":\"(Landroid/content/Context;Landroid/content/Intent;)V\",\"signature\":\"b(android.content.Context, android.content.Intent): void\",\"name\":\"b\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"b\"},{\"dex_descriptor\":\"(Landroid/content/Context;ILjava/lang/String;)V\",\"signature\":\"c(android.content.Context, int, java.lang.String): void\",\"name\":\"c\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"c\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)Z\",\"signature\":\"copyText(android.content.Context, java.lang.String): boolean\",\"name\":\"copyText\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"copyText\"},{\"dex_descriptor\":\"(Ljava/io/File;)V\",\"signature\":\"deleteDirectory(java.io.File): void\",\"name\":\"deleteDirectory\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"deleteDirectory\"},{\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"displayKeyboard(android.content.Context): void\",\"name\":\"displayKeyboard\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"displayKeyboard\"},{\"dex_descriptor\":\"(Landroid/content/Context;Landroid/view/KeyEvent;)Z\",\"signature\":\"ez(android.content.Context, android.view.KeyEvent): boolean\",\"name\":\"ez\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"ez\"},{\"dex_descriptor\":\"(Landroid/content/Context;)Ljava/lang/String;\",\"signature\":\"generate(android.content.Context): java.lang.String\",\"name\":\"generate\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"generate\"},{\"dex_descriptor\":\"()Landroid/app/Activity;\",\"signature\":\"getActivityOrNull(): android.app.Activity\",\"name\":\"getActivityOrNull\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getActivityOrNull\"},{\"dex_descriptor\":\"(Landroid/content/Context;)Ljava/util/Map;\",\"signature\":\"getAllPreferences(android.content.Context): java.util.Map\\u003cjava.lang.String, java.lang.String\\u003e\",\"name\":\"getAllPreferences\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getAllPreferences\"},{\"dex_descriptor\":\"(Landroid/content/Context;)I\",\"signature\":\"getBatteryPercentage(android.content.Context): int\",\"name\":\"getBatteryPercentage\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getBatteryPercentage\"},{\"dex_descriptor\":\"(Landroid/content/Context;)F\",\"signature\":\"getDisplayDensity(android.content.Context): float\",\"name\":\"getDisplayDensity\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getDisplayDensity\"},{\"dex_descriptor\":\"(Landroid/content/Context;)F\",\"signature\":\"getDisplaySize_x(android.content.Context): float\",\"name\":\"getDisplaySize_x\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getDisplaySize_x\"},{\"dex_descriptor\":\"(Landroid/content/Context;)F\",\"signature\":\"getDisplaySize_y(android.content.Context): float\",\"name\":\"getDisplaySize_y\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getDisplaySize_y\"},{\"dex_descriptor\":\"(Landroid/content/Context;)[Ljava/lang/String;\",\"signature\":\"getFileClipboardHistory(android.content.Context): java.lang.String[]\",\"name\":\"getFileClipboardHistory\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getFileClipboardHistory\"},{\"dex_descriptor\":\"()Lcom/axjava/JNIFunctions;\",\"signature\":\"getInstance(): com.axjava.JNIFunctions\",\"name\":\"getInstance\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getInstance\"},{\"dex_descriptor\":\"(Landroid/content/Context;)Ljava/lang/String;\",\"signature\":\"getInternalStorageDirectoryPath(android.content.Context): java.lang.String\",\"name\":\"getInternalStorageDirectoryPath\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getInternalStorageDirectoryPath\"},{\"dex_descriptor\":\"(Landroid/content/Context;)F\",\"signature\":\"getMaxRefreshRate(android.content.Context): float\",\"name\":\"getMaxRefreshRate\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getMaxRefreshRate\"},{\"dex_descriptor\":\"(Landroid/content/Context;)Ljava/lang/String;\",\"signature\":\"getTextClipboard(android.content.Context): java.lang.String\",\"name\":\"getTextClipboard\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getTextClipboard\"},{\"dex_descriptor\":\"(Landroid/content/Context;)I\",\"signature\":\"getWifiSignalStrength(android.content.Context): int\",\"name\":\"getWifiSignalStrength\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"getWifiSignalStrength\"},{\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"handlePasteEvent(android.content.Context): void\",\"name\":\"handlePasteEvent\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"handlePasteEvent\"},{\"dex_descriptor\":\"(Ljava/lang/String;)V\",\"signature\":\"handleTextInput(java.lang.String): void\",\"name\":\"handleTextInput\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"handleTextInput\"},{\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"hideKeyboard(android.content.Context): void\",\"name\":\"hideKeyboard\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"hideKeyboard\"},{\"dex_descriptor\":\"(Landroid/content/Context;)Z\",\"signature\":\"isPermissionGood(android.content.Context): boolean\",\"name\":\"isPermissionGood\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"isPermissionGood\"},{\"dex_descriptor\":\"(Landroid/content/Context;ILjava/lang/String;)V\",\"signature\":\"lambda$AX_UpdatePopupAndMaybeInstall$2(android.content.Context, int, java.lang.String): void\",\"name\":\"lambda$AX_UpdatePopupAndMaybeInstall$2\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"lambda$AX_UpdatePopupAndMaybeInstall$2\"},{\"dex_descriptor\":\"(Landroid/app/Activity;Landroid/content/Intent;)V\",\"signature\":\"lambda$openWebsite$0(android.app.Activity, android.content.Intent): void\",\"name\":\"lambda$openWebsite$0\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"lambda$openWebsite$0\"},{\"dex_descriptor\":\"(Landroid/content/Context;Landroid/content/Intent;)V\",\"signature\":\"lambda$openWebsite$1(android.content.Context, android.content.Intent): void\",\"name\":\"lambda$openWebsite$1\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"lambda$openWebsite$1\"},{\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"loseFocus(android.content.Context): void\",\"name\":\"loseFocus\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"loseFocus\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)V\",\"signature\":\"openURL(android.content.Context, java.lang.String): void\",\"name\":\"openURL\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"openURL\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;)V\",\"signature\":\"openWebsite(android.content.Context, java.lang.String): void\",\"name\":\"openWebsite\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"openWebsite\"},{\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"requestPermission(android.content.Context): void\",\"name\":\"requestPermission\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"requestPermission\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V\",\"signature\":\"savePreference(android.content.Context, java.lang.String, java.lang.String): void\",\"name\":\"savePreference\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"savePreference\"},{\"dex_descriptor\":\"(Landroid/app/Activity;)V\",\"signature\":\"setActivity(android.app.Activity): void\",\"name\":\"setActivity\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"setActivity\"},{\"dex_descriptor\":\"(Landroid/content/Context;Ljava/lang/String;I)V\",\"signature\":\"showAlert(android.content.Context, java.lang.String, int): void\",\"name\":\"showAlert\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"showAlert\"},{\"dex_descriptor\":\"(Landroid/content/Context;II)V\",\"signature\":\"vibratePhone(android.content.Context, int, int): void\",\"name\":\"vibratePhone\",\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"vibratePhone\"}]}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  class_name: com.axjava.JNIFunctions
+  methods[61]{name,reported_signature,overload_index,is_constructor,dex_descriptor}:
+    <clinit>,"<clinit>(): void",0,false,()V
+    <init>,"<init>(): void",0,true,()V
+    AX_UpdatePopupAndMaybeInstall,"AX_UpdatePopupAndMaybeInstall(android.content.Context, int, java.lang.String): void",0,false,(Landroid/content/Context;ILjava/lang/String;)V
+    AX_attachOverlay,"AX_attachOverlay(): void",0,false,()V
+    AX_getGameFocus,"AX_getGameFocus(): int",0,false,()I
+    AX_pollOverlayEvent,"AX_pollOverlayEvent(): java.lang.String",0,false,()Ljava/lang/String;
+    AX_setOverlayFocus,"AX_setOverlayFocus(boolean): boolean",0,false,(Z)Z
+    File_WriteFile,"File_WriteFile(android.content.Context, java.lang.String, java.lang.String): void",0,false,(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V
+    File_createFolder,"File_createFolder(android.content.Context, java.lang.String): boolean",0,false,(Landroid/content/Context;Ljava/lang/String;)Z
+    File_delete,"File_delete(android.content.Context, java.lang.String): boolean",0,false,(Landroid/content/Context;Ljava/lang/String;)Z
+    File_doesFileOrFolderExist,"File_doesFileOrFolderExist(android.content.Context, java.lang.String): boolean",0,false,(Landroid/content/Context;Ljava/lang/String;)Z
+    File_getArceusFolder,"File_getArceusFolder(android.content.Context, java.lang.String): java.lang.String",0,false,(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;
+    File_isFile,"File_isFile(android.content.Context, java.lang.String): boolean",0,false,(Landroid/content/Context;Ljava/lang/String;)Z
+    File_listFiles,"File_listFiles(android.content.Context, java.lang.String): java.lang.String[]",0,false,"(Landroid/content/Context;Ljava/lang/String;)[Ljava/lang/String;"
+    File_listFiles2,"File_listFiles2(android.content.Context, java.lang.String): java.lang.String[]",0,false,"(Landroid/content/Context;Ljava/lang/String;)[Ljava/lang/String;"
+    File_readAutoExec,"File_readAutoExec(android.content.Context): java.lang.String[]",0,false,"(Landroid/content/Context;)[Ljava/lang/String;"
+    File_readFile,"File_readFile(android.content.Context, java.lang.String): java.lang.String",0,false,(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;
+    Http_request,"Http_request(android.content.Context, java.lang.String, java.lang.String, java.util.HashMap<java.lang.String, java.lang.String>): java.util.Map<java.lang.String, java.lang.Object>",0,false,(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/util/HashMap;)Ljava/util/Map;
+    JAVA_Test,"JAVA_Test(boolean, int, int, boolean, int): void",0,false,(ZIIZI)V
+    JAVA_Test2,"JAVA_Test2(android.view.MotionEvent): void",0,false,(Landroid/view/MotionEvent;)V
+    ReCallerMouseBtn,"ReCallerMouseBtn(int, float, float, int, int): void",0,false,(IFFII)V
+    SendButton,"SendButton(): boolean",0,false,()Z
+    SendParamsToArceus,"SendParamsToArceus(boolean, int, int, boolean, int): void",0,false,(ZIIZI)V
+    SendParamsToArceusTouch,"SendParamsToArceusTouch(int, float, float, int): void",0,false,(IFFI)V
+    a,"a(android.app.Activity, android.content.Intent): void",0,false,(Landroid/app/Activity;Landroid/content/Intent;)V
+    access$000,"access$000(): com.axjava.ClipboardService",0,false,()Lcom/axjava/ClipboardService;
+    access$002,"access$002(com.axjava.ClipboardService): com.axjava.ClipboardService",0,false,(Lcom/axjava/ClipboardService;)Lcom/axjava/ClipboardService;
+    b,"b(android.content.Context, android.content.Intent): void",0,false,(Landroid/content/Context;Landroid/content/Intent;)V
+    c,"c(android.content.Context, int, java.lang.String): void",0,false,(Landroid/content/Context;ILjava/lang/String;)V
+    copyText,"copyText(android.content.Context, java.lang.String): boolean",0,false,(Landroid/content/Context;Ljava/lang/String;)Z
+    deleteDirectory,"deleteDirectory(java.io.File): void",0,false,(Ljava/io/File;)V
+    displayKeyboard,"displayKeyboard(android.content.Context): void",0,false,(Landroid/content/Context;)V
+    ez,"ez(android.content.Context, android.view.KeyEvent): boolean",0,false,(Landroid/content/Context;Landroid/view/KeyEvent;)Z
+    generate,"generate(android.content.Context): java.lang.String",0,false,(Landroid/content/Context;)Ljava/lang/String;
+    getActivityOrNull,"getActivityOrNull(): android.app.Activity",0,false,()Landroid/app/Activity;
+    getAllPreferences,"getAllPreferences(android.content.Context): java.util.Map<java.lang.String, java.lang.String>",0,false,(Landroid/content/Context;)Ljava/util/Map;
+    getBatteryPercentage,"getBatteryPercentage(android.content.Context): int",0,false,(Landroid/content/Context;)I
+    getDisplayDensity,"getDisplayDensity(android.content.Context): float",0,false,(Landroid/content/Context;)F
+    getDisplaySize_x,"getDisplaySize_x(android.content.Context): float",0,false,(Landroid/content/Context;)F
+    getDisplaySize_y,"getDisplaySize_y(android.content.Context): float",0,false,(Landroid/content/Context;)F
+    getFileClipboardHistory,"getFileClipboardHistory(android.content.Context): java.lang.String[]",0,false,"(Landroid/content/Context;)[Ljava/lang/String;"
+    getInstance,"getInstance(): com.axjava.JNIFunctions",0,false,()Lcom/axjava/JNIFunctions;
+    getInternalStorageDirectoryPath,"getInternalStorageDirectoryPath(android.content.Context): java.lang.String",0,false,(Landroid/content/Context;)Ljava/lang/String;
+    getMaxRefreshRate,"getMaxRefreshRate(android.content.Context): float",0,false,(Landroid/content/Context;)F
+    getTextClipboard,"getTextClipboard(android.content.Context): java.lang.String",0,false,(Landroid/content/Context;)Ljava/lang/String;
+    getWifiSignalStrength,"getWifiSignalStrength(android.content.Context): int",0,false,(Landroid/content/Context;)I
+    handlePasteEvent,"handlePasteEvent(android.content.Context): void",0,false,(Landroid/content/Context;)V
+    handleTextInput,"handleTextInput(java.lang.String): void",0,false,(Ljava/lang/String;)V
+    hideKeyboard,"hideKeyboard(android.content.Context): void",0,false,(Landroid/content/Context;)V
+    isPermissionGood,"isPermissionGood(android.content.Context): boolean",0,false,(Landroid/content/Context;)Z
+    lambda$AX_UpdatePopupAndMaybeInstall$2,"lambda$AX_UpdatePopupAndMaybeInstall$2(android.content.Context, int, java.lang.String): void",0,false,(Landroid/content/Context;ILjava/lang/String;)V
+    lambda$openWebsite$0,"lambda$openWebsite$0(android.app.Activity, android.content.Intent): void",0,false,(Landroid/app/Activity;Landroid/content/Intent;)V
+    lambda$openWebsite$1,"lambda$openWebsite$1(android.content.Context, android.content.Intent): void",0,false,(Landroid/content/Context;Landroid/content/Intent;)V
+    loseFocus,"loseFocus(android.content.Context): void",0,false,(Landroid/content/Context;)V
+    openURL,"openURL(android.content.Context, java.lang.String): void",0,false,(Landroid/content/Context;Ljava/lang/String;)V
+    openWebsite,"openWebsite(android.content.Context, java.lang.String): void",0,false,(Landroid/content/Context;Ljava/lang/String;)V
+    requestPermission,"requestPermission(android.content.Context): void",0,false,(Landroid/content/Context;)V
+    savePreference,"savePreference(android.content.Context, java.lang.String, java.lang.String): void",0,false,(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V
+    setActivity,"setActivity(android.app.Activity): void",0,false,(Landroid/app/Activity;)V
+    showAlert,"showAlert(android.content.Context, java.lang.String, int): void",0,false,(Landroid/content/Context;Ljava/lang/String;I)V
+    vibratePhone,"vibratePhone(android.content.Context, int, int): void",0,false,(Landroid/content/Context;II)V
+  fields[7]{name,reported_type,dex_static_value}:
+    INSTANCE,com.axjava.JNIFunctions,null
+    activityRef,java.lang.ref.WeakReference<android.app.Activity>,null
+    clipboardHistory,java.util.List<java.lang.String>,null
+    clipboardService,com.axjava.ClipboardService,null
+    isClipboardServiceStarted,boolean,null
+    sUiHandler,android.os.Handler,null
+    sUpdateDialog,android.app.AlertDialog,null
+  inner_classes[4]: com.axjava.JNIFunctions.a,com.axjava.JNIFunctions.b,com.axjava.JNIFunctions.c,com.axjava.JNIFunctions.d
+confidence: observed
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

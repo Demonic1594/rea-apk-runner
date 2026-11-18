@@ -1,0 +1,96 @@
+evidence_id: ev_bd9286b92a8eadb55cddb6d6b773efcaff0a4024d184ce99d8849ec97b4eb3ed
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: inspect_android_class
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.OverlayInputWindow
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-fxbVzW/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[3]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"engine_reported_version\":\"0.7.1\",\"available_processors\":2,\"java_version\":\"21.0.13\",\"max_heap_bytes\":8589934592,\"metadata_scope\":\"parsed_members\"}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-fxbVzW/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-fxbVzW/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":7338,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.OverlayInputWindow
+        dex_static_values: true
+      response:
+        content[1]{type,text}:
+          text,"{\"fields\":[{\"raw_name\":\"EVENTS\",\"name\":\"EVENTS\",\"type\":\"java.util.ArrayDeque\\u003cjava.lang.String\\u003e\",\"def_pos\":0,\"dex_type\":\"Ljava/util/ArrayDeque;\"},{\"raw_name\":\"FOCUS\",\"name\":\"FOCUS\",\"type\":\"android.view.ViewTreeObserver$OnWindowFocusChangeListener\",\"def_pos\":0,\"dex_type\":\"Landroid/view/ViewTreeObserver$OnWindowFocusChangeListener;\"},{\"raw_name\":\"UI\",\"name\":\"UI\",\"type\":\"android.os.Handler\",\"def_pos\":0,\"dex_type\":\"Landroid/os/Handler;\"},{\"raw_name\":\"activity\",\"name\":\"activity\",\"type\":\"java.lang.ref.WeakReference\\u003candroid.app.Activity\\u003e\",\"def_pos\":0,\"dex_type\":\"Ljava/lang/ref/WeakReference;\"},{\"raw_name\":\"dialog\",\"name\":\"dialog\",\"type\":\"android.app.Dialog\",\"def_pos\":0,\"dex_type\":\"Landroid/app/Dialog;\"},{\"raw_name\":\"failed\",\"name\":\"failed\",\"type\":\"boolean\",\"def_pos\":0,\"dex_type\":\"Z\"},{\"raw_name\":\"gameFocus\",\"name\":\"gameFocus\",\"type\":\"int\",\"def_pos\":0,\"dex_type\":\"I\"},{\"raw_name\":\"observed\",\"name\":\"observed\",\"type\":\"android.view.View\",\"def_pos\":0,\"dex_type\":\"Landroid/view/View;\"},{\"raw_name\":\"wanted\",\"name\":\"wanted\",\"type\":\"boolean\",\"def_pos\":0,\"dex_type\":\"Z\"}],\"methods\":[{\"raw_name\":\"\\u003cclinit\\u003e\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"\\u003cclinit\\u003e\",\"signature\":\"\\u003cclinit\\u003e(): void\",\"dex_descriptor\":\"()V\"},{\"raw_name\":\"\\u003cinit\\u003e\",\"def_pos\":0,\"is_constructor\":true,\"name\":\"\\u003cinit\\u003e\",\"signature\":\"\\u003cinit\\u003e(): void\",\"dex_descriptor\":\"()V\"},{\"raw_name\":\"access$000\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"access$000\",\"signature\":\"access$000(java.lang.String): void\",\"dex_descriptor\":\"(Ljava/lang/String;)V\"},{\"raw_name\":\"apply\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"apply\",\"signature\":\"apply(): void\",\"dex_descriptor\":\"()V\"},{\"raw_name\":\"attach\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"attach\",\"signature\":\"attach(android.app.Activity): void\",\"dex_descriptor\":\"(Landroid/app/Activity;)V\"},{\"raw_name\":\"gameFocus\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"gameFocus\",\"signature\":\"gameFocus(): int\",\"dex_descriptor\":\"()I\"},{\"raw_name\":\"lambda$attach$1\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"lambda$attach$1\",\"signature\":\"lambda$attach$1(android.app.Activity): void\",\"dex_descriptor\":\"(Landroid/app/Activity;)V\"},{\"raw_name\":\"lambda$static$0\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"lambda$static$0\",\"signature\":\"lambda$static$0(boolean): void\",\"dex_descriptor\":\"(Z)V\"},{\"raw_name\":\"$r8$lambda$YVU4R66ycLn-jUj58ofFYzYRC7A\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"m68$r8$lambda$YVU4R66ycLnjUj58ofFYzYRC7A\",\"signature\":\"m68$r8$lambda$YVU4R66ycLnjUj58ofFYzYRC7A(): void\",\"dex_descriptor\":\"()V\"},{\"raw_name\":\"poll\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"poll\",\"signature\":\"poll(): java.lang.String\",\"dex_descriptor\":\"()Ljava/lang/String;\"},{\"raw_name\":\"push\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"push\",\"signature\":\"push(java.lang.String): void\",\"dex_descriptor\":\"(Ljava/lang/String;)V\"},{\"raw_name\":\"request\",\"def_pos\":0,\"is_constructor\":false,\"name\":\"request\",\"signature\":\"request(boolean): boolean\",\"dex_descriptor\":\"(Z)Z\"}],\"full_name\":\"com.axjava.OverlayInputWindow\",\"inner_classes\":[\"com.axjava.OverlayInputWindow.AnonymousClass1\"],\"field_count\":9,\"method_count\":12,\"raw_name\":\"com.axjava.OverlayInputWindow\",\"name\":\"OverlayInputWindow\",\"inner_class_count\":1,\"inner_class_raw_names\":[\"com.axjava.OverlayInputWindow$1\"]}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  class_name: com.axjava.OverlayInputWindow
+  methods[12]{name,reported_signature,overload_index,is_constructor,dex_descriptor}:
+    <clinit>,"<clinit>(): void",0,false,()V
+    <init>,"<init>(): void",0,true,()V
+    access$000,"access$000(java.lang.String): void",0,false,(Ljava/lang/String;)V
+    apply,"apply(): void",0,false,()V
+    attach,"attach(android.app.Activity): void",0,false,(Landroid/app/Activity;)V
+    gameFocus,"gameFocus(): int",0,false,()I
+    lambda$attach$1,"lambda$attach$1(android.app.Activity): void",0,false,(Landroid/app/Activity;)V
+    lambda$static$0,"lambda$static$0(boolean): void",0,false,(Z)V
+    m68$r8$lambda$YVU4R66ycLnjUj58ofFYzYRC7A,"m68$r8$lambda$YVU4R66ycLnjUj58ofFYzYRC7A(): void",0,false,()V
+    poll,"poll(): java.lang.String",0,false,()Ljava/lang/String;
+    push,"push(java.lang.String): void",0,false,(Ljava/lang/String;)V
+    request,"request(boolean): boolean",0,false,(Z)Z
+  fields[9]{name,reported_type,dex_static_value}:
+    EVENTS,java.util.ArrayDeque<java.lang.String>,null
+    FOCUS,android.view.ViewTreeObserver$OnWindowFocusChangeListener,null
+    UI,android.os.Handler,null
+    activity,java.lang.ref.WeakReference<android.app.Activity>,null
+    dialog,android.app.Dialog,null
+    failed,boolean,null
+    gameFocus,int,null
+    observed,android.view.View,null
+    wanted,boolean,null
+  inner_classes[1]: com.axjava.OverlayInputWindow.AnonymousClass1
+confidence: observed
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

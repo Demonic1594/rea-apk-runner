@@ -1,0 +1,97 @@
+evidence_id: ev_df95014f4d33c99a931459af2e3a82cde46247f309082905f8d15131dd8be129
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: inspect_android_method
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.MainActivity
+  method_name: <init>
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-L7gPep/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[4]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"java_version\":\"21.0.13\",\"available_processors\":2,\"engine_reported_version\":\"0.7.1\",\"metadata_scope\":\"parsed_members\",\"max_heap_bytes\":8589934592}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-L7gPep/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-L7gPep/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":10025,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.MainActivity
+      response:
+        content[1]{type,text}:
+          text,"{\"full_name\":\"com.axjava.MainActivity\",\"methods\":[{\"def_pos\":0,\"raw_name\":\"\\u003cinit\\u003e\",\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cinit\\u003e(): void\",\"name\":\"\\u003cinit\\u003e\",\"is_constructor\":true},{\"def_pos\":0,\"raw_name\":\"onCreate\",\"dex_descriptor\":\"(Landroid/os/Bundle;)V\",\"signature\":\"onCreate(android.os.Bundle): void\",\"name\":\"onCreate\",\"is_constructor\":false}],\"fields\":[{\"name\":\"GameActivity\",\"raw_name\":\"GameActivity\",\"dex_type\":\"Ljava/lang/String;\",\"def_pos\":0,\"type\":\"java.lang.String\"},{\"name\":\"hasLaunched\",\"raw_name\":\"hasLaunched\",\"dex_type\":\"Z\",\"def_pos\":0,\"type\":\"boolean\"}],\"inner_class_raw_names\":[],\"inner_class_count\":0,\"name\":\"MainActivity\",\"raw_name\":\"com.axjava.MainActivity\",\"method_count\":2,\"field_count\":2,\"inner_classes\":[]}"
+        isError: false
+    - operation: get_method_body
+      input:
+        class_name: com.axjava.MainActivity
+        method_name: <init>
+        overload_index: 0
+        smali_fallback: true
+      response:
+        content[1]{type,text}:
+          text,"{\"full_name\":\"com.axjava.MainActivity.\\u003cinit\\u003e\",\"overload_index\":0,\"method_name\":\"\\u003cinit\\u003e\",\"overload_count\":1,\"dex_descriptor\":\"()V\",\"class_name\":\"com.axjava.MainActivity\",\"mode\":\"smali\",\"body\":\".method public constructor \\u003cinit\\u003e()V\\n    .registers 2\\n\\n    .prologue\\n    .line 11\\n    invoke-direct {p0}, Landroid/app/Activity;-\\u003e\\u003cinit\\u003e()V\\n\\n    .line 13\\n    const-string v0, \\\"com.roblox.client.startup.ActivitySplash\\\"\\n\\n    iput-object v0, p0, Lcom/axjava/MainActivity;-\\u003eGameActivity:Ljava/lang/String;\\n\\n    .line 14\\n    const/4 v0, 0x0\\n\\n    iput-boolean v0, p0, Lcom/axjava/MainActivity;-\\u003ehasLaunched:Z\\n\\n    return-void\\n.end method\",\"markers\":[\"java_body_unavailable\"],\"fell_back\":true}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  class_name: com.axjava.MainActivity
+  method:
+    name: <init>
+    reported_signature: "<init>(): void"
+    overload_index: 0
+    is_constructor: true
+    dex_descriptor: ()V
+  overload_count: 1
+  representation: smali
+  body_status: available
+  fell_back: true
+  markers[1]: java_body_unavailable
+  source:
+    status: complete
+    text: ".method public constructor <init>()V\n    .registers 2\n\n    .prologue\n    .line 11\n    invoke-direct {p0}, Landroid/app/Activity;-><init>()V\n\n    .line 13\n    const-string v0, \"com.roblox.client.startup.ActivitySplash\"\n\n    iput-object v0, p0, Lcom/axjava/MainActivity;->GameActivity:Ljava/lang/String;\n\n    .line 14\n    const/4 v0, 0x0\n\n    iput-boolean v0, p0, Lcom/axjava/MainActivity;->hasLaunched:Z\n\n    return-void\n.end method"
+    reported_total_bytes: null
+confidence: derived
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

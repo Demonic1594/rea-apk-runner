@@ -1,0 +1,97 @@
+evidence_id: ev_8c3a5ef45e0eb264d70e11f0658d527a99084fed81af5c5cf46ca06e0565f6b4
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: inspect_android_method
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.Main
+  method_name: <clinit>
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-4tXagB/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[4]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"max_heap_bytes\":8589934592,\"java_version\":\"21.0.13\",\"available_processors\":2,\"engine_reported_version\":\"0.7.1\",\"metadata_scope\":\"parsed_members\"}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-4tXagB/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-4tXagB/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":7543,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.Main
+      response:
+        content[1]{type,text}:
+          text,"{\"field_count\":0,\"inner_classes\":[],\"full_name\":\"com.axjava.Main\",\"methods\":[{\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"\\u003cclinit\\u003e\",\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cclinit\\u003e(): void\",\"name\":\"\\u003cclinit\\u003e\"},{\"is_constructor\":true,\"def_pos\":0,\"raw_name\":\"\\u003cinit\\u003e\",\"dex_descriptor\":\"()V\",\"signature\":\"\\u003cinit\\u003e(): void\",\"name\":\"\\u003cinit\\u003e\"},{\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"Start\",\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"Start(android.content.Context): void\",\"name\":\"Start\"},{\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"b\",\"dex_descriptor\":\"(Landroid/content/Context;)V\",\"signature\":\"b(android.content.Context): void\",\"name\":\"b\"},{\"is_constructor\":false,\"def_pos\":0,\"raw_name\":\"lIIlIIlIIlII\",\"dex_descriptor\":\"(Landroid/app/Activity;)V\",\"signature\":\"lIIlIIlIIlII(android.app.Activity): void\",\"name\":\"lIIlIIlIIlII\"}],\"fields\":[],\"inner_class_raw_names\":[],\"inner_class_count\":0,\"name\":\"Main\",\"raw_name\":\"com.axjava.Main\",\"method_count\":5}"
+        isError: false
+    - operation: get_method_body
+      input:
+        class_name: com.axjava.Main
+        method_name: <clinit>
+        overload_index: 0
+        smali_fallback: true
+      response:
+        content[1]{type,text}:
+          text,"{\"fell_back\":true,\"full_name\":\"com.axjava.Main.\\u003cclinit\\u003e\",\"overload_index\":0,\"method_name\":\"\\u003cclinit\\u003e\",\"overload_count\":1,\"dex_descriptor\":\"()V\",\"class_name\":\"com.axjava.Main\",\"mode\":\"smali\",\"body\":\".method static constructor \\u003cclinit\\u003e()V\\n    .registers 1\\n\\n    .line 20\\n    return-void\\n.end method\",\"markers\":[\"static_initializer_disassembly\"]}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  class_name: com.axjava.Main
+  method:
+    name: <clinit>
+    reported_signature: "<clinit>(): void"
+    overload_index: 0
+    is_constructor: false
+    dex_descriptor: ()V
+  overload_count: 1
+  representation: smali
+  body_status: available
+  fell_back: true
+  markers[1]: static_initializer_disassembly
+  source:
+    status: complete
+    text: ".method static constructor <clinit>()V\n    .registers 1\n\n    .line 20\n    return-void\n.end method"
+    reported_total_bytes: null
+confidence: derived
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

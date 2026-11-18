@@ -1,0 +1,340 @@
+summary:
+  evidence_id: ev_f1285c0097d11ef3f80c5b786ca281cd9c40609b19e52fb68a28f5abd4421275
+  subject:
+    name: something_clone.apk
+    digest:
+      sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+    local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+    format: apk
+    architecture: null
+  provider:
+    id: rea-analysis-view
+    name: REA analysis view projection
+    version: "1"
+  analysis_profile: null
+  predicate_type: rea.analysis-view
+  operation: inspect_analysis_view
+  parameters:
+    parent_evidence_id: ev_2741d559b08a2a6993d74af3404091aafc5aeccc9e83dd3bbbb8b5e606fe13be
+    view:
+      kind: summary
+  raw_result: null
+  normalized_result:
+    kind: summary
+    view:
+      kind: summary
+    parent_evidence_id: ev_2741d559b08a2a6993d74af3404091aafc5aeccc9e83dd3bbbb8b5e606fe13be
+    parent_operation: inspect_android_jni_bindings
+    parent_digest: 2741d559b08a2a6993d74af3404091aafc5aeccc9e83dd3bbbb8b5e606fe13be
+    view_digest: 3c95342fb96fb052013c261cdf0d37a57a95b96f9fb9c7ef83d025b00b2be6af
+    artifact:
+      path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+      sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+    coverage:
+      status: page
+      examined: 4
+      total: 4
+      next_offset: null
+      exhausted: true
+    limitations: []
+    unknowns[3]: "Runtime-built tables, encrypted/obfuscated strings and runtime-loaded code are not recovered.","Static candidates do not establish library loading, RegisterNatives execution or method invocation.",Uniqueness is scoped to the complete recorded root DEX native inventory and selected library occurrences.
+    summary:
+      engine:
+        name: jadx-headless-mcp
+        version: 0.7.1
+        artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+        source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+        worker_count: 1
+        heap_limit_mib: 8192
+      apk:
+        path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+        sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+      selection:
+        class_name: com.axjava.JNIFunctions
+      native_inventory:
+        scope: apk-root-dex-declarations
+        coverage:
+          status: complete
+          dex_entries: 4
+          examined_dex_entries: 4
+          examined_classes: 27178
+          examined_methods: 143560
+        unknowns: []
+      library_inventory:
+        status: complete
+        examined_entries: 2380
+        selected_libraries: 8
+        unknowns: []
+      counts:
+        declarations: 739
+        selected_declarations: 4
+        libraries: 8
+        candidates: 175
+        bindings: 4
+        matched: 0
+        unmatched: 0
+        ambiguous: 0
+        unknown: 4
+      bindings[4]:
+        - declaration_id: jni_method_cf1c5a527848b8673d64b302d35e36e2891067c5276006671b103335c3c3e7c7
+          abi: arm64-v8a
+          status: unknown
+          coverage: partial
+          candidate_ids: []
+          unknowns[1]: "Selected library coverage is incomplete; additional static candidates may exist. Matched means observed candidate presence, not complete uniqueness."
+        - declaration_id: jni_method_ebc1c568d91ad2c425180a3f4de34e2dd1e6df7249d9de178c7b21bd7b74565c
+          abi: arm64-v8a
+          status: unknown
+          coverage: partial
+          candidate_ids: []
+          unknowns[1]: "Selected library coverage is incomplete; additional static candidates may exist. Matched means observed candidate presence, not complete uniqueness."
+        - declaration_id: jni_method_661f6805f10c8c661a1de8f3b793f2966eece473c894fa7f3d2bf9e294deafe3
+          abi: arm64-v8a
+          status: unknown
+          coverage: partial
+          candidate_ids: []
+          unknowns[1]: "Selected library coverage is incomplete; additional static candidates may exist. Matched means observed candidate presence, not complete uniqueness."
+        - declaration_id: jni_method_e74b6521b239a06ef192c988fc687ab07e2099791775f105a92cb0363a604b74
+          abi: arm64-v8a
+          status: unknown
+          coverage: partial
+          candidate_ids: []
+          unknowns[1]: "Selected library coverage is incomplete; additional static candidates may exist. Matched means observed candidate presence, not complete uniqueness."
+      declarations[4]{source_index,class_name,method_name,descriptor,dex_entry,dex_entry_index,class_index,method_index,declaration_id}:
+        734,com.axjava.JNIFunctions,SendButton,()Z,classes4.dex,789,539,5615,jni_method_cf1c5a527848b8673d64b302d35e36e2891067c5276006671b103335c3c3e7c7
+        735,com.axjava.JNIFunctions,SendParamsToArceus,(ZIIZI)V,classes4.dex,789,539,5616,jni_method_ebc1c568d91ad2c425180a3f4de34e2dd1e6df7249d9de178c7b21bd7b74565c
+        736,com.axjava.JNIFunctions,SendParamsToArceusTouch,(IFFI)V,classes4.dex,789,539,5617,jni_method_661f6805f10c8c661a1de8f3b793f2966eece473c894fa7f3d2bf9e294deafe3
+        737,com.axjava.JNIFunctions,handleTextInput,(Ljava/lang/String;)V,classes4.dex,789,539,5641,jni_method_e74b6521b239a06ef192c988fc687ab07e2099791775f105a92cb0363a604b74
+      candidates: []
+      libraries[8]:
+        - library_id: jni_library_bcd8a3dbcbbdd940e21421f31c5101c9437e721c76c1b177dbf5e02e3489c36f
+          source_index: 813
+          source_key: "zip-entry:813"
+          path: lib/arm64-v8a/libbacktrace-native.so
+          source_path: lib/arm64-v8a/libbacktrace-native.so
+          abi: arm64-v8a
+          sha256: f59fcb7eb6c77439676c38a43a2c1a09734b5314456c896807d62dc7609577d4
+          size: 5339704
+          declared_size: 5339704
+          compressed_size: 2078803
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: true
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 8
+            examined_pointer_slots: 65750
+          export_count: 11
+          table_count: 0
+          table_entry_count: 0
+          unknowns[5]: "11253 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,JNI_OnLoad is exported but no static JNINativeMethod candidate was decoded,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_b517fab7a287bdd9cff417ade80980c08220490b74822df5944924bc14abe03f
+          source_index: 814
+          source_key: "zip-entry:814"
+          path: lib/arm64-v8a/libdatastore_shared_counter.so
+          source_path: lib/arm64-v8a/libdatastore_shared_counter.so
+          abi: arm64-v8a
+          sha256: d3e48717c9aa147e0ab21063ba0e8e0211cabf8bf40b222640829519edbf58e1
+          size: 7112
+          declared_size: 7112
+          compressed_size: 2630
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: false
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 5
+            examined_pointer_slots: 69
+          export_count: 4
+          table_count: 0
+          table_entry_count: 0
+          unknowns[4]: "14 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_fb12523e896bdaffaf5814d4f4fbb6ed6618b38b0e562ef4dd57c02ed712318a
+          source_index: 815
+          source_key: "zip-entry:815"
+          path: lib/arm64-v8a/libimage_processing_util_jni.so
+          source_path: lib/arm64-v8a/libimage_processing_util_jni.so
+          abi: arm64-v8a
+          sha256: f0e4611db0d6b68942d8ba6977519f3dd1cdbffa87b7fc16d8006696ba954af4
+          size: 32544
+          declared_size: 32544
+          compressed_size: 15630
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: false
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 5
+            examined_pointer_slots: 115
+          export_count: 8
+          table_count: 0
+          table_entry_count: 0
+          unknowns[4]: "18 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_6b7f9c8a4a024e02fe16269569578d03987a3d9abfa526a1a1ec74383b5d8441
+          source_index: 816
+          source_key: "zip-entry:816"
+          path: lib/arm64-v8a/librenderscript-toolkit.so
+          source_path: lib/arm64-v8a/librenderscript-toolkit.so
+          abi: arm64-v8a
+          sha256: 84a2c8fc0fcd917cfd8e0b7ad7b6dc8ba60dfa7e398bf1ee924909051200bd27
+          size: 394112
+          declared_size: 394112
+          compressed_size: 129704
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: false
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 7
+            examined_pointer_slots: 2360
+          export_count: 4
+          table_count: 0
+          table_entry_count: 0
+          unknowns[4]: "800 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_e12a36b1d1d8e899c30735d9774aee9909e11f0b8616fd693f1ed681b32afa52
+          source_index: 817
+          source_key: "zip-entry:817"
+          path: lib/arm64-v8a/libroblox.so
+          source_path: lib/arm64-v8a/libroblox.so
+          abi: arm64-v8a
+          sha256: null
+          size: null
+          declared_size: 107385184
+          compressed_size: 46839282
+          abi_compatibility: unknown
+          byte_order: null
+          architecture: null
+          bits: null
+          jni_on_load: null
+          coverage: null
+          export_count: 0
+          table_count: 0
+          table_entry_count: 0
+          unknowns: []
+          failure:
+            kind: capacity
+            message: Selected native library exceeds the bounded library or cumulative scan-byte allowance.
+        - library_id: jni_library_580d50a382227ccac81e7e2614eec86a64f33fd6bac21b1dcc652b380ec20217
+          source_index: 818
+          source_key: "zip-entry:818"
+          path: lib/arm64-v8a/libsurface_util_jni.so
+          source_path: lib/arm64-v8a/libsurface_util_jni.so
+          abi: arm64-v8a
+          sha256: 6cb2eac3c68e6a82ce2a5ea5aba86749eb8c609914392e125f6cdfbc208992f8
+          size: 4896
+          declared_size: 4896
+          compressed_size: 1756
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: false
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 4
+            examined_pointer_slots: 64
+          export_count: 1
+          table_count: 0
+          table_entry_count: 0
+          unknowns[4]: "9 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_8ccd33410a9a9e13d6550a695694443095aae25d932375d592a63b94842154df
+          source_index: 819
+          source_key: "zip-entry:819"
+          path: lib/arm64-v8a/libtrampoline.so
+          source_path: lib/arm64-v8a/libtrampoline.so
+          abi: arm64-v8a
+          sha256: 50506346d08f40a483df80025b62246298816ebf344ec3ccdb854a14582bdd35
+          size: 5104
+          declared_size: 5104
+          compressed_size: 1900
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: false
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 4
+            examined_pointer_slots: 56
+          export_count: 0
+          table_count: 0
+          table_entry_count: 0
+          unknowns[3]: "7 unresolved, conflicting or indirect relocation destinations have unknown values",Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+        - library_id: jni_library_cf454c844f248b6e6ccc3311419c5ded1eb30cfffc618c1837a591988abbf916
+          source_index: 820
+          source_key: "zip-entry:820"
+          path: lib/arm64-v8a/libzstd-jni-1.5.7-6.so
+          source_path: lib/arm64-v8a/libzstd-jni-1.5.7-6.so
+          abi: arm64-v8a
+          sha256: 92805a3efc5b42bd9ebd76d75cfad1096cc5350ed54d511ea5032b30ea819cf7
+          size: 14201992
+          declared_size: 14201992
+          compressed_size: 11353057
+          abi_compatibility: consistent
+          byte_order: little
+          architecture: arm64
+          bits: 64
+          jni_on_load: true
+          coverage:
+            status: partial
+            exports_status: complete
+            tables_status: partial
+            relocations_status: partial
+            examined_sections: 9
+            examined_pointer_slots: 285278
+          export_count: 149
+          table_count: 0
+          table_entry_count: 0
+          unknowns[5]: "285 unresolved, conflicting or indirect relocation destinations have unknown values",Some candidate strings overlap relocation writes; their text is not established by stored bytes,Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown,JNI_OnLoad is exported but no static JNINativeMethod candidate was decoded,"Runtime-built tables and obfuscated strings are not recovered; no loading, registration or invocation is established"
+          failure: null
+      selected_declaration_ids[4]: jni_method_cf1c5a527848b8673d64b302d35e36e2891067c5276006671b103335c3c3e7c7,jni_method_ebc1c568d91ad2c425180a3f4de34e2dd1e6df7249d9de178c7b21bd7b74565c,jni_method_661f6805f10c8c661a1de8f3b793f2966eece473c894fa7f3d2bf9e294deafe3,jni_method_e74b6521b239a06ef192c988fc687ab07e2099791775f105a92cb0363a604b74
+      declaration_coverage:
+        status: page
+        examined: 4
+        total: 4
+        next_offset: null
+        exhausted: true
+  confidence: derived
+  authority: shipped-artifact
+  environment: null
+  limitations: []
+  relationship_coverage: null
+  locations[1]{kind,path}:
+    artifact-path,/home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  evidence_links[1]: ev_2741d559b08a2a6993d74af3404091aafc5aeccc9e83dd3bbbb8b5e606fe13be
+  caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+evidence_bundle:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/out/axjava-jni.evidence.json
+  bytes: 572290

@@ -1,0 +1,94 @@
+evidence_id: ev_552dd0752e18f69b647cf2a1970f2e8b5537ffe8c34d883d650ad0e1482cc6a4
+subject:
+  name: something_clone.apk
+  digest:
+    sha256: 74137bc70d3c67fc8b4c4e41a3eb5bb38715ca6fc24274f24329cce679d249c8
+  local_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  format: apk
+  architecture: null
+provider:
+  id: jadx
+  name: JADX headless
+  version: 0.7.1
+analysis_profile: null
+predicate_type: rea.analysis
+operation: trace_android_references
+parameters:
+  path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk
+  class_name: com.axjava.MainActivity
+raw_result:
+  server:
+    name: rea-jadx-bridge
+    version: "10"
+  bridge_sha256: f9d6d68eadd3d51a89e2debda359454c20534560080d4438f9b9cfe5a19f0b2e
+  jar_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+  loaded:
+    state: LOADED
+    apk_path: /tmp/rea-android-xFT17y/target.apk
+    class_count: 14378
+    resource_count: 2380
+    threads: 1
+    resources: full
+  calls[4]:
+    - operation: rea_jvm_status
+      input:
+      response:
+        content[1]{type,text}:
+          text,"{\"java_version\":\"21.0.13\",\"max_heap_bytes\":8589934592,\"metadata_scope\":\"parsed_members\",\"engine_reported_version\":\"0.7.1\",\"available_processors\":2}"
+        isError: false
+    - operation: load_apk
+      input:
+        path: /tmp/rea-android-xFT17y/target.apk
+        threads: 1
+        resources: full
+      response:
+        content[1]{type,text}:
+          text,"{\"state\":\"LOADED\",\"apk_path\":\"/tmp/rea-android-xFT17y/target.apk\",\"class_count\":14378,\"raw_class_count\":14378,\"resource_count\":2380,\"load_duration_ms\":9792,\"decompile_timeout_ms\":90000,\"threads\":1,\"code_cache_size\":64,\"resources\":\"full\"}"
+        isError: false
+    - operation: get_class_summary
+      input:
+        class_name: com.axjava.MainActivity
+      response:
+        content[1]{type,text}:
+          text,"{\"methods\":[{\"def_pos\":0,\"is_constructor\":true,\"name\":\"\\u003cinit\\u003e\",\"signature\":\"\\u003cinit\\u003e(): void\",\"dex_descriptor\":\"()V\",\"raw_name\":\"\\u003cinit\\u003e\"},{\"def_pos\":0,\"is_constructor\":false,\"name\":\"onCreate\",\"signature\":\"onCreate(android.os.Bundle): void\",\"dex_descriptor\":\"(Landroid/os/Bundle;)V\",\"raw_name\":\"onCreate\"}],\"full_name\":\"com.axjava.MainActivity\",\"inner_classes\":[],\"field_count\":2,\"method_count\":2,\"raw_name\":\"com.axjava.MainActivity\",\"name\":\"MainActivity\",\"inner_class_count\":0,\"inner_class_raw_names\":[],\"fields\":[{\"type\":\"java.lang.String\",\"def_pos\":0,\"dex_type\":\"Ljava/lang/String;\",\"raw_name\":\"GameActivity\",\"name\":\"GameActivity\"},{\"type\":\"boolean\",\"def_pos\":0,\"dex_type\":\"Z\",\"raw_name\":\"hasLaunched\",\"name\":\"hasLaunched\"}]}"
+        isError: false
+    - operation: get_xrefs_to_class
+      input:
+        class_name: com.axjava.MainActivity
+        limit: 2147483647
+        resolve_line: false
+      response:
+        content[1]{type,text}:
+          text,"{\"resolve_line\":false,\"target\":\"com.axjava.MainActivity\",\"count\":0,\"items\":[],\"total\":0}"
+        isError: false
+normalized_result:
+  engine:
+    name: jadx-headless-mcp
+    version: 0.7.1
+    artifact_sha256: 6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75
+    source_revision: 5844800a486d2248fa949b74c9896285f5b54de2
+    worker_count: 1
+    heap_limit_mib: 8192
+  target_definition: defined
+  class_name: com.axjava.MainActivity
+  method_name: null
+  overload_index: null
+  reported_signature: null
+  dex_descriptor: null
+  total: 0
+  direct_invokes_coverage:
+    complete_using_nodes: 0
+    partial_using_nodes: 0
+    unknown_using_nodes: 0
+    recorded_sites: 0
+  references: []
+  coverage: complete
+  reference_unit: using_node
+confidence: observed
+authority: shipped-artifact
+environment: null
+limitations[5]: Static decompiler observations do not establish runtime behavior; the APK is never executed.,"Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.","Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.","Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.","Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+relationship_coverage: null
+locations: []
+evidence_links: []
+caller_input_path: /home/runner/work/rea-apk-runner/rea-apk-runner/work/something_clone.apk

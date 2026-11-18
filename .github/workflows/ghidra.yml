@@ -1,0 +1,145 @@
+name: rea-ghidra
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_asset:
+        description: 'APK filename attached to the "targets" release'
+        required: false
+        default: 'something_clone.apk'
+      lib_path:
+        description: 'Path of the .so inside the APK to analyze'
+        required: false
+        default: 'lib/arm64-v8a/libzstd-jni-1.5.7-6.so'
+      commands:
+        description: 'One rea CLI command per line; {so} = extracted library, {apk} = APK path'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghidra-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHIDRA_URL: 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip'
+  GHIDRA_BYTES: '569649598'
+
+jobs:
+  ghidra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install rea-agents
+        run: |
+          set -euo pipefail
+          npm install --global rea-agents@latest
+          rea --version
+          java -version
+
+      - name: Set up Ghidra 12.1.4
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/tools" && cd "$HOME/tools"
+          curl -fL --retry 3 -o ghidra.zip "$GHIDRA_URL"
+          actual=$(stat -c%s ghidra.zip)
+          if [ "$actual" != "$GHIDRA_BYTES" ]; then
+            echo "::error::Ghidra zip size $actual != pinned $GHIDRA_BYTES"
+            exit 1
+          fi
+          unzip -q ghidra.zip
+          dir=$(find . -maxdepth 1 -type d -name 'ghidra_*_PUBLIC' | head -n 1)
+          echo "Ghidra dir: $HOME/tools/$dir"
+          {
+            echo "GHIDRA_INSTALL_DIR=$HOME/tools/$dir"
+            echo "REA_GHIDRA_STARTUP_TIMEOUT_MS=900000"
+          } >> "$GITHUB_ENV"
+
+      - name: Extract target library from APK
+        env:
+          RELEASE_ASSET: ${{ github.event.inputs.release_asset || 'something_clone.apk' }}
+          LIB_PATH: ${{ github.event.inputs.lib_path || 'lib/arm64-v8a/libzstd-jni-1.5.7-6.so' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work out
+          gh release download targets --pattern "$RELEASE_ASSET" -D work
+          APK="$PWD/work/$RELEASE_ASSET"
+          python3 - "$APK" "$LIB_PATH" <<'EOF'
+          import sys, zipfile
+          apk, lib = sys.argv[1], sys.argv[2]
+          z = zipfile.ZipFile(apk)
+          data = z.read(lib)
+          open("work/target.so", "wb").write(data)
+          print(f"extracted {lib}: {len(data):,} bytes")
+          EOF
+          sha256sum work/target.so | tee out/target.so.sha256
+          echo "SO=$PWD/work/target.so" >> "$GITHUB_ENV"
+          echo "APK=$APK" >> "$GITHUB_ENV"
+
+      - name: Prepare commands
+        env:
+          COMMANDS_INPUT: ${{ github.event.inputs.commands }}
+        run: |
+          set -euo pipefail
+          if [ -n "$COMMANDS_INPUT" ]; then
+            printf '%s\n' "$COMMANDS_INPUT" > /tmp/rea-commands.txt
+          else
+            cat > /tmp/rea-commands.txt <<'EOF'
+          rea doctor --provider ghidra || true
+          rea inspect {so} --provider ghidra
+          rea search {so} spdmteam --kind strings --provider ghidra
+          rea search {so} darkrai --kind strings --provider ghidra
+          rea search {so} arceus --kind strings --provider ghidra
+          rea search {so} key --kind strings --provider ghidra
+          rea search {so} hwid --kind strings --provider ghidra
+          rea search {so} JNI_OnLoad --kind procedures --provider ghidra
+          EOF
+          fi
+          sed 's/^/  /' /tmp/rea-commands.txt
+
+      - name: Run REA commands
+        run: |
+          set -uo pipefail
+          failed=0
+          i=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            if [ -z "${line//[[:space:]]/}" ]; then continue; fi
+            i=$((i+1))
+            cmd="${line//\{so\}/${SO}}"
+            cmd="${cmd//\{apk\}/${APK}}"
+            safe=$(printf '%s' "$line" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)
+            log_file=$(printf 'out/%02d-%s.log' "$i" "$safe")
+            echo "::group::[$i] $cmd"
+            if bash -c "$cmd" 2>&1 | tee "$log_file"; then
+              echo "[ok] command $i"
+            else
+              echo "::error title=REA command $i failed::$cmd (see $log_file)"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done < /tmp/rea-commands.txt
+          exit "$failed"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rea-ghidra-results
+          path: out/
+          if-no-files-found: warn
+          retention-days: 30
