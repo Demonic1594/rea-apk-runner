@@ -87,6 +87,16 @@ jobs:
               changed = [b.strip() for a, b in zip(man.splitlines(), man2.splitlines()) if a != b]
               print(f"manifest: {n} occurrences rewritten to {new_pkg}; {len(changed)} lines changed")
               for c in changed[:20]: print("  ~", c[:150])
+          # force lib extraction so the gadget finds its sibling config file
+          mpath = "work/dec/AndroidManifest.xml"
+          man = open(mpath).read()
+          if "extractNativeLibs" not in man:
+              assert '<application' in man
+              idx = man.index("<application")
+              end = man.index(">", idx)
+              man = man[:end] + ' android:extractNativeLibs="true"' + man[end:]
+              open(mpath, "w").write(man)
+              print("manifest: extractNativeLibs=true added")
 
           DBG_METHOD = """.method public static dbg(Ljava/lang/String;)V
               .locals 3
