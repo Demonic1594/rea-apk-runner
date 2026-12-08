@@ -82,6 +82,12 @@ jobs:
           PATCH_SETS: ${{ inputs.patch_sets }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
+          case "$VARIANT" in *mini*)
+            NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
+            echo "######## 0. the one-hook native library ($NDK)"
+            ./mini/build.sh "$NDK" mini/minihook.so
+            ;;
+          esac
           J=/usr/lib/jvm/java-17-openjdk/bin
           PY=/tmp/opencode/venv/bin/python
           TOOLS=/workspace/apkpatch/tools
@@ -116,7 +122,7 @@ jobs:
             for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
               "$PY" build_nokey.py "$v" > "out/build-$set-$v.log" 2>&1 || { tail -n 20 "out/build-$set-$v.log"; exit 1; }
               tail -n 2 "out/build-$set-$v.log"
-              case "$v" in plain) names="$names kawaii-1.9.1-$set.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget.apk" ;; esac
+              case "$v" in plain) names="$names kawaii-1.9.1-$set.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget.apk" ;; mini) names="$names kawaii-1.9.1-$set-mini.apk" ;; esac
             done
             echo "######## 7. [$set] independent verification of the APKs"
             "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
