@@ -51,7 +51,7 @@ jobs:
       - name: The paths the scripts expect
         run: |
           sudo mkdir -p /workspace/apkpatch /workspace/rea-apk-runner/keys /workspace/rea-apk-runner/work/kawaii-nokey /storage/emulated/0/apks /tmp/opencode /usr/lib/jvm
-          sudo chown -R "$USER" /workspace /storage
+          sudo chown -R "$USER" /workspace /storage /tmp/opencode
           cp keys/debug.keystore /workspace/rea-apk-runner/keys/
           sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
           python3 -m venv /tmp/opencode/venv
