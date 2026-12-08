@@ -133,6 +133,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: The APKs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kawaii-apks
