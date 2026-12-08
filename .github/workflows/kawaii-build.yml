@@ -67,7 +67,7 @@ jobs:
           gh release download targets -p base.apk -p "$INPUTS" -p apkpatch.tar.gz -D /tmp/dl
           mv /tmp/dl/base.apk /storage/emulated/0/apks/base.apk
           sha256sum /storage/emulated/0/apks/base.apk
-          tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace
+          tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace/apkpatch
           tar xzf "/tmp/dl/$INPUTS" -C /workspace/rea-apk-runner/work/kawaii-nokey
           ls /workspace/rea-apk-runner/work/kawaii-nokey | head -n 40
 
