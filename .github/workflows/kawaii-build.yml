@@ -20,6 +20,10 @@ on:
         description: 'Skip the JVM functional test of the no-key classes (true/false)'
         required: false
         default: 'false'
+      patch_sets:
+        description: 'Patch sets to build (space separated): nokey signedin'
+        required: false
+        default: 'nokey signedin'
       inputs_asset:
         description: 'Inputs tarball in the "targets" release'
         required: false
@@ -55,7 +59,7 @@ jobs:
           cp keys/debug.keystore /workspace/rea-apk-runner/keys/
           sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
           python3 -m venv /tmp/opencode/venv
-          /tmp/opencode/venv/bin/pip install -q loguru
+          /tmp/opencode/venv/bin/pip install -q loguru androguard
           /usr/lib/jvm/java-17-openjdk/bin/java -version 2>&1 | head -n 1
 
       - name: Download the inputs
@@ -75,6 +79,7 @@ jobs:
         env:
           VARIANT: ${{ inputs.variant }}
           SKIP_TEST: ${{ inputs.skip_test }}
+          PATCH_SETS: ${{ inputs.patch_sets }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
           J=/usr/lib/jvm/java-17-openjdk/bin
@@ -90,24 +95,33 @@ jobs:
             ./java/test/run.sh > java/test/run.log 2>&1 || { grep -n "FAIL\|Exception\|error:" java/test/run.log | head -n 20; exit 1; }
             tail -n 1 java/test/run.log
           fi
-          echo "######## 3. patch the classes4 tree"
-          rm -rf smali smali.check
-          cp -r smali.orig smali
-          "$PY" patch_nokey.py smali
-          echo "######## 4. classes4.dex, then re-disassemble it"
-          "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex smali out/classes4.patched.dex 27 > out/assemble.log 2>&1 || { tail -n 20 out/assemble.log; exit 1; }
-          "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex out/classes4.patched.dex smali.check > out/baksmali.log 2>&1 || { tail -n 20 out/baksmali.log; exit 1; }
-          "$PY" roundtrip.py smali.orig smali smali.check
-          echo "######## 5. register lint"
-          "$PY" dalvik_lint.py out/classes4.patched.dex
-          echo "######## 6. build the APKs"
-          for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
-            "$PY" build_nokey.py "$v" > "out/build-$v.log" 2>&1 || { tail -n 20 "out/build-$v.log"; exit 1; }
-            tail -n 2 "out/build-$v.log"
+          for set in $PATCH_SETS; do
+            case "$set" in
+              nokey) unset KAWAII_SIGNEDIN ;;
+              signedin) export KAWAII_SIGNEDIN=1 ;;
+              *) echo "unknown patch set $set"; exit 1 ;;
+            esac
+            echo "######## 3. [$set] patch the classes4 tree"
+            rm -rf smali smali.check
+            cp -r smali.orig smali
+            "$PY" patch_nokey.py smali
+            echo "######## 4. [$set] classes4.dex, then re-disassemble it"
+            "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex smali out/classes4.patched.dex 27 > out/assemble.log 2>&1 || { tail -n 20 out/assemble.log; exit 1; }
+            "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex out/classes4.patched.dex smali.check > out/baksmali.log 2>&1 || { tail -n 20 out/baksmali.log; exit 1; }
+            "$PY" roundtrip.py smali.orig smali smali.check
+            echo "######## 5. [$set] register lint"
+            "$PY" dalvik_lint.py out/classes4.patched.dex
+            echo "######## 6. [$set] build the APKs"
+            names=""
+            for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
+              "$PY" build_nokey.py "$v" > "out/build-$set-$v.log" 2>&1 || { tail -n 20 "out/build-$set-$v.log"; exit 1; }
+              tail -n 2 "out/build-$set-$v.log"
+              case "$v" in plain) names="$names kawaii-1.9.1-$set.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget.apk" ;; esac
+            done
+            echo "######## 7. [$set] independent verification of the APKs"
+            "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
+            tail -n 3 "out/check_apks-$set.log"
           done
-          echo "######## 7. independent verification of the APKs"
-          "$PY" check_apks.py > out/check_apks.log 2>&1 || { grep -n "FAIL\|Traceback\|Error" out/check_apks.log | cut -c1-240 | head -n 20; tail -n 1 out/check_apks.log; exit 1; }
-          tail -n 3 out/check_apks.log
           sha256sum /storage/emulated/0/apks/kawaii-*.apk
 
       - name: Keep the logs
