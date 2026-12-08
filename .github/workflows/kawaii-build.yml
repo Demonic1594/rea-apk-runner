@@ -1,0 +1,126 @@
+name: kawaii-build
+
+# Builds the Kawaii 1.9.1 instrumented APKs on the runner instead of on the phone.
+#
+# Inputs come from the "targets" release of this repo:
+#   base.apk                   the original APK (sha256 pinned in build_nokey.py)
+#   kawaii-build-inputs.tar.gz the smali tree, the Java sources, the tools jars, the build scripts
+#   apkpatch.tar.gz            the alignment-preserving repacker and its tools
+# The scripts keep their on-device paths (/workspace/apkpatch, /workspace/rea-apk-runner/work/kawaii-nokey,
+# /storage/emulated/0/apks, /usr/lib/jvm/java-17-openjdk, /tmp/opencode/venv), so those paths are recreated here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'plain | gadget | both'
+        required: false
+        default: 'both'
+      skip_test:
+        description: 'Skip the JVM functional test of the no-key classes (true/false)'
+        required: false
+        default: 'false'
+      inputs_asset:
+        description: 'Inputs tarball in the "targets" release'
+        required: false
+        default: 'kawaii-build-inputs.tar.gz'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kawaii-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The paths the scripts expect
+        run: |
+          sudo mkdir -p /workspace/apkpatch /workspace/rea-apk-runner/keys /workspace/rea-apk-runner/work/kawaii-nokey /storage/emulated/0/apks /tmp/opencode /usr/lib/jvm
+          sudo chown -R "$USER" /workspace /storage
+          cp keys/debug.keystore /workspace/rea-apk-runner/keys/
+          sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
+          python3 -m venv /tmp/opencode/venv
+          /tmp/opencode/venv/bin/pip install -q loguru
+          /usr/lib/jvm/java-17-openjdk/bin/java -version 2>&1 | head -n 1
+
+      - name: Download the inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS: ${{ inputs.inputs_asset }}
+        run: |
+          mkdir -p /tmp/dl
+          gh release download targets -p base.apk -p "$INPUTS" -p apkpatch.tar.gz -D /tmp/dl
+          mv /tmp/dl/base.apk /storage/emulated/0/apks/base.apk
+          sha256sum /storage/emulated/0/apks/base.apk
+          tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace
+          tar xzf "/tmp/dl/$INPUTS" -C /workspace/rea-apk-runner/work/kawaii-nokey
+          ls /workspace/rea-apk-runner/work/kawaii-nokey | head -n 40
+
+      - name: Build
+        env:
+          VARIANT: ${{ inputs.variant }}
+          SKIP_TEST: ${{ inputs.skip_test }}
+        run: |
+          cd /workspace/rea-apk-runner/work/kawaii-nokey
+          J=/usr/lib/jvm/java-17-openjdk/bin
+          PY=/tmp/opencode/venv/bin/python
+          TOOLS=/workspace/apkpatch/tools
+          mkdir -p out
+          set -e
+          echo "######## 1. compile the no-key classes from Java"
+          ./java/build.sh > out/java-build.log 2>&1 || { tail -n 30 out/java-build.log; exit 1; }
+          grep "link check:\|verify:" out/java-build.log
+          if [ "$SKIP_TEST" != "true" ]; then
+            echo "######## 2. functional test on the JVM"
+            ./java/test/run.sh > java/test/run.log 2>&1 || { grep -n "FAIL\|Exception\|error:" java/test/run.log | head -n 20; exit 1; }
+            tail -n 1 java/test/run.log
+          fi
+          echo "######## 3. patch the classes4 tree"
+          rm -rf smali smali.check
+          cp -r smali.orig smali
+          "$PY" patch_nokey.py smali
+          echo "######## 4. classes4.dex, then re-disassemble it"
+          "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex smali out/classes4.patched.dex 27 > out/assemble.log 2>&1 || { tail -n 20 out/assemble.log; exit 1; }
+          "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex out/classes4.patched.dex smali.check > out/baksmali.log 2>&1 || { tail -n 20 out/baksmali.log; exit 1; }
+          "$PY" roundtrip.py smali.orig smali smali.check
+          echo "######## 5. register lint"
+          "$PY" dalvik_lint.py out/classes4.patched.dex
+          echo "######## 6. build the APKs"
+          for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
+            "$PY" build_nokey.py "$v" > "out/build-$v.log" 2>&1 || { tail -n 20 "out/build-$v.log"; exit 1; }
+            tail -n 2 "out/build-$v.log"
+          done
+          echo "######## 7. independent verification of the APKs"
+          "$PY" check_apks.py > out/check_apks.log 2>&1 || { grep -n "FAIL\|Traceback\|Error" out/check_apks.log | cut -c1-240 | head -n 20; tail -n 1 out/check_apks.log; exit 1; }
+          tail -n 3 out/check_apks.log
+          sha256sum /storage/emulated/0/apks/kawaii-*.apk
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kawaii-build-logs
+          path: /workspace/rea-apk-runner/work/kawaii-nokey/out/*.log
+          if-no-files-found: ignore
+
+      - name: The APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: kawaii-apks
+          path: /storage/emulated/0/apks/kawaii-*.apk
+          if-no-files-found: error
