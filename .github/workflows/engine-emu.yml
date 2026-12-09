@@ -13,7 +13,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: engine-emu-${{ github.ref }}
@@ -87,6 +87,7 @@ jobs:
           ls -la work/kawaii-vm-traces.zip | awk '{print $5, $9}'
 
       - name: Publish
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -95,6 +96,7 @@ jobs:
           gh release upload kawaii-vm work/kawaii-vm-traces.zip --clobber
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: kawaii-vm-traces
           path: work/out
