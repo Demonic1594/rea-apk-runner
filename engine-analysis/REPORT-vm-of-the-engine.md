@@ -37,30 +37,51 @@ one byte with a constant, it is the result of a few thousand decoded instruction
 
 ## 2. What the capability does to the machine
 
-`experiments.py` replays the same saved state with the capability changed:
+`experiments.py` replays the same saved state 34 times with the capability changed (GitHub Actions, run of
+Dec 9; the full table is in `results/2026-12-10-engine-emu/summary.md`). Every run ends in the same
+place: "A current native authorization capability is required" - the replay starts from a state captured
+in a process that was NOT authorised, with the authorised data of another process put on top. What differs
+is HOW FAR the machine gets and WHERE it stops doing what the reference run does:
 
-| run | blocks | fetches | ended by | message | same as `base` for | same as `auth` for | first difference vs `auth` |
-|---|---|---|---|---|---|---|---|
-| `base` | 40799 | 4819 | unmapped access at `0xb40000792ec3f150` from `E+0x342bb04` | "capability is required" | itself | 2197 of 6228 | fetch 2197: `E+0x28ca784`, `E+0x3024805` |
-| `auth` | 53468 | 6228 | the same access | "capability is required" | 2197 of 4819 | - | - |
-| `auth_count1` | 53468 | 6228 | the same access | "capability is required" | 2197 of 4819 | 6228 of 6228 | none |
-| `auth_zq03` (count = 0) | 40781 | 4819 | the same access | "capability is required" | 4819 of 4819 | 2197 of 6228 | fetch 2197 |
-| `auth_bit0` (one bit flipped in the first wrapped qword) | 53468 | 6228 | the same access | "capability is required" | 2197 of 4819 | 6228 of 6228 | none |
+| change | fetches | the run is the `auth` run until fetch | conclusion |
+|---|---|---|---|
+| no capability (`base`) | 4819 | 2197 | - |
+| the authorised 96 bytes (`auth`) | 6228 | - | +1409 instructions of verification |
+| status byte `E+0x243f568` = 0 | 4594 | 1980 (already differs from `base` there) | the status byte decides BEFORE the capability is looked at |
+| count `E+0x243f6b8` = 0 | 4819 | 2197 | exactly the run without a capability |
+| count = 1 | 6228 | all | 1 and 2 are the same |
+| qword 0 of the 96 bytes = 0 | 5458 | 2745 | qword 0 is used, later |
+| qword 4 (first wrapped qword) = 0 | 5031 | 2413 | the wrapped data is used, from fetch 2413 |
+| any other single qword = 0 | 6228 | all | not read for control flow in this path |
+| one flipped bit (bit 0) in ANY of the 12 qwords | 6228 | all | **single bits never change one fetch** |
+| server time = 0, flag `E+0x243d260` = 1, once-flag = 2 | 6228 | all | not read for control flow here |
+| the 128-hex string gone, or its heap pages missing | 6228 | all | not read in this path |
+| `E+0x243f560..0x243f5a0` = 0 (contains the status byte) | 4594 | 1980 | the same as status = 0 |
 
-- The runs are identical until fetch 2197. There the handler at `E+0x28ca784` (`ldr w26, [x30, x6]` - a
-  load from a table indexed by `x6`) reads `E+0x30248dc` without a capability and `E+0x3024805` with one:
-  **the index comes from the capability**, so far only its count field (`E+0x243f6b8`, 2 in the authorised
-  image) is known to matter: with count = 0 the run is the `base` run, with count = 1 or 2 it is the
-  `auth` run.
-- With a capability the machine executes 1409 more instructions (fetches 2198..6228): the verification
-  of the 96 bytes. One flipped bit in a wrapped qword does not change one fetch of that verification:
-  the comparison does not branch on the data (constant time, or the difference is accumulated).
-- The authorised image comes from another process than the saved state (pid 15328 against 24492). The
-  verification fails in the replay and the run ends in the same "capability is required" as without any
-  capability. So the 96 bytes are bound to something that is not in the 96 bytes: a key that the engine
-  keeps elsewhere (its data image, its stack, or derived per process).
-- The replay cannot go past `E+0x342bb04`: the engine then reads a Java object of the real process
-  (`0xb40000792ec3f150`, Scudo-tagged) to hand it the message; that part is Java, not the machine.
+What follows from it:
+
+1. **Fetch 1980, handler `E+0x2bf4af0`:** the status byte (`E+0x243f568`) selects the path. With 1 the
+   machine goes on to the capability.
+2. **Fetch 2197, handler `E+0x28ca784`** (`ldr w26, [x30, x6]`, a load from a table at `E+0x30248xx`
+   indexed by `x6`): the index comes from the capability - with count 0 the operand is `E+0x30248dc`
+   (the short run), with count >= 1 it is `E+0x3024805` (the long run). This is the "is there a lease at
+   all" decision.
+3. **Fetch 2413 and 2745:** the wrapped data is used from there (qword 4 at 2413, qword 0 at 2745), but
+   always through whole qwords: zeroing changes the path, a single bit does not. So the verification
+   is made constant-time on purpose (differences are accumulated, the verdict falls at the end), or the
+   bits looked at are in the upper parts of those qwords. Either way: **there is no single byte whose
+   change turns "required" into "authorised"** - the earlier sweeps that found none are explained.
+4. The 128-hex string (sha256(accountId) + nonce), the server time and the two flags do not take part in
+   the install path's decision. They belong to the authorisation path (`nativeAuthorize`), not here.
+5. The verification of the real capability FAILS in the replay. Since the data is the genuine authorised
+   data, what is missing is on the other side: the key the 64 wrapped bytes are bound to. It is not in
+   the capability, not in the string, not in the two heap pages of the authorised process that were
+   saved (`auth_noheap` is identical to `auth`), not in `E+0x243f560..0x243f780`. Candidates: the rest of
+   the authorised data image (1.7 MB, of which only 544 bytes were overlaid - the whole image cannot be
+   overlaid because it carries pointers of its own process), the thread's stack, or a value derived per
+   process (AT_RANDOM, a pointer, the Scudo tag).
+6. The replay always stops at `E+0x342bb04`, where the engine reads a Java object of the real process
+   (`0xb40000792ec3f150`) to hand it the message; that is Java, not the machine.
 
 ## 3. The authorised state of the engine's data (cap-auth/lab-15328-auth-mem.bin)
 
