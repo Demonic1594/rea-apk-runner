@@ -1,6 +1,8 @@
 # The virtual machine of the Kawaii 1.9.1 engine - what the replays show
 
 State of Dec 10, 2026 (work of one night, with the emulator on saved device states; see `experiments.py`).
+All runs of section 2 are in `results/2026-12-10-engine-emu/`; the access lists are the artifact
+`kawaii-vm-traces` of workflow run 48399579814.
 
 ## 1. The licence logic is an interpreter, and its program is read backwards
 
@@ -38,10 +40,8 @@ one byte with a constant, it is the result of a few thousand decoded instruction
 ## 2. What the capability does to the machine
 
 `experiments.py` replays the same saved state 34 times with the capability changed (GitHub Actions, run of
-Dec 9; the full table is in `results/2026-12-10-engine-emu/summary.md`). Every run ends in the same
-place: "A current native authorization capability is required" - the replay starts from a state captured
-in a process that was NOT authorised, with the authorised data of another process put on top. What differs
-is HOW FAR the machine gets and WHERE it stops doing what the reference run does:
+Dec 9; the full table is in `results/2026-12-10-engine-emu/summary.md`). What differs between the runs is
+HOW FAR the machine gets and WHERE it stops doing what the reference run does:
 
 | change | fetches | the run is the `auth` run until fetch | conclusion |
 |---|---|---|---|
@@ -73,15 +73,17 @@ What follows from it:
    change turns "required" into "authorised"** - the earlier sweeps that found none are explained.
 4. The 128-hex string (sha256(accountId) + nonce), the server time and the two flags do not take part in
    the install path's decision. They belong to the authorisation path (`nativeAuthorize`), not here.
-5. The verification of the real capability FAILS in the replay. Since the data is the genuine authorised
-   data, what is missing is on the other side: the key the 64 wrapped bytes are bound to. It is not in
-   the capability, not in the string, not in the two heap pages of the authorised process that were
-   saved (`auth_noheap` is identical to `auth`), not in `E+0x243f560..0x243f780`. Candidates: the rest of
-   the authorised data image (1.7 MB, of which only 544 bytes were overlaid - the whole image cannot be
-   overlaid because it carries pointers of its own process), the thread's stack, or a value derived per
-   process (AT_RANDOM, a pointer, the Scudo tag).
-6. The replay always stops at `E+0x342bb04`, where the engine reads a Java object of the real process
-   (`0xb40000792ec3f150`) to hand it the message; that is Java, not the machine.
+5. **The message "A current native authorization capability is required." is not the verdict.** The replay
+   of the authorised process's OWN saved state (`cap-auth/lab-15328-1-install`: the registers at the flag
+   read during `nativeInstall`, 3 seconds after its authorised image was saved) takes the long path too
+   (6228 fetches) and arrives at the very same message. So the engine writes this line in an authorised
+   session as well; what the vendor's app makes of it is decided after a call through a Roblox/Java object
+   of the real process (`0xb40000792eb91e70`, read at `E+0x342bb04`), which the emulator does not have: with
+   that memory zeroed the machine runs 2500 more blocks and stops on a null object. The outcome of the
+   verification (the return value of `nativeInstall`) therefore lies behind memory that was not captured.
+6. What the replays DO show is the difference between "no lease" and "lease": +1409 instructions between
+   fetch 2198 and 6228, fed by qword 0 and the wrapped qwords of the capability, in a way that no single
+   bit changes - the shape of a deliberate constant-time verification of wrapped data.
 
 ## 3. The authorised state of the engine's data (cap-auth/lab-15328-auth-mem.bin)
 
@@ -115,26 +117,28 @@ handler `E+0x28ca784`), that the count field opens the verification and that the
 branch on single bits, and that the capability is bound to state outside the 96 bytes.
 
 Not known: the instruction set (what the ~1500 handlers compute), the encoding of an instruction
-(opcode field, operand widths, how the rolling key is derived), and what the 64 bytes of wrapped data
-are bound to. Three ways forward, in order of promise:
+(opcode field, operand widths, how the rolling key is derived), what the 64 bytes of wrapped data are
+bound to, and the result of the verification (it falls after a call into memory that was not captured).
+Ways forward, in order of promise:
 
-1. **A state captured in the same process as the authorised image.** `cap-auth/` has the authorised data
-   of pid 15328 and pieces of its install (`lab-15328-1-install-*`) but not a register state for the
-   install path. One more capture (the flag read during `nativeInstall` in an authorised session, plus
-   `memdump` of the engine's data) would make the replay a true one: the verification would succeed,
-   and the diff of a good against a bad signature would show where the 64 bytes are decided.
-2. **Lifting by emulation.** The interpreter has no secrets from an emulator: every handler can be run
-   alone on symbolic input to get its semantics (register in, register out), the rolling key can be
-   followed, and the 4819 fetches of the install path can be turned into a listing of a few hundred
-   instructions. `emu/show.py OFF COUNT` disassembles a handler; the fetch list of `vmtrace.py` is
-   the order to work in.
+1. **Lifting by emulation.** The interpreter has no secrets from an emulator: every handler can be run
+   alone on controlled input to get its semantics (which register it reads, what it writes, how it moves
+   the pointer and the rolling key). With ~1500 handlers that is a mechanical job for scripts on GitHub
+   Actions: the fetch list of `vmtrace.py` gives the order, `emu/show.py OFF COUNT` disassembles a
+   handler, and the 4819 fetches of the no-lease path would then read as a program of a few hundred
+   instructions - among them the table lookup at fetch 2197 and the consumers of the capability at 2413
+   and 2745.
+2. **The memory after the message.** To see the verdict, the emulator needs the pages around
+   `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
+   authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device
+   address. Then the authorised replay runs to the return of `nativeInstall`, and the diff against a
+   run with one wrapped qword zeroed shows the instruction that decides.
 3. **A real lease with a known device id inside the emulator.** `emu/emu.py` can in principle run the
    natives from a cold start (`bootstrap`, `install`, `beginauthorization`, `authorize LEASE SIG`), which
    would allow the verification of a real signature to be traced. Today its `bootstrap` stops after a few
    blocks at a Java-heap pointer of the process the images came from (`0xb4000078434ecbc0`, read at
-   `E+0x2facbf0`), with or without the app's native libraries present: that path has to be repaired first
-   (the saved-state replays of `ctx.py` are not affected). The libraries it may need are back in
-   `kawaii-nokey/apk-libs/arm64-v8a` (`--libdir`).
+   `E+0x2facbf0`): that path has to be repaired first (the saved-state replays of `ctx.py` are not
+   affected). The libraries it may need are in `kawaii-nokey/apk-libs/arm64-v8a` (`--libdir`).
 
 What is meanwhile not needed for use: the signed-in build (see kawaii-nokey/README.md) obtains real
 leases with the vendor's own flow; the machine is only in the way of an offline, server-less use.
