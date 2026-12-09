@@ -50,8 +50,9 @@ jobs:
       - name: The captures from the device
         run: |
           set -euo pipefail
-          python3 engine-analysis/vmtrace.py summary work/kawaii-nokey/ctx-A/*.reads.txt work/kawaii-nokey/ctx-E/*.reads.txt work/kawaii-nokey/ctx-F/*.reads.txt > work/out/captures-summary.txt 2>&1
-          head -n 60 work/out/captures-summary.txt
+          ls work/kawaii-nokey/*/*.reads.txt
+          python3 engine-analysis/vmtrace.py summary work/kawaii-nokey/ctx-*/*.reads.txt > work/out/captures-summary.txt 2>&1 || { cat work/out/captures-summary.txt; exit 1; }
+          head -n 70 work/out/captures-summary.txt
 
       - name: The experiments
         env:

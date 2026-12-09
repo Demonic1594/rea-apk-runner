@@ -665,6 +665,8 @@ def gen(n, seed, out_dir, answers_dir, embed_k=0):
 
 
 def embed(image, out_c, name):
+    """the program as data together with the machine; the one exported function is vmlab_NNNN"""
+    name = name.replace("sample_", "vmlab_")
     lines = ["#include <stdint.h>", "#include <string.h>", '#include "vm.h"', "",
              "/* %s: a program of the machine as data */" % name, "static const uint8_t %s_prog[] = {" % name]
     for i in range(0, len(image), 16):
