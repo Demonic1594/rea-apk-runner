@@ -61,6 +61,51 @@ step  handler       operand          size  value            pointer register(s) 
   symbolic execution (the operand and the pointer register are the two tainted inputs of a handler);
   by hand it is hopeless for ~1500 handlers.
 
+### 1c. How a field is decoded, how the key runs, and how the machine jumps
+
+The blocks of the first instructions in execution order (`emu/ctx.py --trace`, reduced to the instructions
+that matter; everything not shown is arithmetic on registers that the instruction does not use):
+
+```
+E+0x329229c  ldurh w7, [x11, #-2]            field 1 (16 bits), decoded:
+             eor w7, w7, w20  ;  bfi w7, w7, #0x10, #0x10  ;  ror w7, w7, #1
+E+0x31c3f1c  sub w7, w29, w7 ; sub w7, w7, w15, uxtw
+E+0x31c3f44  uxth w7, w7
+E+0x31c3f7c  eor x20, x20, x7                 THE KEY: x20 = x20 XOR decoded(field)
+             add x7, sp, x7                  the decoded field is an OFFSET IN THE STACK FRAME:
+                                             x7 = sp + offset  (a virtual variable of the machine)
+E+0x375ef78  ldur w6, [x11, #-6]            field 2 (32 bits)
+E+0x30b3cf8  eor w6, w6, w20                 decoded with the key AS IT IS NOW
+             ...  rev w6, w6 ; ror w6, w6, w21
+E+0x320fc54  eor x20, x20, x0                 the key again
+E+0x34cb790  str w0, [x25, x29] ; br x23     THE JUMP: the next handler's address is in x23
+E+0x33248a4  ldurh w24, [x11, #-2]          the next handler: the next field
+             eor w24, w24, w20 ; ...
+E+0x33d3f00  eor x20, x20, x24
+E+0x361b258  ldur x2, [x11, #-0x12]         field (64 bits)
+             eor x2, x2, x20
+```
+
+So the machine is:
+
+- **Memory-based.** Its variables are slots of the native stack frame; a decoded 16-bit field is the
+  offset of a slot (`add x7, sp, x7`). 32-bit and 64-bit fields are immediates or further offsets.
+- **Encrypted with one rolling key.** Every field is XORed with the key register (`x20` in these
+  handlers), passes a bit permutation (`bfi` byte replication, `ror`, `rev`, `uxth`), and is then XORed
+  into the key itself. The key of a field therefore depends on every field decoded before it - which is
+  the measured fact that one changed byte breaks everything after it.
+- **Jump-threaded.** The handler does not fall through to a fixed successor: it computes an address into a
+  register (`x23` here, other handlers use x20, x3, x4, x6, x9, x12, x7) and jumps with `br`. The taint
+  table shows that of the 1,583 indirect jumps of the no-lease run all but the 6 through the state table
+  (`br x17`) are decided by fetched fields. There is no opcode table: the choice of the next handler is
+  arithmetic on decoded fields, and every handler is unique code (1,526 in this one path).
+- **Handlers are long.** Between two fetches the engine executes 24 to 493 instructions (median 67),
+  344,790 in the whole no-lease path: scattered small blocks joined by junk `bl`s, most of it arithmetic
+  on registers the field never touches.
+- A fetched field decides a branch or an indirect jump before the next fetch in 3,232 of 4,818 cases,
+  at 469 distinct decision points (most frequent: `E+0x2cbde94`, `E+0x33f0fc0`, `E+0x3568a30` - all
+  `br` through a computed register).
+
 This is why a byte patch of the data does not change the decision: the decision is not a comparison of
 one byte with a constant, it is the result of a few thousand decoded instructions.
 
@@ -138,26 +183,37 @@ the VM block `E+0x2d165ec`) calls the VM functions `E+0x1356f78(a, b, sig, out96
 
 ## 5. Where this stands, and what would move it
 
-Known now: the shape of the machine (backward pointer, operand widths, XOR rolling key, inlined
-dispatch), the exact place where the capability changes what the machine does (fetch 2197,
-handler `E+0x28ca784`), that the count field opens the verification and that the verification does not
-branch on single bits, and that the capability is bound to state outside the 96 bytes.
+Known now:
 
-Not known: the instruction set (what the ~1500 handlers compute), the encoding of an instruction
-(opcode field, operand widths, how the rolling key is derived), what the 64 bytes of wrapped data are
-bound to, and the result of the verification (it falls after a call into memory that was not captured).
+- The shape of the machine: a memory-based interpreter whose variables are slots of the native stack
+  frame; its program is a stream of fields read backwards (1, 2, 4, 8 bytes), each decoded by XOR with one
+  rolling key that every decoded field changes, and then used as a slot offset, an immediate, or part of
+  the address of the next handler; the handlers are unique, scattered, jump-threaded code (`br` through a
+  computed register), and between two fetches the engine runs 24 to 493 instructions (section 1).
+- Where the capability changes what the machine does: fetch 1980 (the status byte), fetch 2197 (the
+  count field: with 0 the machine never looks at the lease, with 1 or more it runs 1,409 more
+  instructions), fetch 2413 and 2745 (the wrapped qwords are used there).
+- That single bits of the capability never change one fetch: the verification does not branch on data.
+- That "A current native authorization capability is required." is written in authorised sessions too and
+  is not the verdict.
+
+Not known: the per-handler semantics (which slot is read, which operation is applied, how the next
+handler's address is computed), what the 64 bytes of wrapped data of the capability are bound to, and
+the result of the verification (it falls after a call into memory that was not captured).
+There is no fixed instruction set to recover: what an instruction does is what its few handlers do
+with the slots and immediates its fields name.
+
 Ways forward, in order of promise:
 
-1. **Lifting by taint.** The interpreter has no secrets from an emulator. The raw material is there
-   now: for every executed instruction the handler, the operand, the pointer register and all
-   registers before and after (`*.lift.txt`). Each handler runs alone on controlled input (Unicorn, on
-   GitHub Actions) with the operand and the pointer register marked as tainted; what survives of the
-   two at the handler's output - the new pointer, a decoded opcode, a value pushed or popped - is the
-   handler's semantics, and the remaining 10-15 register changes are noise to be discarded. With
-   ~1500 handlers that is a mechanical job for a script; the result is an instruction set, and the
-   4819 fetches of the no-lease path read as a program - among its instructions the table lookup at
-   fetch 2197 and the consumers of the capability at 2413 and 2745. `emu/show.py OFF COUNT`
-   disassembles a handler.
+1. **Lifting handler by handler with symbolic execution.** A handler is short (tens of useful
+   instructions) and has one entry (the fetch) and one exit (the `br`). Run it with the registers of
+   the trace and the field bytes symbolic, and the exit gives two formulas: the next handler's address
+   and what was written to which slot. The taint pass already names the inputs that matter (the field,
+   the key register, the pointer) and the outputs (data registers, deciding branches); an SMT-based
+   lifter (angr, Triton or Miasm on GitHub Actions) turns that into expressions for each of the 1,526
+   handlers of a path. With them the path reads as a program: slots, constants, operations, jumps.
+   The raw material is in place: `*.lift.txt` (registers at every fetch), `*.taint` (what each field
+   influences), `first blocks` traces on request.
 2. **The memory after the message.** To see the verdict, the emulator needs the pages around
    `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
    authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device
