@@ -165,6 +165,40 @@ def diff(pa, pb):
     print("stack reads: A %d, B %d" % (len(sa), len(sb)))
 
 
+def lift(reads, regs, out, start=0, count=0):
+    """every executed instruction of the machine with its effect: the handler, the operand, the register
+    that pointed at the operand, and every register the handler changed (old -> new)"""
+    rows = [r for r in load(reads) if r["kind"] == "fetch"]
+    lines = [l.split() for l in open(regs) if l.strip()]
+    if len(lines) != len(rows):
+        print("lift: %d fetches but %d register lines - the files are not from the same run" % (len(rows), len(lines)), file=sys.stderr)
+    prev = None
+    out_lines = ["step  handler       operand          size  value            pointer register(s)   registers changed since the previous fetch (old -> new)"]
+    for r, l in zip(rows, lines):
+        regs = [int(x, 16) for x in l[2:]]
+        a = r["addr"]
+        ptrs = ["x%d" % i for i, v in enumerate(regs) if a <= v < a + 0x40]
+        if prev is not None:
+            ch = []
+            for i, (p, v) in enumerate(zip(prev, regs)):
+                if p != v:
+                    d = (v - p) & 0xFFFFFFFFFFFFFFFF
+                    ds = ("%+d" % (d - (1 << 64))) if d >= 0x8000000000000000 else ("+%d" % d)
+                    tag = "x%d" % i if i < 31 else "sp"
+                    if a <= v < a + 0x40 or a <= p < a + 0x40:
+                        ch.append("%s=%x (%s) *" % (tag, v, ds))
+                    else:
+                        ch.append("%s (%s)" % (tag, ds))
+            changes = " ".join(ch)
+        else:
+            changes = "(first)"
+        prev = regs
+        out_lines.append("%5d  E+0x%-8x  E+0x%-8x  %d     %-16s %-20s %s" % (r["step"], r["pc"], r["off"], r["size"], "%x" % r["value"], ",".join(ptrs), changes))
+    open(out, "w").write("\n".join(out_lines) + "\n")
+    for l in out_lines[:1 + count]:
+        print(l[:230])
+
+
 def tsv(path, out):
     rows = load(path)
     with open(out, "w") as f:
@@ -187,6 +221,11 @@ def main():
     d = sub.add_parser("diff")
     d.add_argument("a")
     d.add_argument("b")
+    li = sub.add_parser("lift")
+    li.add_argument("reads")
+    li.add_argument("regs")
+    li.add_argument("out")
+    li.add_argument("--count", type=int, default=40)
     t = sub.add_parser("tsv")
     t.add_argument("file")
     t.add_argument("out")
@@ -198,6 +237,8 @@ def main():
         fetch_list(a.file, a.start, a.count)
     elif a.cmd == "diff":
         diff(a.a, a.b)
+    elif a.cmd == "lift":
+        lift(a.reads, a.regs, a.out, count=a.count)
     elif a.cmd == "tsv":
         tsv(a.file, a.out)
 

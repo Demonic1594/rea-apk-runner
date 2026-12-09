@@ -57,9 +57,14 @@ def prepare(work, out, name, cap=None, extra=(), pokes=()):
     return d, args
 
 
-def run(work, d, apk, args, py, budget):
+WITH_REGS = ("base", "auth", "authproc")             # the runs whose every fetch is written with the registers
+
+
+def run(work, d, apk, args, py, budget, stem=STEM, regs=False):
     t0 = time.time()
-    cmd = [py, os.path.join(work, "emu", "ctx.py"), os.path.join(d, STEM), "--apk", apk, "--brief", "--quiet", "--allreads", "--max-instructions", "80000000"] + args
+    cmd = [py, os.path.join(work, "emu", "ctx.py"), os.path.join(d, stem), "--apk", apk, "--brief", "--quiet", "--allreads", "--max-instructions", "80000000"] + args
+    if regs:
+        cmd += ["--regs", os.path.join(d, stem + ".regs")]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=budget)
     except subprocess.TimeoutExpired:
@@ -73,9 +78,10 @@ def run(work, d, apk, args, py, budget):
                     res[k] = v
     res["blocks"] = int(res.get("blocks", 0) or 0)
     try:
-        res["fetches"] = sum(1 for x in vmtrace.load(os.path.join(d, STEM + ".reads.txt")) if x["kind"] == "fetch")
+        res["fetches"] = sum(1 for x in vmtrace.load(os.path.join(d, stem + ".reads.txt")) if x["kind"] == "fetch")
     except OSError:
         pass
+    res["stem"] = stem
     if res["stopped"] == "?":
         tail = [l for l in r.stderr.strip().splitlines() if l.strip()]
         res["stopped"] = "crashed: " + (tail[-1] if tail else "without a message")[:200]
@@ -137,11 +143,28 @@ def main():
         if only and name not in only and name not in ("base", "auth"):
             continue
         d, args = prepare(a.work, a.out, name, cap, extra, pokes)
-        res = run(a.work, d, a.apk, args, sys.executable, a.budget)
+        res = run(a.work, d, a.apk, args, sys.executable, a.budget, regs=name in WITH_REGS)
         res["dir"] = d
         results[name] = res
         print("%-14s blocks %7s  fetches %5s  %-34s %s  (%ss)" % (name, res["blocks"], res["fetches"], res["stopped"][:34], res["message"][:40], res["seconds"]), flush=True)
-    reads = lambda n: os.path.join(results[n]["dir"], STEM + ".reads.txt")
+    # the authorised process's own saved state (another capture than the one the experiments start from)
+    d = os.path.join(a.out, "authproc")
+    if not only or "authproc" in only:
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+        for f in os.listdir(os.path.join(a.work, "cap-auth")):
+            if f.startswith("lab-15328-") and not f.endswith((".reads.txt", ".data.txt", ".imports.txt", ".regs")):
+                shutil.copy(os.path.join(a.work, "cap-auth", f), d)
+        res = run(a.work, d, a.apk, [], sys.executable, a.budget, stem="lab-15328-1-install", regs=True)
+        res["dir"] = d
+        results["authproc"] = res
+        print("%-14s blocks %7s  fetches %5s  %-34s %s  (%ss)" % ("authproc", res["blocks"], res["fetches"], res["stopped"][:34], res["message"][:40], res["seconds"]), flush=True)
+    for name in WITH_REGS:
+        if name in results and os.path.exists(os.path.join(results[name]["dir"], results[name]["stem"] + ".regs")):
+            vmtrace.lift(os.path.join(results[name]["dir"], results[name]["stem"] + ".reads.txt"),
+                         os.path.join(results[name]["dir"], results[name]["stem"] + ".regs"), os.path.join(a.out, "%s.lift.txt" % name), count=0)
+    reads = lambda n: os.path.join(results[n]["dir"], results[n]["stem"] + ".reads.txt")
     lines = ["| run | blocks | fetches | ended by | message | same as `base` for | same as `auth` for | first difference (handler, operand) vs `auth` |",
              "|---|---|---|---|---|---|---|---|"]
     for name, res in results.items():

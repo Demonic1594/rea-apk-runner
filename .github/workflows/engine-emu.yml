@@ -74,9 +74,25 @@ jobs:
           done
           cp work/out/runs/summary.md work/out/summary.md
           cp work/out/runs/summary.json work/out/summary.json
+          cp work/out/runs/*.lift.txt work/out/
+          wc -l work/out/*.lift.txt
           rm -f work/out/runs/*/*.bin work/out/runs/*/*.idx
           ls -la work/out | head -n 60
           du -sh work/out
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd work && zip -qr kawaii-vm-traces.zip out && cd ..
+          ls -la work/kawaii-vm-traces.zip | awk '{print $5, $9}'
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view kawaii-vm >/dev/null 2>&1 || gh release create kawaii-vm --title "kawaii-vm" --notes "Replays of the Kawaii 1.9.1 engine's virtual machine (see engine-analysis/REPORT-vm-of-the-engine.md): every access list, the register trace and the lifted listing of the no-lease and the lease path."
+          gh release upload kawaii-vm work/kawaii-vm-traces.zip --clobber
 
       - uses: actions/upload-artifact@v4
         with:
