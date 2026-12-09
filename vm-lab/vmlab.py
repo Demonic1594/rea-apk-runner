@@ -395,19 +395,24 @@ C_BIN = {"add": "+", "sub": "-", "mul": "*", "div": "/", "mod": "%", "and": "&",
 
 
 def c_expr(e):
+    """every operand is made explicitly 64-bit, so that the C means exactly what the machine computes
+    (a plain int constant shifted by more than 31 would not be)"""
     t = e[0]
     if t == "k":
         v = e[1]
         if v == -(1 << 63):
             return "(-INT64_MAX - 1)"
-        return "(int64_t)%dLL" % v if abs(v) > 0x7FFFFFFF else ("(%d)" % v)
+        return "(int64_t)%d" % v
     if t == "a":
         return "a%d" % e[1]
     if t == "l":
         return "v%d" % e[1]
     if t == "u":
-        return "(%s%s)" % ("~" if e[1] == "not" else "-", c_expr(e[2]))
-    return "(%s %s %s)" % (c_expr(e[2]), C_BIN[e[1]], c_expr(e[3]))
+        return "(%s(int64_t)(%s))" % ("~" if e[1] == "not" else "-", c_expr(e[2]))
+    op = e[1]
+    if op in CMP:
+        return "((int64_t)((%s) %s (%s)))" % (c_expr(e[2]), C_BIN[op], c_expr(e[3]))
+    return "((%s) %s (%s))" % (c_expr(e[2]), C_BIN[op], c_expr(e[3]))
 
 
 def c_stmt(s):
@@ -418,7 +423,7 @@ def c_stmt(s):
                 "} else {", "    v%d = %s;" % (s[2], c_expr(s[4])), "}"]
     _, i_idx, i_acc, start, count, step, init, body = s
     return ["int64_t v%d = %s;" % (i_idx, c_expr(start)), "int64_t v%d = %s;" % (i_acc, c_expr(("k", init))),
-            "while ((v%d - %s) < (%s & 15)) {" % (i_idx, c_expr(start), c_expr(count)),
+            "while ((v%d - %s) < ((int64_t)(%s) & 15)) {" % (i_idx, c_expr(start), c_expr(count)),
             "    v%d = %s;" % (i_acc, c_expr(body)), "    v%d += %d;" % (i_idx, step), "}"]
 
 

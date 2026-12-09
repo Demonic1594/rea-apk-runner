@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 vm-lab/vmlab.py driver work/answers work/driver.c
-          gcc -O2 -fwrapv -Wall -Wno-unknown-pragmas -o work/driver vm-lab/vm.c work/driver.c
+          gcc -O2 -fwrapv -w -o work/driver vm-lab/vm.c work/driver.c
           python3 vm-lab/crosscheck.py work/samples --driver work/driver
 
       - name: The tools
