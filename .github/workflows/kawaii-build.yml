@@ -102,8 +102,12 @@ jobs:
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
             rm -rf /tmp/wireproxy-src
             git clone -q --depth 1 --branch v1.0.7 https://github.com/pufferffish/wireproxy /tmp/wireproxy-src
-            (cd /tmp/wireproxy-src && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /workspace/rea-apk-runner/work/kawaii-nokey/mini/wireproxy ./cmd/wireproxy)
-            ls -la mini/wireproxy
+            git -C /tmp/wireproxy-src apply "$GITHUB_WORKSPACE/work/kawaii-nokey/mini/wireproxy-ipv6.patch"
+            git -C /tmp/wireproxy-src diff --stat
+            (cd /tmp/wireproxy-src && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/work/kawaii-nokey/mini/wireproxy" ./cmd/wireproxy)
+            # the same client for Linux/arm64: to test the tunnel's behaviour off the phone
+            (cd /tmp/wireproxy-src && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/work/kawaii-nokey/out/wireproxy-linux-arm64" ./cmd/wireproxy)
+            ls -la mini/wireproxy out/wireproxy-linux-arm64
             ;;
           esac
           J=/usr/lib/jvm/java-17-openjdk/bin
@@ -153,7 +157,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kawaii-build-logs
-          path: /workspace/rea-apk-runner/work/kawaii-nokey/out/*.log
+          path: |
+            /workspace/rea-apk-runner/work/kawaii-nokey/out/*.log
+            /workspace/rea-apk-runner/work/kawaii-nokey/out/wireproxy-linux-arm64
           if-no-files-found: ignore
 
       - name: The APKs
