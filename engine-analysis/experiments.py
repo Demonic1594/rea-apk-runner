@@ -57,14 +57,15 @@ def prepare(work, out, name, cap=None, extra=(), pokes=()):
     return d, args
 
 
-WITH_REGS = ("base", "auth", "authproc")             # the runs whose every fetch is written with the registers
+WITH_REGS = ("base", "auth", "authproc")             # the runs traced in full: registers at every fetch,
+                                                  # and what every fetched field influences (taint)
 
 
 def run(work, d, apk, args, py, budget, stem=STEM, regs=False):
     t0 = time.time()
     cmd = [py, os.path.join(work, "emu", "ctx.py"), os.path.join(d, stem), "--apk", apk, "--brief", "--quiet", "--allreads", "--max-instructions", "80000000"] + args
     if regs:
-        cmd += ["--regs", os.path.join(d, stem + ".regs")]
+        cmd += ["--regs", os.path.join(d, stem + ".regs"), "--taint", os.path.join(d, stem + ".taint")]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=budget)
     except subprocess.TimeoutExpired:

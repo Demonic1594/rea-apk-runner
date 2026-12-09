@@ -19,6 +19,7 @@ read with the instruction that made it) and turns them into:
   vmtrace.py fetch  RUN.reads.txt [--from N] [--count N]       the program stream in execution order
   vmtrace.py diff   A.reads.txt B.reads.txt                    where two runs stop doing the same thing
   vmtrace.py tsv    RUN.reads.txt OUT.tsv                      every event as a table
+  vmtrace.py dispatch RUN.taint                                 how the machine decides where to go (taint table)
 """
 import argparse
 import collections
@@ -199,6 +200,52 @@ def lift(reads, regs, out, start=0, count=0):
         print(l[:230])
 
 
+def dispatch(path):
+    """the statistics of a taint table (emu/ctx.py --taint): how the machine decides where to go"""
+    import collections
+    import statistics
+    rows = []
+    trailer = ""
+    for l in open(path, encoding="utf-8", errors="replace"):
+        if l.startswith("# indirect"):
+            trailer = l.strip()
+            continue
+        if l.startswith("#") or not l.strip():
+            continue
+        rows.append(l.rstrip("\n").split("\t"))
+    sizes = collections.Counter(int(r[3]) for r in rows)
+    lengths = [int(r[5]) for r in rows if r[5].isdigit()]
+    decided = 0
+    points = collections.Counter()
+    sinks = collections.Counter()
+    carry = [0, 0, 0]
+    for r in rows:
+        any_dep = False
+        for g, cell in enumerate(r[6:9]):
+            data, _, ctrl = cell.partition("/")
+            for x in data.split(","):
+                if x and x != "-":
+                    sinks[x] += 1
+                    carry[g] += 1
+            if ctrl and ctrl != "-":
+                any_dep = True
+                for c in ctrl.split(","):
+                    points[c.split("(")[0]] += 1
+        decided += any_dep
+    print("== %s" % path)
+    print("   %d fetches; field sizes %s" % (len(rows), dict(sorted(sizes.items()))))
+    if lengths:
+        print("   engine instructions between two fetches: min %d, median %d, max %d, mean %.0f (%d in total)" % (
+            min(lengths), statistics.median(lengths), max(lengths), sum(lengths) / len(lengths), sum(lengths)))
+    print("   a fetched field decides a branch or an indirect jump before the next fetch in %d of %d cases; %d distinct decision points" % (decided, len(rows), len(points)))
+    for pc, n in points.most_common(10):
+        print("      %-12s %d" % (pc, n))
+    print("   registers that hold something of a field one fetch later (most frequent): %s" % ", ".join("%s %d" % kv for kv in sinks.most_common(10)))
+    print("   fields still alive in registers 1, 2 and 3 fetches later: %d, %d, %d register mentions" % tuple(carry))
+    if trailer:
+        print("   " + trailer)
+
+
 def tsv(path, out):
     rows = load(path)
     with open(out, "w") as f:
@@ -226,6 +273,8 @@ def main():
     li.add_argument("regs")
     li.add_argument("out")
     li.add_argument("--count", type=int, default=40)
+    di = sub.add_parser("dispatch")
+    di.add_argument("files", nargs="+")
     t = sub.add_parser("tsv")
     t.add_argument("file")
     t.add_argument("out")
@@ -239,6 +288,9 @@ def main():
         diff(a.a, a.b)
     elif a.cmd == "lift":
         lift(a.reads, a.regs, a.out, count=a.count)
+    elif a.cmd == "dispatch":
+        for f in a.files:
+            dispatch(f)
     elif a.cmd == "tsv":
         tsv(a.file, a.out)
 

@@ -75,6 +75,12 @@ jobs:
           cp work/out/runs/summary.md work/out/summary.md
           cp work/out/runs/summary.json work/out/summary.json
           cp work/out/runs/*.lift.txt work/out/
+          for n in base auth authproc; do
+            f="work/out/runs/$n/lab-"*"-install.taint"
+            cp work/out/runs/$n/*.taint "work/out/$n.taint"
+            python3 engine-analysis/vmtrace.py dispatch "work/out/$n.taint" > "work/out/$n.dispatch.txt"
+          done
+          cat work/out/base.dispatch.txt
           wc -l work/out/*.lift.txt
           rm -f work/out/runs/*/*.bin work/out/runs/*/*.idx
           ls work/out | wc -l
