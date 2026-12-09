@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""
+vmtrace.py - the virtual machine of the Kawaii 1.9.1 engine, read out of emulated runs.
+
+The licence logic of the engine is not ordinary code: it is an interpreter whose handlers are scattered
+over the executable image and whose program is a byte stream that is walked DOWNWARD (the instruction
+pointer decreases). Every handler loads the operand of its instruction just below the pointer (1, 2, 4
+or 8 bytes), decodes it (mostly XOR with a rolling key register) and moves the pointer by the length of
+the instruction. This tool reads the access lists that emu/ctx.py writes (STEM.reads.txt: every memory
+read with the instruction that made it) and turns them into:
+
+  fetch      a read of the program stream (address inside the executable image, outside the state tables)
+  dispatch   a read of the state table at engine+0x22a6000..0x22a7000 (indirect jumps of the flattening)
+  data       a read of the engine's data (the flags, the capability, the locks)
+  stack      a read of the thread's stack or of the engine's hidden stack (copies of the capability ...)
+  import     a read of the engine's import table (engine+0x6038000..)
+
+  vmtrace.py summary RUN.reads.txt [RUN2.reads.txt ...]        one section per run
+  vmtrace.py fetch  RUN.reads.txt [--from N] [--count N]       the program stream in execution order
+  vmtrace.py diff   A.reads.txt B.reads.txt                    where two runs stop doing the same thing
+  vmtrace.py tsv    RUN.reads.txt OUT.tsv                      every event as a table
+"""
+import argparse
+import collections
+import re
+import sys
+
+LINE = re.compile(r"^E\+0x([0-9a-f]+)\s+(.*?)\s+\[0x([0-9a-f]+)(?: \(E\+0x([0-9a-f]+)\))?\] (\d+) = 0x([0-9a-f]+)")
+CODE_LO, CODE_HI = 0x2451000, 0x3820000            # the executable image (dump-b6)
+DATA_LO, DATA_HI = 0x2210000, 0x2451000            # the engine's data (dump-b4: 0x2210000..)
+STATE_LO, STATE_HI = 0x22a6000, 0x22a7000          # the state table of the flattened dispatch
+IMPORT_LO = 0x6038000
+
+
+def kind(off):
+    if off is None:
+        return "outside"
+    if STATE_LO <= off < STATE_HI:
+        return "dispatch"
+    if off >= IMPORT_LO:
+        return "import"
+    if DATA_LO <= off < DATA_HI:
+        return "data"
+    if CODE_LO <= off < CODE_HI:
+        return "fetch"
+    return "other"
+
+
+def load(path):
+    rows = []
+    for i, l in enumerate(open(path, encoding="utf-8", errors="replace")):
+        m = LINE.match(l.rstrip("\n"))
+        if not m:
+            continue
+        addr, off = int(m.group(3), 16), (int(m.group(4), 16) if m.group(4) else None)
+        ins = m.group(2).split(" | ")
+        rows.append({"step": len(rows), "pc": int(m.group(1), 16), "ins": ins, "addr": addr, "off": off,
+                     "size": int(m.group(5)), "value": int(m.group(6), 16), "kind": kind(off)})
+    return rows
+
+
+def ranges(addrs):
+    out = []
+    for a in sorted(addrs):
+        if out and a - out[-1][1] <= 64:
+            out[-1][1] = a
+        else:
+            out.append([a, a])
+    return out
+
+
+def summary(path):
+    rows = load(path)
+    print("== %s" % path)
+    print("   %d reads: %s" % (len(rows), ", ".join("%s %d" % kv for kv in sorted(collections.Counter(r["kind"] for r in rows).items()))))
+    f = [r for r in rows if r["kind"] == "fetch"]
+    if f:
+        handlers = collections.Counter(r["pc"] for r in f)
+        sizes = collections.Counter(r["size"] for r in f)
+        dec = collections.Counter()
+        for r in f:
+            for ins in r["ins"][1:]:
+                m = re.match(r"(\w+)", ins)
+                if m:
+                    dec[m.group(1)] += 1
+        print("   fetches: %d from %d handler(s); operand sizes %s" % (len(f), len(handlers), dict(sorted(sizes.items()))))
+        print("   program regions: %s" % ", ".join("E+0x%x..0x%x" % tuple(rg) for rg in ranges({r["off"] for r in f})))
+        print("   the handlers' most frequent instructions after the load: %s" % ", ".join("%s %d" % kv for kv in dec.most_common(10)))
+        top = handlers.most_common(12)
+        print("   the handlers seen most: %s" % ", ".join("E+0x%x (%d)" % kv for kv in top))
+        # how the pointer moves: the distance from one operand to the next
+        moves = collections.Counter()
+        jumps = []
+        for a, b in zip(f, f[1:]):
+            d = a["off"] - b["off"]
+            moves[d] += 1
+            if d < 0 or d > 32:
+                jumps.append((b["step"], a["off"], b["off"], d))
+        print("   pointer moves from one operand to the next, most frequent first (negative = a jump, positive = the usual small step down): %s" % ", ".join("%+d x%d" % kv for kv in moves.most_common(14)))
+        print("   %d jump(s) (a move that is not a small step downward)" % len(jumps))
+        for st, frm, to, d in jumps[:12]:
+            print("      step %6d: E+0x%x -> E+0x%x (%+d)" % (st, frm, to, -d))
+    d = [r for r in rows if r["kind"] == "data"]
+    if d:
+        by = collections.OrderedDict()
+        for r in d:
+            by.setdefault((r["off"], r["size"]), []).append(r)
+        print("   engine data read: %d distinct address(es); in order of first read:" % len(by))
+        for (off, size), rs in list(by.items())[:24]:
+            print("      E+0x%-8x %d byte(s) x%-3d first at step %-5d values %s" % (off, size, len(rs), rs[0]["step"], " ".join("%x" % (r["value"] & ((1 << (8 * size)) - 1)) for r in rs[:6])))
+    s = [r for r in rows if r["kind"] == "dispatch"]
+    if s:
+        print("   state table: %s" % ", ".join("E+0x%x" % r["off"] for r in s))
+    out = [r for r in rows if r["kind"] == "import"]
+    if out:
+        print("   import table: %s" % ", ".join(sorted({"E+0x%x" % r["off"] for r in out})))
+
+
+def fetch_list(path, start, count):
+    rows = load(path)
+    f = [r for r in rows if r["kind"] == "fetch"]
+    for a, b in zip(f, f[1:]):
+        a["move"] = a["off"] - b["off"]
+    if f:
+        f[-1]["move"] = 0
+    for r in f[start:start + count]:
+        print("%6d  handler E+0x%-8x operand E+0x%-8x %d byte(s) = %-16s next is %+4d away   %s" % (
+            r["step"], r["pc"], r["off"], r["size"], "%x" % r["value"], -r.get("move", 0), " | ".join(r["ins"][:3])[:90]))
+
+
+def diff(pa, pb):
+    a, b = load(pa), load(pb)
+    fa = [r for r in a if r["kind"] == "fetch"]
+    fb = [r for r in b if r["kind"] == "fetch"]
+    print("A: %d reads, %d fetches   B: %d reads, %d fetches" % (len(a), len(fa), len(b), len(fb)))
+    n = 0
+    while n < min(len(fa), len(fb)) and (fa[n]["pc"], fa[n]["off"], fa[n]["size"], fa[n]["value"]) == (fb[n]["pc"], fb[n]["off"], fb[n]["size"], fb[n]["value"]):
+        n += 1
+    print("the program stream is executed identically for %d of %d / %d fetches" % (n, len(fa), len(fb)))
+    for label, rows in (("A", fa), ("B", fb)):
+        if n < len(rows):
+            r = rows[n]
+            print("   %s continues with: handler E+0x%x, operand E+0x%x, %d byte(s) = %x   %s" % (label, r["pc"], r["off"], r["size"], r["value"], " | ".join(r["ins"][:3])[:80]))
+    # the same with the operand VALUES ignored (where does control flow itself diverge?)
+    m = 0
+    while m < min(len(fa), len(fb)) and (fa[m]["pc"], fa[m]["off"], fa[m]["size"]) == (fb[m]["pc"], fb[m]["off"], fb[m]["size"]):
+        m += 1
+    print("ignoring the values: identical for %d fetches" % m)
+    da = collections.OrderedDict()
+    db = collections.OrderedDict()
+    for r in a:
+        if r["kind"] == "data":
+            da.setdefault(r["off"], r)
+    for r in b:
+        if r["kind"] == "data":
+            db.setdefault(r["off"], r)
+    only_a = [off for off in da if off not in db]
+    only_b = [off for off in db if off not in da]
+    print("engine data read only by A: %s" % ", ".join("E+0x%x" % x for x in only_a[:16]))
+    print("engine data read only by B: %s" % ", ".join("E+0x%x" % x for x in only_b[:16]))
+    common = [off for off in da if off in db and da[off]["value"] != db[off]["value"]]
+    print("read by both with different values: %s" % ", ".join("E+0x%x (%x -> %x)" % (x, da[x]["value"], db[x]["value"]) for x in common[:16]))
+    sa = [r for r in a if r["kind"] == "stack"]
+    sb = [r for r in b if r["kind"] == "stack"]
+    print("stack reads: A %d, B %d" % (len(sa), len(sb)))
+
+
+def tsv(path, out):
+    rows = load(path)
+    with open(out, "w") as f:
+        f.write("step\tkind\thandler_pc\taddress_engine\tnumeric_address\tsize\tvalue\tinstructions\n")
+        for r in rows:
+            f.write("%d\t%s\tE+0x%x\t%s\t0x%x\t%d\t0x%x\t%s\n" % (
+                r["step"], r["kind"], r["pc"], ("E+0x%x" % r["off"]) if r["off"] is not None else "",
+                r["addr"], r["size"], r["value"], " | ".join(r["ins"]).replace("\t", " ")))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("summary")
+    s.add_argument("files", nargs="+")
+    f = sub.add_parser("fetch")
+    f.add_argument("file")
+    f.add_argument("--from", dest="start", type=int, default=0)
+    f.add_argument("--count", type=int, default=80)
+    d = sub.add_parser("diff")
+    d.add_argument("a")
+    d.add_argument("b")
+    t = sub.add_parser("tsv")
+    t.add_argument("file")
+    t.add_argument("out")
+    a = ap.parse_args()
+    if a.cmd == "summary":
+        for p in a.files:
+            summary(p)
+    elif a.cmd == "fetch":
+        fetch_list(a.file, a.start, a.count)
+    elif a.cmd == "diff":
+        diff(a.a, a.b)
+    elif a.cmd == "tsv":
+        tsv(a.file, a.out)
+
+
+if __name__ == "__main__":
+    main()

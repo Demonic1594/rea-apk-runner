@@ -1,0 +1,84 @@
+name: engine-emu
+
+# Replays the licence logic of the Kawaii 1.9.1 engine from memory images captured on the device:
+# the install path of the engine's virtual machine, run with the capability changed from run to run.
+# Inputs are the release assets kawaii-emu-inputs.tar.gz (the emulator, the images, the saved states) and
+# base.apk. Output: the artifact kawaii-vm-traces (every access list, tables, a summary).
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'experiments to run, comma separated (empty = all; base and auth always run)'
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-emu-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/kawaii-nokey work/out
+          gh release download targets --pattern kawaii-emu-inputs.tar.gz --pattern base.apk -D work/dl
+          tar xzf work/dl/kawaii-emu-inputs.tar.gz -C work/kawaii-nokey
+          ls work/kawaii-nokey
+          ls -la work/dl | awk '{print $5, $9}'
+
+      - name: The emulator
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+          python3 -c "import unicorn, capstone; print('unicorn', unicorn.__version__, 'capstone', capstone.__version__)"
+
+      - name: The captures from the device
+        run: |
+          set -euo pipefail
+          python3 engine-analysis/vmtrace.py summary work/kawaii-nokey/ctx-A/*.reads.txt work/kawaii-nokey/ctx-E/*.reads.txt work/kawaii-nokey/ctx-F/*.reads.txt > work/out/captures-summary.txt 2>&1
+          head -n 60 work/out/captures-summary.txt
+
+      - name: The experiments
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          set -euo pipefail
+          python3 engine-analysis/experiments.py work/kawaii-nokey work/out/runs work/dl/base.apk --only "$ONLY" | tee work/out/experiments.log
+
+      - name: Tables
+        run: |
+          set -euo pipefail
+          for d in work/out/runs/*/; do
+            n=$(basename "$d")
+            f="$d/lab-24492-2-install.reads.txt"
+            if [ -f "$f" ]; then
+              python3 engine-analysis/vmtrace.py tsv "$f" "work/out/$n.tsv"
+              python3 engine-analysis/vmtrace.py summary "$f" > "work/out/$n.summary.txt"
+            fi
+          done
+          cp work/out/runs/summary.md work/out/summary.md
+          cp work/out/runs/summary.json work/out/summary.json
+          rm -f work/out/runs/*/*.bin work/out/runs/*/*.idx
+          ls -la work/out | head -n 60
+          du -sh work/out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kawaii-vm-traces
+          path: work/out
+          if-no-files-found: error
