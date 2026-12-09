@@ -325,7 +325,9 @@ def gen_program(rng, idx=None):
             avail += 1
     ret = gen_expr(rng, 3, arity, avail)
     if ret[0] == "b" and ret[1] in CMP and rng.random() < 0.7:
-        ret = ("b", rng.choice(ARITH + ("shl", "shr", "xor", "add", "mul")), ret, gen_expr(rng, 2, arity, avail))
+        op = rng.choice(ARITH + ("shl", "shr", "xor", "add", "mul"))
+        y = gen_expr(rng, 2, arity, avail)
+        ret = ("b", op, ret, (("b", "and", y, ("k", 63)) if op in ("shl", "shr") else y))
     return {"id": idx, "arity": arity, "nlocals": avail, "stmts": stmts, "ret": ret}
 
 
@@ -412,6 +414,8 @@ def c_expr(e):
     op = e[1]
     if op in CMP:
         return "((int64_t)((%s) %s (%s)))" % (c_expr(e[2]), C_BIN[op], c_expr(e[3]))
+    if op in ("shl", "shr"):
+        return "((%s) %s (((%s) & (int64_t)63)))" % (c_expr(e[2]), C_BIN[op], c_expr(e[3]))
     return "((%s) %s (%s))" % (c_expr(e[2]), C_BIN[op], c_expr(e[3]))
 
 
