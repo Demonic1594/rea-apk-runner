@@ -77,7 +77,8 @@ def run(work, d, apk, args, py, budget):
     except OSError:
         pass
     if res["stopped"] == "?":
-        res["stopped"] = "crashed: " + (r.stderr.strip().splitlines() or [""])[-1][:160]
+        tail = [l for l in r.stderr.strip().splitlines() if l.strip()]
+        res["stopped"] = "crashed: " + (tail[-1] if tail else "without a message")[:200]
     return res
 
 
@@ -162,6 +163,9 @@ def main():
         lines.append("| " + " | ".join(cell) + " |")
     open(os.path.join(a.out, "summary.md"), "w").write("\n".join(lines) + "\n")
     json.dump({k: {x: y for x, y in v.items() if x != "dir"} for k, v in results.items()}, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
+    broken = [k for k, v in results.items() if v["stopped"].startswith("crashed") or v["stopped"] == "timeout"]
+    if broken:
+        sys.exit("%d run(s) did not run: %s" % (len(broken), ", ".join(broken)))
     print("\n".join(lines))
 
 
