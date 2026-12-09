@@ -1,0 +1,130 @@
+name: vm-lab
+
+# Builds the sample pack of the small protected-style VM: the tools, the Android libraries, the dataset,
+# and checks everything three ways (reference machine in Python, the C of the answers, the built tools).
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'how many samples'
+        default: '500'
+      seed:
+        description: 'random seed of the dataset (the same seed gives the same programs and answers)'
+        default: '20261209'
+      embed:
+        description: 'how many samples are also built into Android shared libraries'
+        default: '12'
+      publish:
+        description: 'attach the zips to the release "vm-lab" (true/false)'
+        default: 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vm-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COUNT: ${{ github.event.inputs.count || '500' }}
+      SEED: ${{ github.event.inputs.seed || '20261209' }}
+      EMBED: ${{ github.event.inputs.embed || '12' }}
+      PUBLISH: ${{ github.event.inputs.publish || 'true' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu qemu-user-static
+          gcc --version | head -n 1
+          aarch64-linux-gnu-gcc --version | head -n 1
+
+      - name: Generate the dataset
+        run: |
+          set -euo pipefail
+          mkdir -p work/samples work/answers work/embedded
+          python3 vm-lab/vmlab.py gen --n "$COUNT" --seed "$SEED" --out work/samples --answers work/answers --embed "$EMBED" --embed-dir work/embedded
+          python3 vm-lab/vmlab.py check work/samples work/answers
+          ls work/samples | wc -l
+
+      - name: The C of the answers against the reference machine
+        run: |
+          set -euo pipefail
+          python3 vm-lab/vmlab.py driver work/answers work/driver.c
+          gcc -O2 -fwrapv -Wall -Wno-unknown-pragmas -o work/driver vm-lab/vm.c work/driver.c
+          python3 vm-lab/crosscheck.py work/samples --driver work/driver
+
+      - name: The tools
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bin dist/android
+          gcc -O2 -static -s -o dist/bin/vmlab-x86_64 vm-lab/vm.c vm-lab/main.c
+          aarch64-linux-gnu-gcc -O2 -static -s -DVM_ANTITRACE -o dist/bin/vmlab-aarch64 vm-lab/vm.c vm-lab/main.c
+          python3 vm-lab/crosscheck.py work/samples --tool dist/bin/vmlab-x86_64
+          python3 vm-lab/crosscheck.py work/samples --tool dist/bin/vmlab-aarch64 --qemu qemu-aarch64-static --limit 60
+          ls -la dist/bin
+          file dist/bin/* | cut -c1-160
+
+      - name: Shared libraries for Android
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          "$CLANG" --version | head -n 1
+          for f in work/embedded/sample_*.c; do
+            n=$(basename "$f" .c)
+            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC -O2 -DVM_ANTITRACE -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter -Wno-unused-label -o "dist/android/lib${n/sample_/vmlab_}.so" -Ivm-lab vm-lab/vm.c "$f"
+          done
+          ls -la dist/android
+
+      - name: Packages
+        run: |
+          set -euo pipefail
+          mkdir -p pkg/challenge pkg/answers pkg/with-source
+          cp -r dist/bin dist/android work/samples pkg/challenge/
+          cp vm-lab/CHALLENGE.md pkg/challenge/README.md
+          cp -r work/answers pkg/answers/answers
+          cp -r vm-lab pkg/answers/src
+          cp pkg/challenge/README.md pkg/answers/README-challenge.md
+          cp -r dist/bin dist/android work/samples vm-lab pkg/with-source/
+          cp vm-lab/CHALLENGE.md pkg/with-source/README.md
+          cat > pkg/answers/README.md <<'TXT'
+          vm-lab answers
+          ===============
+          answers/NNNN.c      the function the program computes (64-bit signed arithmetic with wraparound;
+                              compile with -fwrapv, division truncates toward zero, shift counts mod 64)
+          answers/NNNN.asm    the decrypted program, disassembled
+          answers/NNNN.json   the syntax tree it was generated from
+          answers/index.tsv   one line per sample: arguments, locals, statements, branches, loops, size
+          src/                the machine (vm.c) and the generator (vmlab.py) - see src/README.md
+          TXT
+          cd pkg/challenge && zip -qr ../../work/vm-lab-challenge.zip . && cd ../..
+          cd pkg/answers && zip -qr ../../work/vm-lab-answers.zip . && cd ../..
+          cd pkg/with-source && zip -qr ../../work/vm-lab-with-source.zip . && cd ../..
+          ls -la work/*.zip
+
+      - name: Publish
+        if: ${{ env.PUBLISH == 'true' }}
+        run: |
+          set -euo pipefail
+          gh release view vm-lab >/dev/null 2>&1 || gh release create vm-lab --title "vm-lab" --notes "The sample pack of the small protected-style VM (see vm-lab/README.md). Rebuilt by the workflow vm-lab; count, seed and the three checks are in the workflow run."
+          gh release upload vm-lab work/vm-lab-challenge.zip work/vm-lab-answers.zip work/vm-lab-with-source.zip --clobber
+          gh release view vm-lab --json assets --jq '.assets[] | "\(.name) \(.size)"'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vm-lab
+          path: work/*.zip
+          if-no-files-found: error
