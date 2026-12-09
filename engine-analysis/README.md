@@ -12,6 +12,11 @@ replayed with Unicorn (`emu/` in the kawaii-nokey work directory, package `kawai
   run to run (an authorised 96-byte capability, single flipped bits, zeroed fields, other flags) and reports
   for each run how far the machine got and at which fetch it diverged from the reference runs.
 - `REPORT-vm-of-the-engine.md` - what the runs show.
+- `emu/ctx.py --regs FILE` (in the kawaii-nokey work directory) writes the registers at every fetch;
+  `vmtrace.py lift RUN.reads.txt RUN.regs OUT` turns that into the listing of every executed
+  instruction with the registers it changed.
+- `results/` - what the workflow produced (tables); the access lists, register traces and lifted
+  listings are the artifact `kawaii-vm-traces` and the release `kawaii-vm`.
 
 Rebuild the traces on GitHub: workflow `engine-emu` (`.github/workflows/engine-emu.yml`); it downloads
 `kawaii-emu-inputs.tar.gz` and `base.apk` from the release `targets`, runs `experiments.py` and uploads

@@ -34,6 +34,33 @@ From the access lists of emulated runs (`vmtrace.py summary`), the install path 
   the 96-byte capability `E+0x243f6a0..0x243f6f0` (12 x 8 bytes, the copy under the mutex), the status
   byte `E+0x243f568` (1). Then the interpreter decides.
 
+### 1b. Every instruction with its registers (`--regs`, `vmtrace.py lift`)
+
+`emu/ctx.py --regs FILE` writes x0..x30 and sp as they are at every fetch; `vmtrace.py lift` joins that
+with the access list. The files `base.lift.txt` (4819 lines), `auth.lift.txt` and `authproc.lift.txt`
+(6228 lines each) are in the artifact and the release `kawaii-vm`. What they show on the first page:
+
+```
+step  handler       operand          size  value            pointer register(s)   registers changed since the previous fetch
+    1  E+0x32922a4   E+0x30ec273   2     b965             x11                  (first)
+    2  E+0x375ef78   E+0x30ec26f   4     8860e21c         x11                  x3 (+112365570) x5 (+112365570) x6 (-4294965474) x7 (...) ...
+    3  E+0x32bc4ec   E+0x30ec26b   4     b7022f77         x11                  x0 (...) x1 (...) ...
+    4  E+0x33248a4   E+0x30ec269   2     5b08             x11                  ... x11=774617826b (-10) * ...
+```
+
+- The machine has more than one stream: the main one is walked with `x11` here (`ldur w, [x11, #-N]`);
+  other handlers read theirs through `x27` (`ldur w19, [x27, #-0xe]`) or index a table with `x30`
+  (`ldr w26, [x30, x6]`). After fetch 2197 the lease path continues in a second stream at
+  `E+0x3024805..0x3024816` whose pointer is `x30`.
+- The pointer register is visible as the register whose value lies within a few bytes of the operand;
+  when the handler is done the pointer has moved by the length of the instruction (`x11 (-10) *`).
+- **Every handler changes 10 to 15 registers**, nearly all of it arithmetic that has nothing to do
+  with the operand: adding and subtracting the same constants in several registers, negations,
+  shifts by register values. That is deliberate noise around a small real effect. To lift an
+  instruction one has to tell the real effect from the noise, which is a job for taint tracking or
+  symbolic execution (the operand and the pointer register are the two tainted inputs of a handler);
+  by hand it is hopeless for ~1500 handlers.
+
 This is why a byte patch of the data does not change the decision: the decision is not a comparison of
 one byte with a constant, it is the result of a few thousand decoded instructions.
 
@@ -121,13 +148,16 @@ Not known: the instruction set (what the ~1500 handlers compute), the encoding o
 bound to, and the result of the verification (it falls after a call into memory that was not captured).
 Ways forward, in order of promise:
 
-1. **Lifting by emulation.** The interpreter has no secrets from an emulator: every handler can be run
-   alone on controlled input to get its semantics (which register it reads, what it writes, how it moves
-   the pointer and the rolling key). With ~1500 handlers that is a mechanical job for scripts on GitHub
-   Actions: the fetch list of `vmtrace.py` gives the order, `emu/show.py OFF COUNT` disassembles a
-   handler, and the 4819 fetches of the no-lease path would then read as a program of a few hundred
-   instructions - among them the table lookup at fetch 2197 and the consumers of the capability at 2413
-   and 2745.
+1. **Lifting by taint.** The interpreter has no secrets from an emulator. The raw material is there
+   now: for every executed instruction the handler, the operand, the pointer register and all
+   registers before and after (`*.lift.txt`). Each handler runs alone on controlled input (Unicorn, on
+   GitHub Actions) with the operand and the pointer register marked as tainted; what survives of the
+   two at the handler's output - the new pointer, a decoded opcode, a value pushed or popped - is the
+   handler's semantics, and the remaining 10-15 register changes are noise to be discarded. With
+   ~1500 handlers that is a mechanical job for a script; the result is an instruction set, and the
+   4819 fetches of the no-lease path read as a program - among its instructions the table lookup at
+   fetch 2197 and the consumers of the capability at 2413 and 2745. `emu/show.py OFF COUNT`
+   disassembles a handler.
 2. **The memory after the message.** To see the verdict, the emulator needs the pages around
    `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
    authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device
