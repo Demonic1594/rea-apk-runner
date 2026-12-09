@@ -102,12 +102,12 @@ jobs:
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
             rm -rf /tmp/wireproxy-src
             git clone -q --depth 1 --branch v1.0.7 https://github.com/pufferffish/wireproxy /tmp/wireproxy-src
-            git -C /tmp/wireproxy-src apply "$PWD/mini/wireproxy-ipv6.patch"
+            git -C /tmp/wireproxy-src apply /workspace/rea-apk-runner/work/kawaii-nokey/mini/wireproxy-ipv6.patch
             git -C /tmp/wireproxy-src diff --stat
-            (cd /tmp/wireproxy-src && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o mini/wireproxy ./cmd/wireproxy)
+            (cd /tmp/wireproxy-src && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /workspace/rea-apk-runner/work/kawaii-nokey/mini/wireproxy ./cmd/wireproxy)
             # the same client for Linux/arm64: to test the tunnel's behaviour off the phone
-            (cd /tmp/wireproxy-src && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o out/wireproxy-linux-arm64 ./cmd/wireproxy)
-            ls -la mini/wireproxy out/wireproxy-linux-arm64
+            (cd /tmp/wireproxy-src && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /workspace/rea-apk-runner/work/kawaii-nokey/out/wireproxy-linux-arm64 ./cmd/wireproxy)
+            ls -la mini/wireproxy out/wireproxy-linux-arm64 && readelf -h mini/wireproxy | grep -E "Type|Machine"
             ;;
           esac
           J=/usr/lib/jvm/java-17-openjdk/bin
