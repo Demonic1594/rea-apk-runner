@@ -77,7 +77,7 @@ jobs:
           cp work/out/runs/*.lift.txt work/out/
           wc -l work/out/*.lift.txt
           rm -f work/out/runs/*/*.bin work/out/runs/*/*.idx
-          ls -la work/out | head -n 60
+          ls work/out | wc -l
           du -sh work/out
 
       - name: Package
