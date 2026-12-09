@@ -28,6 +28,10 @@ on:
         description: 'Inputs tarball in the "targets" release'
         required: false
         default: 'kawaii-build-inputs.tar.gz'
+      key:
+        description: 'Signing key: debug, debug2, debug3, debug4 (keys/<name>.keystore; another key is another device to Android)'
+        required: false
+        default: 'debug'
 
 permissions:
   contents: read
@@ -56,7 +60,7 @@ jobs:
         run: |
           sudo mkdir -p /workspace/apkpatch /workspace/rea-apk-runner/keys /workspace/rea-apk-runner/work/kawaii-nokey /storage/emulated/0/apks /tmp/opencode /usr/lib/jvm
           sudo chown -R "$USER" /workspace /storage /tmp/opencode
-          cp keys/debug.keystore /workspace/rea-apk-runner/keys/
+          cp keys/*.keystore /workspace/rea-apk-runner/keys/
           sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
           python3 -m venv /tmp/opencode/venv
           /tmp/opencode/venv/bin/pip install -q loguru androguard
@@ -80,8 +84,13 @@ jobs:
           VARIANT: ${{ inputs.variant }}
           SKIP_TEST: ${{ inputs.skip_test }}
           PATCH_SETS: ${{ inputs.patch_sets }}
+          KEY: ${{ inputs.key }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
+          export KAWAII_KEY="$KEY"
+          export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass android -alias androiddebugkey 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          echo "signing key: $KEY (certificate sha256 $KAWAII_KEY_SHA256)"
+          SFX=""; [ "$KEY" != "debug" ] && SFX="-k$KEY"
           case "$VARIANT" in *mini*)
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
@@ -122,7 +131,7 @@ jobs:
             for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
               "$PY" build_nokey.py "$v" > "out/build-$set-$v.log" 2>&1 || { tail -n 20 "out/build-$set-$v.log"; exit 1; }
               tail -n 2 "out/build-$set-$v.log"
-              case "$v" in plain) names="$names kawaii-1.9.1-$set.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget.apk" ;; mini) names="$names kawaii-1.9.1-$set-mini.apk" ;; minilate) names="$names kawaii-1.9.1-$set-minilate.apk" ;; esac
+              case "$v" in plain) names="$names kawaii-1.9.1-$set$SFX.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget$SFX.apk" ;; mini) names="$names kawaii-1.9.1-$set-mini$SFX.apk" ;; minilate) names="$names kawaii-1.9.1-$set-minilate$SFX.apk" ;; esac
             done
             echo "######## 7. [$set] independent verification of the APKs"
             "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
