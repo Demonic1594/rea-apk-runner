@@ -95,6 +95,7 @@ jobs:
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
             ./mini/build.sh "$NDK" mini/minihook.so
+            if [ -f mini/probe.c ]; then "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --target=aarch64-linux-android29 -O2 -fPIE -pie -o mini/probe mini/probe.c; ls -la mini/probe; fi
             ;;
           esac
           J=/usr/lib/jvm/java-17-openjdk/bin
