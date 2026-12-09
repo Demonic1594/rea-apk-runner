@@ -1,0 +1,17 @@
+== work/out/auth.taint
+   6227 fetches; field sizes {1: 3059, 2: 864, 4: 2124, 8: 180}
+   engine instructions between two fetches: min 24, median 68, max 434, mean 72 (450452 in total)
+   a fetched field decides a branch or an indirect jump before the next fetch in 3845 of 6227 cases; 574 distinct decision points
+      E+0x2cbde94  762
+      E+0x33f0fc0  521
+      E+0x3568a30  414
+      E+0x29a913c  277
+      E+0x287536c  254
+      E+0x287e30c  250
+      E+0x26ec090  224
+      E+0x359f85c  201
+      E+0x306d3bc  180
+      E+0x37cad68  161
+   registers that hold something of a field one fetch later (most frequent): x20 5349, x7 4248, x8 3705, x23 3267, x5 2142, x19 2141, x14 1996, x27 1978, x21 1782, x12 1769
+   fields still alive in registers 1, 2 and 3 fetches later: 12056, 14778, 17834 register mentions
+   # indirect jumps of the run: x23 475 (466 decided by fetched fields), x20 346 (346 decided by fetched fields), x4 227 (227 decided by fetched fields), x7 223 (219 decided by fetched fields), x3 209 (207 decided by fetched fields), x9 135 (135 decided by fetched fields), x6 133 (131 decided by fetched fields), x12 131 (129 decided by fetched fields), x17 2 (0 decided by fetched fields)
