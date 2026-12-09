@@ -1,0 +1,81 @@
+== work/kawaii-nokey/ctx-A/lab-29492-2-install.reads.txt
+   3243 reads: data 1, dispatch 1, fetch 3231, import 1, other 7, outside 2
+   fetches: 3231 from 1063 handler(s); operand sizes {1: 1624, 2: 430, 4: 1095, 8: 82}
+   program regions: E+0x26fb4d0..0x26fb702, E+0x27c0743..0x27c0934, E+0x2818659..0x2818817, E+0x28269b0..0x2826adf, E+0x286d050..0x286d1cc, E+0x28795d9..0x28798ce, E+0x29a7890..0x29a7963, E+0x29af288..0x29af416, E+0x2c3ca57..0x2c3cc22, E+0x2cba34c..0x2cba4d4, E+0x2dec568..0x2dec62d, E+0x2dec6fa..0x2decb16, E+0x2e80f89..0x2e81101, E+0x30246db..0x3024804, E+0x30248dc..0x30249b6, E+0x313e418..0x313e5e2, E+0x325a770..0x325a840, E+0x325a914..0x325aa11
+   the handlers' most frequent instructions after the load: eor 921, b 585, sub 529, neg 437, csetm 348, cinc 319, and 317, add 317, cmp 289, adds 284
+   the handlers seen most: E+0x301b328 (70), E+0x311b674 (70), E+0x366a448 (70), E+0x31031e8 (45), E+0x33b3b50 (45), E+0x36c821c (45), E+0x2e3e054 (44), E+0x30c0cd8 (44), E+0x353029c (44), E+0x321050c (41), E+0x33f6f6c (41), E+0x30c4598 (41)
+   pointer moves from one operand to the next, most frequent first (negative = a jump, positive = the usual small step down): +1 x1174, +4 x754, -1 x446, -4 x329, +2 x305, -2 x123, +8 x54, -8 x28, -1718098 x1, -216 x1, +8041437 x1, -4459526 x1, -5899973 x1, +212 x1
+   943 jump(s) (a move that is not a small step downward)
+      step    169: E+0x2e80f89 -> E+0x30246db (+1718098)
+      step    170: E+0x30246db -> E+0x30246df (+4)
+      step    171: E+0x30246df -> E+0x30246e1 (+2)
+      step    172: E+0x30246e1 -> E+0x30246e5 (+4)
+      step    173: E+0x30246e5 -> E+0x30246e7 (+2)
+      step    174: E+0x30246e7 -> E+0x30246e8 (+1)
+      step    175: E+0x30246e8 -> E+0x30246ec (+4)
+      step    176: E+0x30246ec -> E+0x30246ed (+1)
+      step    177: E+0x30246ed -> E+0x30246ee (+1)
+      step    178: E+0x30246ee -> E+0x30246f2 (+4)
+      step    179: E+0x30246f2 -> E+0x30246f3 (+1)
+      step    180: E+0x30246f3 -> E+0x30246f5 (+2)
+   engine data read: 1 distinct address(es); in order of first read:
+      E+0x243f568  1 byte(s) x1   first at step 0     values 1
+   state table: E+0x22a6800
+   import table: E+0x60381d8
+== work/kawaii-nokey/ctx-E/lab-24492-2-install.reads.txt
+   4851 reads: data 17, dispatch 3, fetch 4819, import 3, other 7, outside 2
+   fetches: 4819 from 1526 handler(s); operand sizes {1: 2364, 2: 685, 4: 1637, 8: 133}
+   program regions: E+0x26fb4d0..0x26fb702, E+0x27c0743..0x27c0934, E+0x27ff5bc..0x27ff6b9, E+0x2818659..0x2818817, E+0x2863d84..0x2863e8d, E+0x286d050..0x286d1cc, E+0x28795d9..0x28798ce, E+0x2940a43..0x2940e3f, E+0x29a7890..0x29a7963, E+0x29af288..0x29af416, E+0x2c3ca57..0x2c3cc22, E+0x2cba34c..0x2cba4d4, E+0x2d8c204..0x2d8c3ec, E+0x2dec7d0..0x2decb16, E+0x2e2b230..0x2e2b4eb, E+0x2e80f89..0x2e81158, E+0x3015c78..0x3015f23, E+0x30246db..0x3024804, E+0x30248dc..0x30249b6, E+0x30c5d8c..0x30c5e7e, E+0x30ec102..0x30ec273, E+0x313e418..0x313e5e2, E+0x3207db8..0x3207f59, E+0x325a770..0x325a840, E+0x325a914..0x325aa11
+   the handlers' most frequent instructions after the load: eor 1437, b 818, sub 736, neg 617, add 567, and 492, sbc 447, cmp 438, cinc 430, adds 405
+   the handlers seen most: E+0x2e3e054 (76), E+0x30c0cd8 (76), E+0x353029c (76), E+0x301b328 (69), E+0x311b674 (69), E+0x366a448 (69), E+0x31031e8 (69), E+0x33b3b50 (69), E+0x36c821c (69), E+0x321050c (42), E+0x33f6f6c (42), E+0x30c4598 (42)
+   pointer moves from one operand to the next, most frequent first (negative = a jump, positive = the usual small step down): +1 x1407, -1 x950, +4 x949, -4 x673, +2 x429, -2 x253, +8 x74, -8 x59, +8946558 x1, -8068587 x1, +8481127 x1, -1316742 x1, -4503489 x1, -3381906 x1
+   1959 jump(s) (a move that is not a small step downward)
+      step    167: E+0x30ec102 -> E+0x2863d84 (-8946558)
+      step    168: E+0x2863d84 -> E+0x2863d88 (+4)
+      step    169: E+0x2863d88 -> E+0x2863d89 (+1)
+      step    170: E+0x2863d89 -> E+0x2863d8d (+4)
+      step    171: E+0x2863d8d -> E+0x2863d8e (+1)
+      step    172: E+0x2863d8e -> E+0x2863d90 (+2)
+      step    173: E+0x2863d90 -> E+0x2863d94 (+4)
+      step    174: E+0x2863d94 -> E+0x2863d95 (+1)
+      step    175: E+0x2863d95 -> E+0x2863d99 (+4)
+      step    176: E+0x2863d99 -> E+0x2863d9a (+1)
+      step    177: E+0x2863d9a -> E+0x2863d9b (+1)
+      step    178: E+0x2863d9b -> E+0x2863d9f (+4)
+   engine data read: 14 distinct address(es); in order of first read:
+      E+0x243a2dc  1 byte(s) x1   first at step 0     values 1
+      E+0x243f56c  4 byte(s) x4   first at step 1863  values 1 1 1 1
+      E+0x243f6a0  8 byte(s) x1   first at step 1869  values 0
+      E+0x243f6a8  8 byte(s) x1   first at step 1870  values 0
+      E+0x243f6b0  8 byte(s) x1   first at step 1871  values 0
+      E+0x243f6b8  8 byte(s) x1   first at step 1872  values 0
+      E+0x243f6c0  8 byte(s) x1   first at step 1873  values 0
+      E+0x243f6c8  8 byte(s) x1   first at step 1874  values 0
+      E+0x243f6d0  8 byte(s) x1   first at step 1875  values 0
+      E+0x243f6d8  8 byte(s) x1   first at step 1876  values 0
+      E+0x243f6e0  8 byte(s) x1   first at step 1877  values 0
+      E+0x243f6e8  8 byte(s) x1   first at step 1878  values 0
+      E+0x243f6f0  8 byte(s) x1   first at step 1879  values 0
+      E+0x243f568  1 byte(s) x1   first at step 1928  values 1
+   state table: E+0x22a6920, E+0x22a6928, E+0x22a6800
+   import table: E+0x60381d8, E+0x60382f8, E+0x6038300
+== work/kawaii-nokey/ctx-F/lab-24492-3-install.reads.txt
+   354 reads: fetch 354
+   fetches: 354 from 188 handler(s); operand sizes {1: 178, 2: 39, 4: 126, 8: 11}
+   program regions: E+0x2feabd0..0x2feac5e, E+0x33a4048..0x33a4048, E+0x360da4c..0x360dc3b, E+0x360dcf5..0x360ddba
+   the handlers' most frequent instructions after the load: eor 120, add 90, neg 70, b 68, asr 45, rev 41, eon 41, mov 41, cinc 38, sub 34
+   the handlers seen most: E+0x33b89e4 (21), E+0x2f96968 (21), E+0x2f96a14 (21), E+0x30de394 (8), E+0x32520f4 (8), E+0x32b7584 (8), E+0x3310e68 (7), E+0x2f804d4 (7), E+0x2f10298 (7), E+0x313c7a0 (7), E+0x313c8a8 (7), E+0x34fc6ac (3)
+   pointer moves from one operand to the next, most frequent first (negative = a jump, positive = the usual small step down): -1 x144, -4 x105, -2 x32, +1 x32, +4 x19, -8 x8, +2 x7, +8 x2, -186 x1, +6435164 x1, -3904610 x1, +3904614 x1
+   293 jump(s) (a move that is not a small step downward)
+      step      1: E+0x360da4c -> E+0x360da50 (+4)
+      step      2: E+0x360da50 -> E+0x360da51 (+1)
+      step      3: E+0x360da51 -> E+0x360da52 (+1)
+      step      4: E+0x360da52 -> E+0x360da53 (+1)
+      step      5: E+0x360da53 -> E+0x360da54 (+1)
+      step      6: E+0x360da54 -> E+0x360da58 (+4)
+      step      7: E+0x360da58 -> E+0x360da59 (+1)
+      step      8: E+0x360da59 -> E+0x360da5a (+1)
+      step      9: E+0x360da5a -> E+0x360da5b (+1)
+      step     10: E+0x360da5b -> E+0x360da5c (+1)
+      step     11: E+0x360da5c -> E+0x360da60 (+4)
+      step     12: E+0x360da60 -> E+0x360da61 (+1)

@@ -1,7 +1,7 @@
 # The virtual machine of the Kawaii 1.9.1 engine - what the replays show
 
 State of Dec 10, 2026 (work of one night, with the emulator on saved device states; see `experiments.py`).
-All runs of section 2 are in `results/2026-12-10-engine-emu/`; the access lists are the artifact
+All runs of section 2 are in `cloud-run-2026-12-10/`; the access lists are the artifact
 `kawaii-vm-traces` of workflow run 48399579814.
 
 ## 1. The licence logic is an interpreter, and its program is read backwards
@@ -67,7 +67,7 @@ one byte with a constant, it is the result of a few thousand decoded instruction
 ## 2. What the capability does to the machine
 
 `experiments.py` replays the same saved state 34 times with the capability changed (GitHub Actions, run of
-Dec 9; the full table is in `results/2026-12-10-engine-emu/summary.md`). What differs between the runs is
+Dec 9; the full table is in `cloud-run-2026-12-10/summary.md`). What differs between the runs is
 HOW FAR the machine gets and WHERE it stops doing what the reference run does:
 
 | change | fetches | the run is the `auth` run until fetch | conclusion |

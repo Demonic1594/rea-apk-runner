@@ -15,7 +15,7 @@ replayed with Unicorn (`emu/` in the kawaii-nokey work directory, package `kawai
 - `emu/ctx.py --regs FILE` (in the kawaii-nokey work directory) writes the registers at every fetch;
   `vmtrace.py lift RUN.reads.txt RUN.regs OUT` turns that into the listing of every executed
   instruction with the registers it changed.
-- `results/` - what the workflow produced (tables); the access lists, register traces and lifted
+- `cloud-run-2026-12-10/` - what the workflow produced (tables); the access lists, register traces and lifted
   listings are the artifact `kawaii-vm-traces` and the release `kawaii-vm`.
 
 Rebuild the traces on GitHub: workflow `engine-emu` (`.github/workflows/engine-emu.yml`); it downloads
