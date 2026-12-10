@@ -87,8 +87,8 @@ jobs:
         if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
-          python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out work/gen/vm2shards.h
-          gcc $CFLAGS -static -Ivm-lab2 -Iwork/gen -o work/vm2-shard vm-lab2/vm2main.c obj-x86_64/*.o
+          python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out work/gen/vm2shards.h --weak work/gen/weak.c
+          gcc $CFLAGS -static -Ivm-lab2 -Iwork/gen -o work/vm2-shard vm-lab2/vm2main.c work/gen/weak.c obj-x86_64/*.o
           ids=$(cut -f1 work/gen/index_${{ matrix.shard }}.tsv | tail -n +2 | paste -sd,)
           python3 vm-lab2/check2.py work/samples --tool work/vm2-shard --ids "$ids"
       - uses: actions/upload-artifact@v4

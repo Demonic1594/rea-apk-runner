@@ -801,6 +801,7 @@ def main():
     h = sub.add_parser("header")
     h.add_argument("--shards", type=int, required=True)
     h.add_argument("--out", required=True)
+    h.add_argument("--weak", default=None, help="also write a C file with empty weak definitions of every shard table (a binary that holds only some shards links with them)")
     a = ap.parse_args()
     if a.cmd == "header":
         with open(a.out, "w") as f:
@@ -808,6 +809,11 @@ def main():
             for k in range(a.shards):
                 f.write("void vm2_shard_%d(const struct vm2_sample **out, unsigned *n);\n" % k)
             f.write("#define VM2_SHARDS { %s }\n" % ", ".join("vm2_shard_%d" % k for k in range(a.shards)))
+        if a.weak:
+            with open(a.weak, "w") as f:
+                f.write('#include "vm2.h"\n#include "vm2main.h"\n')
+                for k in range(a.shards):
+                    f.write("__attribute__((weak)) void vm2_shard_%d(const struct vm2_sample **out, unsigned *n) { *out = 0; *n = 0; }\n" % k)
     elif a.cmd == "gen":
         all_ids = sorted(int(f[:-5]) for f in os.listdir(os.path.join(a.trees, "answers")) if f.endswith(".json") and f[0].isdigit())
         if a.ids:
