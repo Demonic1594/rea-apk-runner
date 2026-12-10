@@ -47,7 +47,7 @@ static uintptr_t gCapEntry[CAP_N];
 static uint32_t *gCapDisp[CAP_N];                    /* the record's slot for the displaced instruction */
 static uint64_t *gCapBack[CAP_N];                    /* the record's slot for the address to go back to */
 static uintptr_t gCapThunkPage = 0;                  /* 128 bytes per native, next to the engine */
-static uint64_t gCapNativeFn __attribute__((used)) = 0;   /* the address of the stub, for the stub's own load (only the assembly reads it: it must not be dropped) */
+static uint64_t gCapNativeFn __attribute__((used)) = 0;   /* the address of captureNative, which the stub calls (only the assembly reads this: it must not be dropped) */
 static unsigned long gCapBase = 0;                   /* the engine's load address */
 static unsigned long gCapEnd = 0;                    /* the end of its last mapping */
 static uint32_t gCapFirst[CAP_N];                   /* each native's first instruction as it was */
@@ -91,7 +91,7 @@ __asm__(
     "    mov x0, x16\n"
     "    mov x1, sp\n"
     "    adr x30, 9f\n"
-    "    ldr x16, gCapNativeFn\n"
+    "    ldr x16, gCapNativeFn\n"                /* the address of captureNative */
     "    br x16\n"
     "9:\n"
     "    ldr x16, [sp, #0x108]\n"
@@ -456,7 +456,7 @@ static void capBuildRecord(int which, uintptr_t entry) {
     t[19] = 0x58000090u;                                    /* ldr x16, the word at +92: where to go back to */
     t[20] = 0xD61F0200u;                                    /* br x16 */
     *(uint64_t *) (t + 23) = (uint64_t) (entry + 4);
-    gCapNativeFn = (uint64_t) (uintptr_t) minihook_capstub;
+    gCapNativeFn = (uint64_t) (uintptr_t) captureNative;  /* the stub calls captureNative; the record holds the stub's address */
     gCapDisp[which] = t + 18;
     gCapBack[which] = (uint64_t *) (t + 23);
     __builtin___clear_cache((char *) t, (char *) (t + 32));
