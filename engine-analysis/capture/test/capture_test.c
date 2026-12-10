@@ -442,12 +442,23 @@ __asm__(
 /* where it dies, if it dies: the faulting instruction and the registers (musl's layout of the context) */
 static void onFault(int sig, siginfo_t *si, void *ctx) {
     ucontext_t *uc = (ucontext_t *) ctx;
-    int i;
-    fprintf(stderr, "FAULT: signal %d at %p; pc 0x%llx, sp 0x%llx, fault address 0x%llx\n", sig, si->si_addr,
-            (unsigned long long) uc->uc_mcontext.pc, (unsigned long long) uc->uc_mcontext.sp, (unsigned long long) uc->uc_mcontext.fault_address);
-    for (i = 0; i < 31; i++) fprintf(stderr, "%s x%d=0x%llx", i % 8 ? "" : "\n   ", i, (unsigned long long) uc->uc_mcontext.regs[i]);
-    fputc('\n', stderr);
+    char buf[1600];
+    int i, n = 0;
+    n += snprintf(buf + n, sizeof buf - n, "FAULT: signal %d at %p; pc 0x%llx, sp 0x%llx, fault address 0x%llx, pstate 0x%llx\n", sig, si->si_addr,
+                  (unsigned long long) uc->uc_mcontext.pc, (unsigned long long) uc->uc_mcontext.sp, (unsigned long long) uc->uc_mcontext.fault_address,
+                  (unsigned long long) uc->uc_mcontext.pstate);
+    for (i = 0; i < 31 && n < (int) sizeof buf - 40; i++) n += snprintf(buf + n, sizeof buf - n, " x%d=0x%llx%s", i, (unsigned long long) uc->uc_mcontext.regs[i], i % 8 == 7 ? "\n  " : "");
+    write(2, buf, (size_t) n);
     _exit(139);
+}
+
+/* the machine words at an address, as hex: to decode them elsewhere */
+static void dumpWords(const char *what, const void *at, int count) {
+    const uint32_t *w = (const uint32_t *) at;
+    int i;
+    printf("  the words of %s (%d):", what, count);
+    for (i = 0; i < count; i++) printf(" %08x", w[i]);
+    putchar('\n');
 }
 
 /* 4. the hooked natives, really called */
@@ -461,6 +472,13 @@ static int testExecution(void) {
     printf("  the stub at %p, the records at 0x%lx, the plain native at 0x%lx, the other at 0x%lx, captureNative at %p, the sp of the test 0x%lx\n",
            (const void *) minihook_capstub, (unsigned long) gCapThunkPage, (unsigned long) gCapEntry[2], (unsigned long) gCapEntry[1], (const void *) captureNative,
            (unsigned long) (uintptr_t) &sa);
+    dumpWords("the stub", minihook_capstub, 52);
+    dumpWords("the record of the plain native", (const void *) (gCapThunkPage + 256), 24);
+    dumpWords("the entry of the plain native", (const void *) gCapEntry[2], 4);
+    dumpWords("captureNative", (const void *) captureNative, 12);
+    dumpWords("the record of the other native", (const void *) (gCapThunkPage + 128), 24);
+    dumpWords("the entry of the other native", (const void *) gCapEntry[1], 4);
+    printf("  calling the plain native\n");
     unsigned long (*fa)(void) = (unsigned long (*)(void)) gCapEntry[2];
     unsigned long (*fb)(void) = (unsigned long (*)(void)) gCapEntry[1];
     unsigned long r, off, size, word = 0, ssize = 0;

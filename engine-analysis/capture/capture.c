@@ -513,6 +513,7 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
     pthread_mutex_lock(&gCapMutex);
     call = ++gCapCount[which];
     if (call > CAP_CALLS) { pthread_mutex_unlock(&gCapMutex); return 0; }
+    logf("capture: %s, call %d: entered (sp 0x%lx, lr 0x%lx); the registers are saved next", CAP_SHORT[which], call, sp, (unsigned long) regs[30]);
     snprintf(stem, sizeof stem, "%s/cap-%d-%d-%s", CAPTURE_DIR, (int) getpid(), call, CAP_SHORT[which]);
     snprintf(path, sizeof path, "%s.ctx.json", stem);
     f = fopen(path, "w");
@@ -530,6 +531,7 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
         fprintf(f, "%s\"x%d\": \"0x%llx\"", i ? ", " : "", i, (unsigned long long) (i == 16 || i == 17 ? regs[34 + i - 16] : regs[i]));
     fprintf(f, "}}\n");
     fclose(f);
+    logf("capture: %s, call %d: the registers are in %s.ctx.json", CAP_SHORT[which], call, stem);
     maps = (struct MapLine *) malloc(sizeof(struct MapLine) * CAP_MAPS_MAX);
     if (maps) n = capReadMaps(maps, CAP_MAPS_MAX);
     if (!gCapEngineDone && n) {                           /* once, with the engine's code certainly whole */
@@ -552,6 +554,7 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
             && m->start != (gCapThunkPage & ~(uintptr_t) 0xFFF))
             if (capWritePiece(stem, "data", nd, m->start, (const void *) m->start, m->end - m->start) == 0) nd++;
     }
+    logf("capture: %s, call %d: the stack 0x%lx..0x%lx and %d engine piece(s) are written", CAP_SHORT[which], call, stackLo, stackHi, nd);
     if (!gCapHeapDone[which] && which < CAP_HEAP_NATIVES) {
         gCapHeapDone[which] = 1;
         heap = capDumpHeap(stem, maps, n, &pieces);
