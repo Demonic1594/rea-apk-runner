@@ -544,8 +544,8 @@ def program(T, kept, vals, K, base, out):
                 rest.append(j)
         jumpregs_here = {r for j in rest if T[j].m == "br" for r in T[j].r}
         known = {}
-        out.write("\n# field %d: %d byte(s) at E+%#x%s\n" % (
-            b + 1, ev[2], ev[1] - base, ("  = %#x" % decoded) if decoded is not None else ""))
+        out.write("\n# field %d: %d byte(s) at E+%#x%s  (fetched by E+%#x)\n" % (
+            b + 1, ev[2], ev[1] - base, ("  = %#x" % decoded) if decoded is not None else "", T[start].pc))
         if dec:
             out.write("   value = field, then %s\n" % decode_formula(dec, keyreg))
         if fold is not None and decoded is not None:

@@ -75,6 +75,8 @@ jobs:
           cp work/out/runs/summary.md work/out/summary.md
           cp work/out/runs/summary.json work/out/summary.json
           cp work/out/runs/*.lift.txt work/out/
+          cp work/out/runs/*.program.txt work/out/          # the path without its noise, one block per field
+          cp work/out/runs/*.live.txt work/out/
           for n in base auth authproc; do
             f="work/out/runs/$n/lab-"*"-install.taint"
             cp work/out/runs/$n/*.taint "work/out/$n.taint"
