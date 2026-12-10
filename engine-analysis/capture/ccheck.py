@@ -20,7 +20,7 @@ typedef unsigned long uintptr_t; typedef long off_t; typedef long ssize_t; typed
 typedef unsigned int uint32_t; typedef unsigned long long uint64_t; typedef unsigned char uint8_t;
 typedef struct _IO_FILE FILE; typedef struct { int x; } Elf64_Ehdr; typedef struct { int x; } Elf64_Dyn;
 typedef struct { int x; } Elf64_Phdr; typedef struct { int x; } Elf64_Sym; typedef struct { int x; } pthread_mutex_t;
-typedef struct { int x; } pthread_t; typedef struct { long a, b; } timespec;
+typedef struct { int x; } pthread_t; typedef struct { int x; } pthread_cond_t; typedef struct { long a, b; } timespec;
 static void logf(const char *fmt, ...);
 static void *malloc(size_t); static void free(void *); static int strcmp(const char *, const char *);
 static char *strstr(const char *, const char *); static size_t strlen(const char *); static void *memset(void *, int, size_t);

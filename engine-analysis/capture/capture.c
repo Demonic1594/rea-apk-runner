@@ -26,7 +26,8 @@
 #endif
 #define CAP_CALLS 6                                  /* how many calls of each native save their state */
 #define CAP_N 7
-#define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the rest of the memory */
+#define CAP_HEAP_NATIVES 4                           /* the first call of each of these many natives also saves the rest of the memory */
+#define CAP_QUEUE_LIMIT (512UL << 20)                /* at most this much copied memory waits to be written */
 #define CAP_HEAP_LIMIT (3UL << 30)                  /* at most this much memory per dump */
 #define CAP_MAPS_MAX 24000                 /* a big process has some 7000 mappings; a thread's stack can come late in the list */
 #ifndef CAP_WATCH_QUICK                    /* how long the branches are looked after: every 50 ms this many times, ... */
@@ -362,14 +363,80 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
    libraries, the threads' stacks, and the smaller read-only data of the libraries.  Only pages that are in
    memory are written */
 static int capIsMemory(const struct MapLine *m) {
-    if (m->perms[0] != 'r' || m->perms[2] == 'x') return 0;      /* rwxps: the third letter says whether it is code */
     if (m->start >= gCapBase && m->end <= gCapEnd) return 0;    /* the engine: its memory is the image */
-    if (m->name[0] == 0 || m->name[0] == '[') return 1;         /* anonymous, with or without a name */
+    if (m->name[0] == 0 || m->name[0] == '[') {                 /* anonymous, with or without a name */
+        if (m->perms[2] == 'x' && (strstr(m->name, "dalvik") || strstr(m->name, "jit"))) return 0;   /* the runtime's code caches */
+        return m->perms[0] == 'r';
+    }
     if (strncmp(m->name, "/dev/", 5) == 0) return 0;            /* a device is not memory to read */
+    if (strstr(m->name, "kgsl") || strstr(m->name, "dmabuf") || strstr(m->name, "gralloc")) return 0;   /* graphics buffers */
+    if (m->perms[0] != 'r' || m->perms[2] == 'x') return 0;      /* a file's code is the file's */
     if (m->perms[1] == 'w') return 1;                           /* a file's writable data */
-    return m->end - m->start <= (16UL << 20);                   /* a file's smaller read-only data: tables, strings */
+    return m->end - m->start <= (2UL << 20);                    /* a file's smaller read-only data: tables, strings */
 }
 
+/* the rest of the memory is copied at once, on the thread that entered the native (a fraction of a second),
+      and written by another thread: the application is not held up for the writing */
+struct CapChunk {
+    unsigned long addr, len;
+    int idx;
+    unsigned char *data;
+    char *stem;
+    struct CapChunk *next;
+};
+static struct CapChunk *gCapQueueHead = NULL, *gCapQueueTail = NULL;
+static unsigned long gCapQueued = 0;
+static pthread_mutex_t gCapQueueMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gCapQueueSpace = PTHREAD_COND_INITIALIZER, gCapQueueWork = PTHREAD_COND_INITIALIZER;
+static int gCapWriterFailed = 0;
+
+static void *capWriter(void *unused) {
+    (void) unused;
+    for (;;) {
+        struct CapChunk *c;
+        pthread_mutex_lock(&gCapQueueMutex);
+        while (!gCapQueueHead) pthread_cond_wait(&gCapQueueWork, &gCapQueueMutex);
+        c = gCapQueueHead;
+        gCapQueueHead = c->next;
+        if (!gCapQueueHead) gCapQueueTail = NULL;
+        gCapQueued -= c->len;
+        pthread_cond_broadcast(&gCapQueueSpace);
+        pthread_mutex_unlock(&gCapQueueMutex);
+        if (capWritePiece(c->stem, "heap", c->idx, c->addr, c->data, c->len) != 0) gCapWriterFailed = 1;
+        free(c->data);
+        free(c->stem);
+        free(c);
+    }
+    return NULL;
+}
+
+static void capQueue(const char *stem, int idx, unsigned long addr, unsigned long len) {
+    struct CapChunk *c = (struct CapChunk *) malloc(sizeof *c);
+    if (!c) return;
+    c->data = (unsigned char *) malloc(len);
+    c->stem = (char *) malloc(strlen(stem) + 1);
+    if (!c->data || !c->stem) { free(c->data); free(c->stem); free(c); return; }
+    memcpy(c->data, (const void *) addr, len);                /* the copy, on the calling thread */
+    strcpy(c->stem, stem);
+    c->addr = addr;
+    c->len = len;
+    c->idx = idx;
+    c->next = NULL;
+    pthread_mutex_lock(&gCapQueueMutex);
+    if (!gCapQueueHead) {                                     /* the writer starts with the first piece */
+        pthread_t t;
+        if (pthread_create(&t, NULL, capWriter, NULL) == 0) pthread_detach(t);
+        else gCapWriterFailed = 1;
+    }
+    while (gCapQueued > CAP_QUEUE_LIMIT && !gCapWriterFailed) pthread_cond_wait(&gCapQueueSpace, &gCapQueueMutex);
+    if (gCapQueueTail) gCapQueueTail->next = c; else gCapQueueHead = c;
+    gCapQueueTail = c;
+    gCapQueued += c->len;
+    pthread_cond_broadcast(&gCapQueueWork);
+    pthread_mutex_unlock(&gCapQueueMutex);
+}
+
+/* the memory the natives may read outside the engine: only the pages that are in memory are taken */
 static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, int *pieces) {
     long pagesz = sysconf(_SC_PAGESIZE);
     unsigned long total = 0, chunkmax;
@@ -408,8 +475,8 @@ static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, 
                     else break;
                 }
                 len = (k - run) * (unsigned long) pagesz;
-                if (capWritePiece(stem, "heap", idx++, m->start + off + run * (unsigned long) pagesz,
-                                 (const void *) (m->start + off + run * (unsigned long) pagesz), len) == 0) total += len;
+                capQueue(stem, idx++, m->start + off + run * (unsigned long) pagesz, len);
+                total += len;
             }
         }
     }
@@ -527,6 +594,7 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
     unsigned long sp = (unsigned long) regs[36], pc = (unsigned long) info[1], heap = 0;
     unsigned long stackLo = 0, stackHi = 0;
     struct timespec now;
+    unsigned long long bootns = 0;
     char stem[1400], path[1400];
     struct MapLine *maps;
     FILE *f;
@@ -544,10 +612,15 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
         return 0;
     }
     clock_gettime(CLOCK_REALTIME, &now);
+    {
+        struct timespec boot;
+        clock_gettime(CLOCK_BOOTTIME, &boot);                  /* what the engine's own clock calls read (syscall 113, clock 7) */
+        bootns = (unsigned long long) boot.tv_sec * 1000000000ULL + (unsigned long long) boot.tv_nsec;
+    }
     fprintf(f, "{\"pid\": %d, \"tid\": %ld, \"time\": %ld.%09ld, \"base\": \"0x%lx\", \"at\": \"the entry of %s, call %d\", \"native\": \"%s\", \"call\": %d, "
-             "\"pc\": \"0x%lx\", \"sp\": \"0x%lx\", \"nzcv\": \"0x%llx\", \"tpidr_el0\": \"0x%llx\", \"regs\": {",
-             (int) getpid(), (long) syscall(SYS_gettid), (long) now.tv_sec, now.tv_nsec, gCapBase, CAP_SHORT[which], call, CAP_NAMES[which], call,
-             pc, sp, (unsigned long long) regs[31], (unsigned long long) regs[37]);
+             "\"pc\": \"0x%lx\", \"sp\": \"0x%lx\", \"nzcv\": \"0x%llx\", \"tpidr_el0\": \"0x%llx\", \"boottime_ns\": %llu, \"regs\": {",
+             (int) getpid(), (long) syscall(SYS_gettid), (long) now.tv_sec, (long) now.tv_nsec, gCapBase, CAP_SHORT[which], call, CAP_NAMES[which], call,
+             pc, sp, (unsigned long long) regs[31], (unsigned long long) regs[37], bootns);
     for (i = 0; i < 31; i++)
         fprintf(f, "%s\"x%d\": \"0x%llx\"", i ? ", " : "", i, (unsigned long long) (i == 16 || i == 17 ? regs[34 + i - 16] : regs[i]));
     fprintf(f, "}}\n");
@@ -576,6 +649,12 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
             if (capWritePiece(stem, "data", nd, m->start, (const void *) m->start, m->end - m->start) == 0) nd++;
     }
     logf("capture: %s, call %d: the stack 0x%lx..0x%lx and %d engine piece(s) are written", CAP_SHORT[which], call, stackLo, stackHi, nd);
+    {   unsigned long queued;
+        pthread_mutex_lock(&gCapQueueMutex);
+        queued = gCapQueued;
+        pthread_mutex_unlock(&gCapQueueMutex);
+        if (queued || gCapWriterFailed) logf("capture: %lu MiB of an earlier capture are still being written%s", queued >> 20, gCapWriterFailed ? " (a piece could not be written)" : "");
+    }
     if (!gCapHeapDone[which] && which < CAP_HEAP_NATIVES) {
         gCapHeapDone[which] = 1;
         heap = capDumpHeap(stem, maps, n, &pieces);
