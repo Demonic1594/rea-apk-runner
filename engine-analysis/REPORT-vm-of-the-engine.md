@@ -514,13 +514,23 @@ The 64-byte signature is checked inside the program of `nativeBootstrap` (`sigop
 the engine (no string, no table of known constants: the constants are built instruction by instruction)
 and can only be read out of that program.
 
-### 5g. `nativeAuthorizationValid`
+### 5g. `nativeAuthorizationValid` and `nativeAuthorize` need the Java Context
 
-Called from the saved state with the emulator's new `--call` option, it runs 76 fields (5,477
-instructions), then loads a global Java reference out of the machine's data (`E+0x33a4048`:
-`0xb4000078434ecb90`) and dereferences it. That object is on the Java heap, which no capture holds;
-with zeros in its place the machine's key goes wrong and it jumps to garbage. So this function needs
-memory that only a new capture can supply.
+Both were called from the saved state with the emulator's new `--call` option (`nativeAuthorize` with
+a real lease and signature of account 1, the clock set inside the lease's validity, the lease and the
+signature as Java byte arrays of the emulator):
+
+| native | fields run before it stops | stops on |
+|---|---|---|
+| `nativeAuthorizationValid` | 76 (5,477 instructions) | a Java object at `0xb4000078434ecb90` kept in the machine's data at `E+0x33a4048` |
+| `nativeAuthorize` | 240 (17,467 instructions), no engine state touched yet | the same object, at offset `0x30` |
+
+The object is the Android **Context**: `nativeBootstrap(Context)` is what the Java side calls right
+after loading the library, and it keeps the reference for the authorisation natives. They read through
+it directly - object fields, class pointers - instead of calling `JNIEnv`, so that a hook on the JNI
+table sees nothing. With zeros in place of the object each program runs about another hundred fields
+and then jumps outside the engine: what it reads there takes part in decoding what follows. So the
+programs that hold the licence check can be read only with the Java memory of a real device.
 
 ## 6. Where this stands, and what would move it
 
@@ -539,6 +549,9 @@ Known now:
 - That the machine does not write the engine's state in any traced path: the state is written by code
   that has not been traced.
 
+- That the authorisation natives read the Java Context directly (section 5g), so no replay of them
+  goes far without the Java heap.
+
 Not known: the signature algorithm and what the 32-byte secret derived from the signature is; what the
 word at `E+0x243f56c` counts (1 -> 4) and which native changes it; what the wrapped 64 bytes of the
 capability are bound to (in the traced part they are only copied); what the install program does after
@@ -546,15 +559,15 @@ the Java object is dereferenced.
 
 Ways forward, in order of promise:
 
-1. **A capture during a sign-in.** The emulator can replay any native from a saved state (`ctx.py
-   --call ADDRESS`), as it replays the install program. What is missing is a state saved while
-   `nativeBeginAuthorization` and `nativeAuthorize` run - that needs the capture build (the gadget
-   variant) and one sign-in with an account (which uses that account's window of the day). With it the
-   same pipeline (trace, reduce, decompile, verify) applies to the programs that hold the signature
-   check, and the state word's writer becomes visible. The capture must also take the Java heap pages
-   those natives touch, or their calls into Java end the replay as the install program's does.
-2. **The Java object of `nativeAuthorizationValid`** (`E+0x33a4048`): the same capture, with the pages
-   around `0x7843ecb90` and the class it points to.
+1. **A capture during a sign-in, with the Java memory.** The emulator can replay any native from a
+   saved state (`ctx.py --call ADDRESS`, and `--java REG=bytes:FILE` hands it a byte array), as it
+   replays the install program. What is missing is a state saved while `nativeBeginAuthorization` and
+   `nativeAuthorize` run: that needs the capture build (the gadget variant) and one sign-in with an
+   account (which uses that account's window of the day). The capture must also take the Java heap the
+   natives walk from the Context (`0x7843ecb90` and what it points to: section 5g), or the replay
+   ends after 240 fields as it did here. With both, the same pipeline (trace, reduce, decompile,
+   verify) applies to the programs that hold the signature check, and the writer of the state word
+   becomes visible.
 3. **Writing into the machine.** With the decode formula of every handler (section 1f) the stream can
    be re-encoded; that would allow changing a program of the machine instead of understanding it - for
    instance the branch on the state word. It is only worth trying once it is known what the authorised
