@@ -491,10 +491,20 @@ static int testExecution(void) {
     dumpWords("captureNative", (const void *) captureNative, 12);
     dumpWords("the record of the other native", (const void *) (gCapThunkPage + 128), 24);
     dumpWords("the entry of the other native", (const void *) gCapEntry[1], 4);
+    /* a mapping that looks like the Java memory to the capture (its name says dalvik): three pages, the middle one never touched */
+    mfd = memfd_create("dalvik-heap-test", 0);
+    if (mfd >= 0 && ftruncate(mfd, (off_t) (3 * gPage)) == 0) {
+        unsigned char *h = (unsigned char *) mmap(NULL, 3 * gPage, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+        if (h != MAP_FAILED) {
+            h[0] = 0x5A;
+            h[2 * gPage] = 0xA5;
+        }
+    }
     printf("  calling the plain native\n");
     unsigned long (*fa)(void) = (unsigned long (*)(void)) gCapEntry[2];
     unsigned long (*fb)(void) = (unsigned long (*)(void)) gCapEntry[1];
-    unsigned long r, off, size, word = 0, ssize = 0;
+    unsigned long r, off, size, word = 0, ssize = 0, hsize = 0;
+    int mfd;
     DIR *d;
     struct dirent *e;
     int images = 0;
@@ -515,7 +525,7 @@ static int testExecution(void) {
     check(r == 0x5A, "called with other values in x16 and x17: still its own value");
     r = fb();
     check(r == 0x5B, "a native that starts with a branch runs on from the branch's target and returns its value");
-    if (findFile("cap-", "-5-valid.ctx.json", 0) == 0)                 /* the fifth call of the plain native is the one with x16 and x17 */
+    if (findFile("cap-", "-5-authorizationvalid.ctx.json", 0) == 0)                 /* the fifth call of the plain native is the one with x16 and x17 */
         check(jsonIs(gFile, "pc", gCapEntry[2]) && jsonIs(gFile, "x16", 0xCAFEBABE12345678UL) && jsonIs(gFile, "x17", 0x0123456789ABCDEFUL)
               && jsonIs(gFile, "x1", 0x11) && jsonIs(gFile, "x7", 0x17), "its capture holds the registers as they were at the entry, x16 and x17 included");
     else
@@ -524,7 +534,7 @@ static int testExecution(void) {
         check(jsonIs(gFile, "pc", gCapEntry[1]), "the capture of the other native says where it was entered");
     else
         check(0, "the capture of the other native is written");
-    if (findFile("cap-", "-valid-stack000.idx", 0) == 0) {
+    if (findFile("cap-", "-authorizationvalid-stack000.idx", 0) == 0) {
         char *buf = readFile(gFile, NULL);
         if (buf) {
             if (sscanf(buf, "address=%*x size=%lx", &ssize) != 1) ssize = 0;
@@ -532,7 +542,31 @@ static int testExecution(void) {
         }
     }
     check(ssize > 0, "the stack of the calling thread is saved");
-    check(findFile("cap-", "-valid-data000.idx", 0) == 0, "and the engine's writable memory");
+    hsize = 0;
+    if (findFile("cap-", "-authorizationvalid-heap000.idx", 0) == 0) {
+        char *buf = readFile(gFile, NULL);
+        if (buf) {
+            if (sscanf(buf, "address=%*x size=%lx", &hsize) != 1) hsize = 0;
+            free(buf);
+        }
+    }
+    if (hsize) {
+        strcpy(gFile + strlen(gFile) - 4, ".bin");
+        r = 0;
+        {
+            FILE *hf = fopen(gFile, "rb");
+            if (hf) {
+                unsigned char b0 = 0, b2 = 0;
+                fread(&b0, 1, 1, hf);
+                fseek(hf, (long) (2 * gPage), SEEK_SET);
+                fread(&b2, 1, 1, hf);
+                fclose(hf);
+                r = b0 == 0x5A && b2 == 0xA5;
+            }
+        }
+    }
+    check(hsize == 3 * gPage && r, "the memory that is the Java memory to the capture is saved too (three pages as one piece, the untouched one inside)");
+    check(findFile("cap-", "-authorizationvalid-data000.idx", 0) == 0, "and the engine's writable memory");
     snprintf(path, sizeof path, "%s/maps.txt", gDir);
     check(access(path, R_OK) == 0, "and the maps of the process");
     snprintf(path, sizeof path, "%s/engine", gDir);
