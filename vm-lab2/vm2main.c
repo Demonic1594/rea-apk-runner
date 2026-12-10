@@ -8,7 +8,7 @@
 #include "vm2shards.h"
 
 typedef void (*shard_fn)(const struct vm2_sample **out, unsigned *n);
-static const shard_fn SHARDS[] VM2_SHARDS;
+static const shard_fn SHARDS[] = VM2_SHARDS;
 
 int main(int argc, char **argv) {
     unsigned s, i, ns = 0, total = 0;
