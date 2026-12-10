@@ -40,7 +40,6 @@ STREAM = (0x2459000, 0x37D7000)          # where the machine's program stream is
 REG = re.compile(r"^[xw](\d+|zr)$")
 MAX_BLOCKS = 96                          # a handler runs 4 to 10 blocks, a few of them 20 to 30
 MAX_PIECE_BLOCKS = 96                    # a handler that calls something long is cut there
-MAX_TRIES = 12                           # runs of one handler recorded to catch a path seen before it could be recorded
 MAX_CACHE = 3000000                      # blocks kept decoded
 RMW = ("cas", "casal", "casl", "casa", "swp", "swpal")
 
@@ -65,7 +64,7 @@ def end_of_block(uc, a):
 
 
 class FetchLog:
-    def __init__(self, e, out, first=0, last=(1 << 62), pieces=None):
+    def __init__(self, e, out, first=0, last=(1 << 62), pieces=None, paths_in=None, paths_out=None):
         self.e = e
         self.out = out
         self.first, self.last = first, last
@@ -84,10 +83,15 @@ class FetchLog:
         self.out.write("# fetch\thandler\tsize\tkey\tbefore\tafter\tdecoded\taddress\n")
         # the first run of a handler
         self.pieces = open(pieces, "w") if pieces else None
-        self.handlers = set()             # the handlers (the address of their fetch) that have run
-        self.paths = {}                   # handler -> the paths through the blocks that its runs took and that are known
-        self.pending = {}                 # handler -> the paths known but not lifted yet
-        self.tries = {}                   # handler -> how many runs were recorded to catch a pending path
+        self.paths = {}                   # handler -> the paths through the blocks that its runs took and that are lifted
+        self.pid = {}                     # handler -> {path: number}
+        self.occ = {}                     # handler -> the number of the path of each of its runs, in order
+        self.table = {}                   # pass 2: handler -> [its paths], [the path number of each of its runs]
+        self.cnt = {}                     # pass 2: the runs of each handler so far
+        self.lifted = set()               # pass 2: (handler, path) lifted
+        self.mismatch = 0                 # pass 2: runs that did not take the path pass 1 saw
+        if paths_in:
+            self.load_table(paths_in)
         self.seq = []                     # the blocks run since the fetch's own block
         self.prev = None                  # the handler of the fetch before this one
         self.piece = None                 # the run being recorded
@@ -97,6 +101,7 @@ class FetchLog:
         self.perr = 0
         self.lastline = None              # (fetch number, decoded, key register) of the last line written
         self.debug = {int(x) for x in os.environ.get("FETCHLOG_DEBUG", "").split(",") if x}     # fetches whose fold block is dumped
+        self.paths_out = paths_out
         if self.pieces:
             self.pieces.write("# base %x\n" % emu.BASE)
             self.pieces.write("# piece\tfetch\thandler\tsize\taddress\traw\tdecoded\tkey\tblocks\tblock starts\tends before\n")
@@ -233,7 +238,7 @@ class FetchLog:
         self.kreg = None
         self.walked = 0
         self.prev = (handler,)
-        if self.pieces:
+        if self.pieces and self.lift_this_run(handler):
             self.begin_piece(uc, pc, address, size, value)
         end = self.bstart + self.bsize if self.bstart <= pc < self.bstart + self.bsize else pc + 4 + 256
         if pc + 4 < end:                               # the rest of the fetch's own block
@@ -254,32 +259,44 @@ class FetchLog:
             return
         self.walk(uc, address, address + size, False)
 
-    # ---------------------------------------------------------------- the first run of a handler
+    # ---------------------------------------------------------------- lifting the runs of the handlers
+    # Pass 1 (--paths-out): every run of a handler is noted for the path it takes through the blocks (cheap);
+    # a handler is lifted the first time it runs at all.  Pass 2 (--paths-in): the run is replayed with the
+    # table of pass 1, so that every path is lifted at its first occurrence, exactly (each block is evaluated
+    # as it starts, with the memory as the block is about to find it).  The path of a run is the list of the
+    # blocks it enters after the one of its fetch, up to the next fetch.
+
+    def pathid(self, handler, path):
+        d = self.pid.setdefault(handler, {})
+        if path not in d:
+            d[path] = len(d)
+        return d[path]
 
     def note_path(self, handler, path):
-        """a run of the handler went through these blocks after the one of its fetch"""
-        if handler not in self.handlers:
-            self.handlers.add(handler)
-            self.paths.setdefault(handler, set()).add(path)
-        elif path not in self.paths.setdefault(handler, set()):
-            self.paths[handler].add(path)
-            self.pending.setdefault(handler, set()).add(path)
+        """a run of the handler that was not recorded went through these blocks"""
+        pid = self.pathid(handler, path)
+        self.occ.setdefault(handler, array.array("i")).append(pid)
 
     def begin_piece(self, uc, pc, address, size, value):
-        """record this run of the handler: the first time it runs, or to catch a path that was seen before it could be recorded"""
+        """record this run of the handler"""
         handler = pc - emu.BASE
-        new = handler not in self.handlers
-        chase = not new and self.pending.get(handler) and self.tries.get(handler, 0) < MAX_TRIES
-        if not (new or chase):
-            return
-        if chase:
-            self.tries[handler] = self.tries.get(handler, 0) + 1
         self.piece = {"handler": handler, "fetch": self.f[0], "size": size, "addr": address - emu.BASE,
                       "raw": value & ((1 << (8 * size)) - 1), "starts": [], "regs": [self.regs(uc)]}
         self.plines = []
         end = self.bstart + self.bsize if self.bstart <= pc < self.bstart + self.bsize else pc + 4
         self.piece["starts"].append(handler)
         self.evaluate(uc, pc, end, self.piece["regs"][0], 0)
+
+    def lift_this_run(self, handler):
+        """pass 1: the first time a handler runs.  pass 2: a run whose path was not lifted yet"""
+        if not self.table:
+            return handler not in self.occ
+        k = self.cnt.get(handler, 0)
+        self.cnt[handler] = k + 1
+        t = self.table.get(handler)
+        if t is None or k >= len(t[1]) or t[1][k] >= len(t[0]):
+            return True                                 # a run pass 1 did not see
+        return (handler, t[0][t[1][k]]) not in self.lifted
 
     def record_block(self, uc, address, size):
         """a block of the run being recorded starts: evaluate it now, from the registers it starts with and
@@ -297,10 +314,18 @@ class FetchLog:
         """the run being recorded ends before the fetch at pc: what was lifted beyond it never ran"""
         p = self.piece
         path = tuple(self.seq)
-        if p["handler"] in self.handlers and path in self.paths.get(p["handler"], ()):
-            self.piece = None                        # a path lifted already
+        self.note_path(p["handler"], path)
+        if self.table:
+            k = self.cnt[p["handler"]] - 1
+            t = self.table.get(p["handler"])
+            if t is None or k >= len(t[1]) or t[0][t[1][k]] != path:
+                self.mismatch += 1                    # the run did not take the path pass 1 saw
+        elif path in self.paths.get(p["handler"], ()):
+            self.piece = None                         # a path lifted already
             self.plines = []
             return
+        self.lifted.add((p["handler"], path))
+        self.paths.setdefault(p["handler"], set()).add(path)
         dec, kreg = None, None
         if self.lastline is not None and self.lastline[0] == p["fetch"]:
             dec, kreg = self.lastline[1], self.lastline[2]
@@ -314,14 +339,46 @@ class FetchLog:
         self.plines = []
         self.piece = None
         self.npieces += 1
-        self.handlers.add(p["handler"])
-        self.paths.setdefault(p["handler"], set()).add(path)
-        self.pending.get(p["handler"], set()).discard(path)
+
+    def load_table(self, path):
+        """the paths of pass 1: per handler its paths, and for each of its runs in order which path it took"""
+        h = None
+        for line in open(path):
+            f = line.split()
+            if f[0] == "P":
+                h = int(f[1], 16)
+                self.table.setdefault(h, [[], array.array("i")])[0].append(tuple(int(x, 16) for x in f[3:]))
+            elif f[0] == "O":
+                h = int(f[1], 16)
+                self.table.setdefault(h, [[], array.array("i")])[1].extend(int(x) for x in f[2:])
+
+    def save_table(self, path):
+        with open(path, "w") as out:
+            for handler, d in sorted(self.pid.items()):
+                ids = sorted(d, key=d.get)
+                for pid, pth in enumerate(ids):
+                    out.write("P %x %d %s\n" % (handler, pid, " ".join("%x" % b for b in pth)))
+            for handler, occ in sorted(self.occ.items()):
+                for k in range(0, len(occ), 2000):
+                    out.write("O %x %s\n" % (handler, " ".join(str(x) for x in occ[k:k + 2000])))
 
     def evaluate(self, uc, start, end, entry, block=0):
         """the instructions of [start, end) with the registers they read and write, evaluated from the block's entry;
         block: which block of the piece it is (its last one may be cut where the next fetch is)"""
-        ev = armeval.Eval(uc, emu.BASE, entry, start, reader=self.rd)
+        shadow = {}                                   # what the instructions of this piece evaluated before stored: byte address -> value
+
+        def srd(ad, size):                             # a load reads what was stored before it in this piece, the rest from memory
+            v = shadow.get(ad)
+            if v is None:
+                return self.rd(ad, size)
+            data = bytearray(self.rd(ad, size))
+            for k in range(size):
+                b = shadow.get(ad + k)
+                if b is not None:
+                    data[k] = b
+            return bytes(data)
+
+        ev = armeval.Eval(uc, emu.BASE, entry, start, reader=srd)
         ev.tpidr = entry[33] if len(entry) > 33 else 0
         for a in range(start, end, 4):
             i = ev.instruction(a)
@@ -350,6 +407,11 @@ class FetchLog:
                 mem = []
                 unknown = True
                 self.note(ex, a)
+            for x in mem:                              # remember the stores: a load after them in this piece reads the new bytes
+                if x[0] == "W":
+                    ad, sz, vl = x[1:].rstrip(";").split(".")
+                    for k, b in enumerate(int(vl, 16).to_bytes(int(sz), "little")):
+                        shadow[int(ad, 16) + k] = b
             if unknown:
                 self.perr += 1
                 mem.append("Z0.1.0;")                  # something in this line could not be worked out
@@ -422,6 +484,8 @@ class FetchLog:
 
     def finish(self):
         self.out.close()
+        if self.paths_out:
+            self.save_table(self.paths_out)
         if self.pieces:
             self.pieces.close()
         if self.errors:

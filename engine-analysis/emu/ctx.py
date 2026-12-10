@@ -101,6 +101,8 @@ def main():
     ap.add_argument("--keep-args", action="store_true", help="with --call: x1 .. x7 stay as they were saved (the real objects), not zeroed")
     ap.add_argument("--fetchlog", default=None, help="log every field the engine's machine fetches with its decoded value, to this file (light: needs --handlers)")
     ap.add_argument("--firstsight", default=None, help="with --fetchlog: the first run of every handler of the machine (and of every other path a handler takes) is lifted instruction by instruction, to this file (for engine-analysis/pieces.py)")
+    ap.add_argument("--paths-out", default=None, help="with --fetchlog: note the path through the blocks of every run of every handler, for --paths-in (pass 1)")
+    ap.add_argument("--paths-in", default=None, help="with --fetchlog and --firstsight: the file of --paths-out of a former run: every path of every handler is lifted at its first occurrence (pass 2)")
     ap.add_argument("--fetch-first", type=int, default=0, help="with --fetchlog: the first fetch to follow (counting from 0)")
     ap.add_argument("--fetch-last", type=int, default=(1 << 62), help="with --fetchlog: the last fetch to follow")
     ap.add_argument("--files", action="append", default=[], help="ENDS=PATH: the mappings whose name ends with ENDS (the phone's maps) are read from this file (a library's code, the application's APK)")
@@ -336,7 +338,7 @@ def main():
     fetchlog = None
     if o.fetchlog:
         import fetchlog as fetchlogmod
-        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last, o.firstsight)
+        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last, o.firstsight, o.paths_in, o.paths_out)
         fetchlog.install()
         fieldlog[0] = fetchlog
     if o.taint:
@@ -517,8 +519,14 @@ def main():
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
         if fetchlog.pieces:
-            log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out; %d path(s) seen but not caught" % (
-                fetchlog.npieces, len(fetchlog.handlers), fetchlog.pidx, fetchlog.perr, sum(len(v) for v in fetchlog.pending.values())))
+            log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out" % (
+                fetchlog.npieces, len(fetchlog.pid), fetchlog.pidx, fetchlog.perr))
+            if fetchlog.table:
+                log("ctx: first sight, pass 2: %d run(s) did not take the path pass 1 saw; %d path(s) known, %d lifted" % (
+                    fetchlog.mismatch, sum(len(t[0]) for t in fetchlog.table.values()), len(fetchlog.paths)))
+            elif fetchlog.paths_out:
+                log("ctx: pass 1: %d path(s) over %d handler(s), %d run(s)" % (
+                    sum(len(d) for d in fetchlog.pid.values()), len(fetchlog.pid), sum(len(v) for v in fetchlog.occ.values())))
         for c in e.calls:
             if c[0].startswith("fetchlog:"):
                 log("ctx: " + c[0])
