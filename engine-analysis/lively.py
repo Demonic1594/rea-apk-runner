@@ -1044,7 +1044,7 @@ def lift(T, kept, vals, K, base, out):
             stat["not modelled (%s)" % m] += 1
         if m in FLAGSET:
             state["F"] = (m, s1[0], s2[0])
-        val = e.writes.get(r) & mask if (s1[1] is not None and (s2[1] is not None or len(o) <= 2) and m not in CONDSEL) else None
+        val = (e.writes.get(r) or 0) & mask if (s1[1] is not None and (s2[1] is not None or len(o) <= 2) and m not in CONDSEL) else None
         define(e, r, text, val, bits)
         stat["computations"] += 1
 
@@ -1071,6 +1071,239 @@ def lift(T, kept, vals, K, base, out):
     for x in bad:
         out.write("# mismatch: %s\n" % x)
     return len(lines)
+
+
+# ---------------------------------------------------------------- three-address code for the decompiler
+
+def sfx_value(v, suf, bits):
+    """a constant operand with its shift or extend"""
+    mask = (1 << bits) - 1
+    v &= mask
+    t = suf.split()
+    k = int(t[1].strip("#"), 0) if len(t) > 1 else 0
+    if t[0] in ("uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"):
+        w = {"b": 8, "h": 16, "w": 32, "x": 64}[t[0][3]]
+        v = (sext(v, w) if t[0][0] == "s" else v & ((1 << w) - 1)) & 0xffffffffffffffff
+        if len(t) > 1:
+            v <<= int(t[1].strip("#"), 0)
+        return v & 0xffffffffffffffff
+    if t[0] == "lsl":
+        return (v << (k % bits)) & mask
+    if t[0] == "lsr":
+        return v >> (k % bits)
+    if t[0] == "asr":
+        return (sext(v, bits) >> (k % bits)) & mask
+    if t[0] == "ror":
+        k %= bits
+        return ((v >> k) | (v << (bits - k))) & mask if k else v
+    if t[0] == "mul":
+        return (v * int(t[1].strip("#"), 0)) & mask
+    raise ValueError("shift %s" % suf)
+
+
+IRTRACE = []                      # (index in the IR, index in the trace) of every statement
+
+
+def vname(opnd):
+    """the name of a vector register without its arrangement: q0.16b, v0.2d and q0 are one register"""
+    n = opnd.split(".")[0]
+    return ("v" + n[1:]) if n[:1] == "q" else n
+
+
+def build_ir(T, kept, K, base):
+    """the reduced path as three-address code (the input of decomp.py): every value the kept code
+    computes is a statement; values that carry no data are constants"""
+    marks, blocks = blocks_of(T, kept)
+    ir = []
+    IRTRACE[:] = []
+    defined = {}                  # register -> width while its current definition is kept code
+    fresh = [1000]
+    last_flags = [None]
+    stat = collections.Counter()
+
+    def operand(e, opnd, want):
+        """('c', value) or ('r', register); a shifted or extended register operand becomes a statement of its own"""
+        reg, _, suf = [x.strip() for x in opnd.partition(",")]
+        bits = 32 if reg[:1] == "w" else 64
+        val = None
+        if reg in ("wzr", "xzr"):
+            val = 0
+        elif reg == "sp":
+            val = e.reads.get(SP, 0)
+        elif reg.startswith("#"):
+            val = int(reg[1:].split()[0], 0)
+        else:
+            r = reg_of(reg)
+            if r is None:
+                raise ValueError("operand %s" % opnd)
+            if r not in defined:
+                val = e.reads.get(r, 0)
+        if val is not None:
+            if suf:
+                val = sfx_value(val, suf, bits)
+            return ("c", val & ((1 << want) - 1))
+        if not suf:
+            return ("r", r)
+        fresh[0] += 1
+        ir.append(("sfx", fresh[0], ("r", r), suf, bits))
+        return ("r", fresh[0])
+
+    def place(e, ev):
+        off = ev[1] - e.sp
+        if abs(off) < 0x10000:
+            return ("sp", off)
+        if base <= ev[1] < base + 0x8000000:
+            return ("E", ev[1] - base)
+        return ("abs", ev[1])
+
+    vsrc = {}                   # vector register -> (place, size) of what was loaded into it, or "zero"
+
+    def statement(i, field):
+        e = T[i]
+        o = ops_of(e.text)
+        IRTRACE.append((len(ir), i))
+        if e.kind in ("load", "store") and o and o[0][:1] in "qvdsbh" and any(x[0] != "F" for x in e.mem):
+            evs = [x for x in e.mem if x[0] != "F"]
+            ev, total = evs[0], sum(x[2] for x in evs)       # unicorn reports a 16-byte access as two of 8
+            v = vname(o[0])
+            if e.kind == "load":
+                vsrc[v] = (place(e, ev), total)
+            elif vsrc.get(v) == "zero":
+                ir.append(("store", total, place(e, ev), ("c", 0), ev[3], field, i))
+            elif v in vsrc and vsrc[v][1] == total:
+                ir.append(("copy", place(e, ev), vsrc[v][0], total, field))
+            else:
+                ir.append(("store", total, place(e, ev), ("c", ev[3]), ev[3], field, i))
+                stat["vector stores of an unknown value (taken from the trace)"] += 1
+            return
+        if e.m in ("movi", "movz", "mov") and o and o[0][:1] in "qv":
+            vsrc[vname(o[0])] = "zero"
+            return
+        if e.kind in ("load", "store"):
+            datas = [x for x in o if REG.match(x) and "[" not in x]
+            evs = [ev for ev in e.mem if ev[0] != "F"]
+            for d, ev in zip(datas, evs):
+                r = reg_of(d)
+                width = 32 if d[:1] == "w" else 64
+                if e.kind == "load":
+                    ir.append(("load", r, ev[2], place(e, ev), ev[3], e.m in ("ldrsw", "ldrsh", "ldursw", "ldursh", "ldrsb", "ldursb"), width, field))
+                    defined[r] = width
+                else:
+                    ir.append(("store", ev[2], place(e, ev), operand(e, d, 64), ev[3], field, i))
+            for r in e.w:
+                if r not in [reg_of(d) for d in datas]:
+                    defined.pop(r, None)
+            return
+        if e.kind == "indirect":
+            if e.m == "blr":
+                ir.append(("callout", operand(e, e.text.split(None, 1)[1].strip(), 64), field))
+                for r in list(range(0, 18)) + [30]:
+                    defined.pop(r, None)
+                last_flags[0] = None
+            return
+        if e.kind == "branch":
+            return
+        if e.m in ("paciasp", "autiasp", "pacibsp", "autibsp"):
+            defined.pop(30, None)
+            return
+        if e.m == "bl":
+            if e.inside:
+                ir.append(("call", e.target, field))
+                defined.pop(30, None)
+            else:
+                ir.append(("callout", None, field))
+                for r in list(range(0, 18)) + [30]:
+                    defined.pop(r, None)
+                last_flags[0] = None
+            return
+        if not o or not REG.match(o[0]):
+            return
+        m = e.m
+        r = reg_of(o[0])
+        bits = 32 if o[0][:1] == "w" else 64
+        val = e.writes.get(r, 0) & ((1 << bits) - 1)
+        if m in FLAGSET:
+            srcs = o[:2] if m in ("cmp", "cmn", "tst") else o[1:3]
+            a, b = operand(e, srcs[0], bits), operand(e, srcs[1], bits)
+            dst = None if m in ("cmp", "cmn", "tst") else r
+            prev = last_flags[0]
+            last_flags[0] = len(ir)
+            ir.append(("flags", dst, m, a, b, bits, e.writes.get(NZCV, 0), val if dst is not None else None, prev, field))
+            if dst is not None:
+                defined[dst] = bits
+            return
+        if m in CONDSEL:
+            s1 = operand(e, o[1], bits) if len(o) >= 3 else ("c", 0)        # o = dest, x, y, condition (cinc: dest, x, condition)
+            s2 = operand(e, o[2], bits) if len(o) >= 4 else s1
+            ir.append(("sel", r, m, s1, s2, o[-1], last_flags[0], bits, val, field))
+            defined[r] = bits
+            return
+        a = operand(e, o[1], bits) if len(o) > 1 else ("c", 0)
+        b = operand(e, o[2], bits) if len(o) > 2 else ("c", 0)
+        if m == "mov":
+            if a[0] == "c":
+                defined.pop(r, None)                      # a constant: nothing to compute
+                stat["moves of a constant"] += 1
+                e.reads[r] = a[1]                          # (the recorder's value: the same number)
+            else:
+                ir.append(("mov", r, a, bits, val, field))
+                defined[r] = bits
+            return
+        sym = {"add": "+", "sub": "-", "and": "&", "orr": "|", "eor": "^", "mul": "*", "lsl": "<<", "lsr": ">>", "asr": ">>s", "ror": "ror",
+               "adcs": "adc", "sbcs": "sbc", "adc": "adc", "sbc": "sbc"}
+        neg = {"bic": "&~", "orn": "|~", "eon": "^~", "bics": "&~"}
+        un = {"mvn": "~", "neg": "-", "uxtb": "uxt8", "uxth": "uxt16", "sxtb": "sext8", "sxth": "sext16", "sxtw": "sext32",
+              "rev": "bswap32", "rev16": "bswap16", "rev32": "rev32", "rbit": "rbit", "clz": "clz"}
+        if m in sym:
+            fl = last_flags[0] if m in ("adc", "sbc", "adcs", "sbcs") else None
+            if m in ("adcs", "sbcs"):
+                last_flags[0] = len(ir)
+            ir.append(("bin", r, sym[m], a, b, bits, val, fl, field))
+        elif m in neg:
+            ir.append(("bin", r, neg[m], a, b, bits, val, None, field))
+        elif m in un:
+            ir.append(("un", r, un[m], a, bits, val, field))
+        elif m == "bfi":
+            ir.append(("bfi", r, ("r", r), a, int(o[2].strip("#"), 0), int(o[3].strip("#"), 0), bits, val, field))
+        elif m in ("ubfx", "sbfx", "ubfiz", "sbfiz"):
+            ir.append(("bits", r, m, a, int(o[2].strip("#"), 0), int(o[3].strip("#"), 0), bits, val, field))
+        else:
+            ir.append(("other", e.text, r, val, field))
+            stat["not modelled (%s)" % m] += 1
+        defined[r] = bits
+
+    for i in range(marks[0]):
+        if kept[i]:
+            statement(i, 0)
+        else:
+            for r in T[i].w:
+                defined.pop(r, None)
+    for number, start, end, fr, dec, fold, rest in blocks:
+        decoded = K.get(number, (None,))[0]
+        o = ops_of(T[start].text)
+        if decoded is not None:
+            ir.append(("field", fr, decoded, 32 if o[0][:1] == "w" else 64, number))
+            defined[fr] = 32 if o[0][:1] == "w" else 64
+        else:
+            defined.pop(fr, None)
+        skip = dec | ({fold} if fold is not None else set())
+        for k in range(start + 1, end):                # everything that is not a statement of the block drops
+            if k in skip or not kept[k]:               # the definitions it invalidated (the decode and the fold too)
+                ek = T[k]
+                ok_ = ops_of(ek.text)
+                if ek.kind == "load" and ok_ and ok_[0][:1] in "qvdsbh" and any(x[0] != "F" for x in ek.mem):
+                    evk = [x for x in ek.mem if x[0] != "F"]
+                    vsrc[vname(ok_[0])] = (place(ek, evk[0]), sum(x[2] for x in evk))
+                elif ek.m == "movi" and ok_ and ok_[0][:1] in "qv":
+                    vsrc[vname(ok_[0])] = "zero"
+                if T[k].m in FLAGSET or T[k].m == "msr":
+                    last_flags[0] = None
+                for r in T[k].w:
+                    defined.pop(r, None)
+            else:
+                statement(k, number)
+    return ir, stat
+
 
 
 def main(argv):
@@ -1129,6 +1362,19 @@ def main(argv):
         nl = lift(T, kept, vals, K, base, lout)
         lout.close()
         print("lifted: %d lines" % nl)
+    if "--decomp" in args or "--ir" in args:
+        ir, istat = build_ir(T, kept, K, base)
+        if "--ir" in args:
+            iout = open(args[args.index("--ir") + 1], "w")
+            for st in ir:
+                iout.write(repr(st) + "\n")
+            iout.close()
+        if "--decomp" in args:
+            import decomp
+            dout = open(args[args.index("--decomp") + 1], "w")
+            decomp.run(ir, dout, base)
+            dout.close()
+        print("ir: %d statements; %s" % (len(ir), ", ".join("%s %d" % kv for kv in sorted(istat.items())) or "all modelled"))
     if "--program" in args:
         pout = open(args[args.index("--program") + 1], "w")
         nb = program(T, kept, vals, K, base, pout)

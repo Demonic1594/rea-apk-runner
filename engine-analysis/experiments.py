@@ -160,8 +160,22 @@ def main():
         res = run(a.work, d, a.apk, [], sys.executable, a.budget, stem="lab-15328-1-install", regs=True)
         res["dir"] = d
         results["authproc"] = res
+    # the no-lease path continued past the access that was not captured, with that memory mapped as zeros
+    d = os.path.join(a.out, "basefake")
+    if not only or "basefake" in only:
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+        for f in os.listdir(os.path.join(a.work, "ctx-E")):
+            if f.endswith((".reads.txt", ".data.txt", ".imports.txt")):
+                continue
+            shutil.copy(os.path.join(a.work, "ctx-E", f), d)
+        res = run(a.work, d, a.apk, ["--fake-heap"], sys.executable, a.budget, regs=True)
+        res["dir"] = d
+        results["basefake"] = res
+        print("%-14s blocks %7s  fetches %5s  %-34s %s  (%ss)" % ("basefake", res["blocks"], res["fetches"], res["stopped"][:34], res["message"][:40], res["seconds"]), flush=True)
         print("%-14s blocks %7s  fetches %5s  %-34s %s  (%ss)" % ("authproc", res["blocks"], res["fetches"], res["stopped"][:34], res["message"][:40], res["seconds"]), flush=True)
-    for name in WITH_REGS:
+    for name in WITH_REGS + ("basefake",):
         if name in results and os.path.exists(os.path.join(results[name]["dir"], results[name]["stem"] + ".regs")):
             vmtrace.lift(os.path.join(results[name]["dir"], results[name]["stem"] + ".reads.txt"),
                          os.path.join(results[name]["dir"], results[name]["stem"] + ".regs"), os.path.join(a.out, "%s.lift.txt" % name), count=0)
@@ -172,7 +186,8 @@ def main():
                                 "--keys", os.path.join(results[name]["dir"], results[name]["stem"] + ".keys"),
                                 "-o", os.path.join(a.out, "%s.live.txt" % name),
                                 "--program", os.path.join(a.out, "%s.program.txt" % name),
-                                "--lift", os.path.join(a.out, "%s.lift.txt" % name)], check=True)
+                                "--lift", os.path.join(a.out, "%s.lift.txt" % name),
+                                "--decomp", os.path.join(a.out, "%s.decomp.txt" % name)], check=True)
                 os.remove(trace)
     reads = lambda n: os.path.join(results[n]["dir"], results[n]["stem"] + ".reads.txt")
     lines = ["| run | blocks | fetches | ended by | message | same as `base` for | same as `auth` for | first difference (handler, operand) vs `auth` |",
