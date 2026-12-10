@@ -1,0 +1,409 @@
+/* minihook - stands in for the instrumentation library (librs_utils_jni.so) in an APK, with no script
+   engine at all. It does exactly one thing: the packed engine opens its own APK (path from dladdr, two
+   levels up) with a raw openat system call; this library sends that one open to the copy of the original
+   APK instead, so that the engine's start-up call reads genuine bytes. Nothing else is touched: no
+   thread that outlives the first second, no socket, no script, no trace of any tool.
+
+   The engine's openat wrapper (in 1.9.1 at engine+0x1356068; elsewhere in other builds):
+       mov x1, x0 ; mov x0, #-100 ; mov w8, #56 ; mov w2, #0x80000
+       mov x3, xzr ; svc #0 ; cmn x0, #4 ; b.eq back-to-mov-x0 ; cmp x0, #0 ; ... ; ret
+   It is found by these eight words (the engine is rebuilt for every release), not by a fixed address.
+   The four words from mov x3,xzr to the retry branch (16 bytes) are replaced by
+       ldr x16, +8 ; br x16 ; <the 64-bit address of the stub>
+   and the stub (minihook_stub, in this library) compares the path in x1 with the engine's own APK path,
+   sends x1 to the copy when they match, and then runs the replaced four instructions itself:
+   the system call, the EINTR retry, and the return to the instruction after the retry branch.       */
+#define _GNU_SOURCE 1
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <pthread.h>
+#include <time.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define ENGINE "libzstd-jni-1.5.7-6.so"
+#define HOOK_OFF 0x1356078            /* where the wrapper was in 1.9.1: tried first */
+#define INSN1 0xaa1f03e3u             /* mov x3, xzr */
+#define INSN2 0xd4000001u             /* svc #0 */
+#define INSN3 0xb100101fu             /* cmn x0, #4 */
+#define INSN4 0x54ffff40u             /* b.eq back to "mov x0, #-100" (the retry) */
+/* the wrapper as a whole: recognised by its eight words, so that it is found wherever the engine build
+   of the day has put it (the engine is rebuilt for every release):
+       mov x1, x0 ; mov x0, #-100 ; mov w8, #56 ; mov w2, #0x80000 ; mov x3, xzr ; svc #0 ; cmn x0, #4 ; b.eq retry */
+#define WRAPPER_WORDS 8
+#define SCAN_LIMIT 0x3000000          /* the engine's first code segment lies in the first 48 MiB */
+static const uint32_t WRAPPER[WRAPPER_WORDS] = {
+    0xaa0003e1u, 0x92800c60u, 0x52800708u, 0x52a00102u, INSN1, INSN2, INSN3, INSN4,
+};
+#define LOGFILE "/storage/emulated/0/KawaiiDebug/minihook.log"
+#define DEFAULT_REDIRECT "/storage/emulated/0/KawaiiDebug/base-original.apk"
+#define STAGED_FILE "/storage/emulated/0/KawaiiDebug/orig-apk-path.txt"
+
+/* what the stub needs: the engine's own APK path, the copy's path, where to return to */
+__attribute__((visibility("hidden"))) uint64_t g_stub_expected, g_stub_redirect, g_stub_back;
+
+/* The stub, in the library's own code (reached through a 64-bit address, so any distance). It is entered
+   with x0 = -100 (AT_FDCWD), x1 = the path, x2 = the flags, x8 = 56 (openat), x3 = anything. It touches
+   only x16, x17, x3 (cleared by the replaced instruction anyway) and x4.                                     */
+__asm__(
+    ".text\n"
+    ".balign 8\n"
+    ".globl minihook_stub\n"
+    ".hidden minihook_stub\n"
+    ".type minihook_stub, %function\n"
+    "minihook_stub:\n"
+    "    stp x16, x17, [sp, #-16]!\n"
+    "    ldr x16, g_stub_expected\n"
+    "    mov x17, x1\n"
+    "1:  ldrb w3, [x16], #1\n"
+    "    ldrb w4, [x17], #1\n"
+    "    cmp w3, w4\n"
+    "    b.ne 2f\n"
+    "    cbnz w3, 1b\n"
+    "    ldr x1, g_stub_redirect\n"
+    "2:  mov x3, xzr\n"
+    "    ldp x16, x17, [sp], #16\n"
+    "3:  svc #0\n"
+    "    cmn x0, #4\n"
+    "    b.ne 4f\n"
+    "    mov x0, #-100\n"                  /* the engine's retry on EINTR: the first argument again */
+    "    b 3b\n"
+    "4:  ldr x16, g_stub_back\n"
+    "    br x16\n"
+    ".size minihook_stub, .-minihook_stub\n"
+);
+extern const uint32_t minihook_stub[];
+
+static char gExpected[1024];
+static char gRedirect[1024];
+static int gCapOn = 0;                                   /* the capture (capture.c, at the end of this file) is switched on */
+static uintptr_t gCapHookAddr = 0;                      /* where this library patched the engine's openat wrapper */
+static void captureStart(void);
+
+static void logf(const char *fmt, ...) {
+    FILE *f = fopen(LOGFILE, "a");
+    va_list ap;
+    if (!f) return;
+    {
+        struct timespec ts;
+        struct tm tm;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        gmtime_r(&ts.tv_sec, &tm);
+        fprintf(f, "minihook: [%02d:%02d:%02d.%03d UTC] ", tm.tm_hour, tm.tm_min, tm.tm_sec, (int) (ts.tv_nsec / 1000000));
+    }
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+static void writeFile(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fputs(text, f);
+    fputc('\n', f);
+    fclose(f);
+}
+
+/* the engine's own library path from /proc/self/maps (the first mapping of it) and its load address */
+static uintptr_t engineBase(void) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[2048];
+    uintptr_t best = 0;
+    gExpected[0] = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long start, end, offset;
+        char perms[8], path[1200];
+        path[0] = 0;
+        /* start-end perms offset major:minor inode path */
+        if (sscanf(line, "%lx-%lx %7s %lx %*x:%*x %*x %1199s", &start, &end, perms, &offset, path) < 4) continue;
+        if (!strstr(path, "/" ENGINE)) continue;
+        if (offset != 0) continue;
+        if (best == 0 || start < best) {
+            best = start;
+            strncpy(gExpected, path, sizeof gExpected - 1);
+            gExpected[sizeof gExpected - 1] = 0;
+        }
+    }
+    fclose(f);
+    return best;
+}
+
+static void signalReady(const char *why) {
+    char text[128];
+    snprintf(text, sizeof text, "ok minihook %s pid %d %ld", why, (int) getpid(), (long) time(NULL));
+    writeFile("/storage/emulated/0/KawaiiDebug/ready", text);
+    if (gCapOn && strcmp(why, "patched") == 0) captureStart();
+}
+
+/* the engine's openat wrapper: at the place it had in 1.9.1 (only if that address is mapped), or by
+   scanning the engine's executable mappings for its eight words. 0 when it is not there - yet */
+static uintptr_t findWrapper(uintptr_t base, int scan, int *matches) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[2048];
+    uintptr_t found = 0, want = base + HOOK_OFF;
+    int covered = 0;
+    *matches = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long start, end;
+        char perms[8], path[1200];
+        path[0] = 0;
+        if (sscanf(line, "%lx-%lx %7s %*x %*x:%*x %*x %1199s", &start, &end, perms, path) < 3) continue;
+        if (perms[0] != 'r' || perms[2] != 'x') continue;
+        if (want >= start && want + 4 * WRAPPER_WORDS <= end) covered = 1;
+        if (!scan || start < base + 0x1000 || start >= base + SCAN_LIMIT) continue;
+        {
+            const uint32_t *p = (const uint32_t *) start, *e = (const uint32_t *) (end - 4 * WRAPPER_WORDS);
+            for (; p <= e; p++) {
+                int k;
+                if (p[0] != WRAPPER[0]) continue;
+                for (k = 1; k < WRAPPER_WORDS && p[k] == WRAPPER[k]; k++) {}
+                if (k == WRAPPER_WORDS) {
+                    if (!found) found = (uintptr_t) (p + 4);
+                    (*matches)++;
+                }
+            }
+        }
+    }
+    fclose(f);
+    if (covered) {
+        const uint32_t *site = (const uint32_t *) want;
+        int k;
+        for (k = 0; k < WRAPPER_WORDS && site[k - 4] == WRAPPER[k]; k++) {}
+        if (k == WRAPPER_WORDS) return want;
+    }
+    return found;
+}
+
+/* one attempt: is the engine mapped, is its openat wrapper there, then the stub page and the branch */
+static int tryPatch(int quiet, int scan) {
+    uintptr_t base, page, hook;
+    uint32_t *site;
+    long pageSize = sysconf(_SC_PAGESIZE);
+    char *slash;
+    int n = 0;
+
+    base = engineBase();
+    if (!base) return 0;
+    /* the engine's own APK: its library path without /lib/arm64/<file>, plus base.apk */
+    slash = strrchr(gExpected, '/');
+    if (slash) *slash = 0;                       /* .../lib/arm64 */
+    slash = strrchr(gExpected, '/');
+    if (slash) *slash = 0;                       /* .../lib */
+    slash = strrchr(gExpected, '/');
+    if (slash) *slash = 0;                       /* the application's directory */
+    strncat(gExpected, "/base.apk", sizeof gExpected - strlen(gExpected) - 1);
+
+    hook = findWrapper(base, scan, &n);
+    site = (uint32_t *) hook;
+    if (!hook) {
+        /* mapped but not yet the engine's code (its code is generated at load): keep watching */
+        if (!quiet) logf("init: the engine is mapped at 0x%lx but its openat wrapper is not there for now - watching for it", (unsigned long) base);
+        return 0;
+    }
+    if (n > 1 && !quiet) logf("init: the openat wrapper's words were found %d time(s); taking the first at engine+0x%lx", n, (unsigned long) (hook - base));
+    g_stub_expected = (uint64_t) (uintptr_t) gExpected;
+    g_stub_redirect = (uint64_t) (uintptr_t) gRedirect;
+    g_stub_back = (uint64_t) (hook + 16);
+    page = hook & ~((uintptr_t) pageSize - 1);
+    if (mprotect((void *) page, (size_t) pageSize, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        logf("init: the engine's code page could not be made writable - nothing is redirected");
+        return -1;
+    }
+    site[0] = 0x58000050u;                        /* ldr x16, +8: the 64-bit literal below */
+    site[1] = 0xd61f0200u;                        /* br x16 */
+    site[2] = (uint32_t) (uintptr_t) minihook_stub;
+    site[3] = (uint32_t) ((uint64_t) (uintptr_t) minihook_stub >> 32);
+    __builtin___clear_cache((char *) site, (char *) (site + 4));
+    mprotect((void *) page, (size_t) pageSize, PROT_READ | PROT_EXEC);
+    writeFile("/storage/emulated/0/KawaiiDebug/minihook.state", "patched");
+    gCapHookAddr = hook;
+    logf("init: pid %d, the engine at 0x%lx is patched (openat wrapper at engine+0x%lx, stub at %p); the open of \"%s\" goes to \"%s\"",
+         (int) getpid(), (unsigned long) base, (unsigned long) (hook - base), (const void *) minihook_stub, gExpected, gRedirect);
+    return 1;
+}
+
+/* the engine's library is loaded by the start-up call itself, right after this library: watch for it
+   (the library's pages are in /proc/self/maps before its constructor runs, so the branch is in place
+   before the engine's first instruction) */
+static void *waitForEngine(void *unused) {
+    int i, r;
+    uintptr_t base;
+    struct timespec ts = {0, 300000};            /* 300 us */
+    for (i = 0; i < 100000; i++) {               /* up to ~60 s */
+        r = tryPatch(1, i % 32 == 0);              /* the whole scan only now and then: the quick look every time */
+        if (r > 0) { signalReady("patched"); return NULL; }
+        if (r < 0) { logf("watch: giving up (pid %d)", (int) getpid()); return NULL; }
+        if (i == 3000) {
+            base = engineBase();
+            if (base) logf("watch: pid %d, the engine is mapped at 0x%lx but its openat wrapper is not there yet - still watching", (int) getpid(), (unsigned long) base);
+            else logf("watch: pid %d, the engine's library is still not mapped (%d looks) - still watching", (int) getpid(), i);
+        }
+        nanosleep(&ts, NULL);
+    }
+    logf("watch: the engine's library was never mapped here (pid %d)", (int) getpid());
+    return NULL;
+}
+
+__attribute__((constructor)) static void minihookInit(void) {
+    FILE *f;
+    pthread_t thread;
+
+    f = fopen(STAGED_FILE, "r");
+    if (f) {
+        struct stat st;
+        gRedirect[0] = 0;
+        if (fgets(gRedirect, sizeof gRedirect, f)) gRedirect[strcspn(gRedirect, "\r\n")] = 0;
+        fclose(f);
+        if (gRedirect[0] != '/' || stat(gRedirect, &st) != 0 || st.st_size < 1000000) gRedirect[0] = 0;
+    }
+    if (!gRedirect[0]) strcpy(gRedirect, DEFAULT_REDIRECT);
+    gCapOn = access("/storage/emulated/0/KawaiiDebug/capture", F_OK) == 0;
+
+    if (tryPatch(0, 1) > 0) { signalReady("patched"); return; }
+    logf("init: the engine's library is not mapped yet (pid %d) - watching for it", (int) getpid());
+    writeFile("/storage/emulated/0/KawaiiDebug/minihook.state", "watching");
+    signalReady("watching");
+    if (pthread_create(&thread, NULL, waitForEngine, NULL) == 0) pthread_detach(thread);
+}
+
+/* =====================================================================================================================
+   The device id.
+   The nonce the engine presents to the vendor's server (the device, to the server) is derived from ANDROID_ID,
+   which the engine reads itself through Java: Settings.Secure.getString(ctx.getContentResolver(), "android_id").
+   With the file KawaiiDebug/android_id.txt present (16 hex characters), the three CallStaticObjectMethod entries
+   of the Java function table answer exactly that question with the file's id; every other call goes on untouched.
+   The Java side (NoKey.androidId) reads the same file, so the whole application is one consistent "device".     */
+#include <jni.h>
+
+#define ANDROID_ID_FILE "/storage/emulated/0/KawaiiDebug/android_id.txt"
+
+static jmethodID gGetString = NULL;
+static jstring gFakeId = NULL;
+static char gFakeText[64];
+static int gIdAsks = 0;
+static jobject (*gOrigV)(JNIEnv *, jclass, jmethodID, va_list);
+static jobject (*gOrigA)(JNIEnv *, jclass, jmethodID, const jvalue *);
+
+static int asksAndroidId(JNIEnv *env, jstring name) {
+    const char *s;
+    int hit;
+    if (name == NULL) return 0;
+    s = (*env)->GetStringUTFChars(env, name, NULL);
+    if (s == NULL) { (*env)->ExceptionClear(env); return 0; }
+    hit = strcmp(s, "android_id") == 0;
+    (*env)->ReleaseStringUTFChars(env, name, s);
+    return hit;
+}
+
+static jobject answered(JNIEnv *env, jobject real) {
+    gIdAsks++;
+    if (gIdAsks <= 4) {
+        const char *s = (real != NULL) ? (*env)->GetStringUTFChars(env, real, NULL) : NULL;
+        logf("jni: Settings.Secure.getString(android_id) (ask %d): the device says \"%s\" - answering \"%s\"", gIdAsks, s ? s : "null", gFakeText);
+        if (s != NULL) (*env)->ReleaseStringUTFChars(env, real, s);
+    }
+    return gFakeId;
+}
+
+static jobject callV(JNIEnv *env, jclass clazz, jmethodID mid, va_list args) {
+    jobject real;
+    int fake = 0;
+    if (mid == gGetString && gFakeId != NULL) {
+        va_list copy;
+        jstring name;
+        va_copy(copy, args);
+        va_arg(copy, jobject);                     /* the ContentResolver */
+        name = va_arg(copy, jstring);              /* the name */
+        va_end(copy);
+        fake = asksAndroidId(env, name);
+    }
+    real = gOrigV(env, clazz, mid, args);
+    return fake ? answered(env, real) : real;
+}
+
+static jobject callVar(JNIEnv *env, jclass clazz, jmethodID mid, ...) {
+    jobject r;
+    va_list args;
+    va_start(args, mid);
+    r = callV(env, clazz, mid, args);
+    va_end(args);
+    return r;
+}
+
+static jobject callA(JNIEnv *env, jclass clazz, jmethodID mid, const jvalue *args) {
+    jobject real;
+    int fake = 0;
+    if (mid == gGetString && gFakeId != NULL && args != NULL) fake = asksAndroidId(env, (jstring) args[1].l);
+    real = gOrigA(env, clazz, mid, args);
+    return fake ? answered(env, real) : real;
+}
+
+static void makeWritable(void *p) {
+    long pagesz = sysconf(_SC_PAGESIZE);
+    uintptr_t page = (uintptr_t) p & ~((uintptr_t) pagesz - 1);
+    mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE);
+}
+
+static void installIdAnswer(JNIEnv *env) {
+    struct JNINativeInterface *table = *(struct JNINativeInterface **) env;
+    jclass cls;
+    jmethodID mid;
+    jstring s;
+    FILE *f;
+    char text[64];
+    size_t n;
+    int i;
+
+    f = fopen(ANDROID_ID_FILE, "r");
+    if (!f) return;
+    text[0] = 0;
+    if (fgets(text, sizeof text, f)) text[strcspn(text, "\r\n")] = 0;
+    fclose(f);
+    n = strlen(text);
+    for (i = 0; i < 16; i++) if (!((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) n = 0;
+    if (n != 16) { logf("jni: android_id.txt is not a 16-hex-character id (\"%.20s\") - the device's own id stays", text); return; }
+    strcpy(gFakeText, text);
+
+    cls = (*env)->FindClass(env, "android/provider/Settings$Secure");
+    if (cls == NULL) { (*env)->ExceptionClear(env); logf("jni: Settings$Secure was not found - the device's own id stays"); return; }
+    mid = (*env)->GetStaticMethodID(env, cls, "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;");
+    if (mid == NULL) { (*env)->ExceptionClear(env); logf("jni: Settings$Secure.getString was not found - the device's own id stays"); return; }
+    s = (*env)->NewStringUTF(env, gFakeText);
+    gFakeId = (*env)->NewGlobalRef(env, s);
+    gGetString = mid;
+    gOrigV = table->CallStaticObjectMethodV;
+    gOrigA = table->CallStaticObjectMethodA;
+    makeWritable(&table->CallStaticObjectMethod);
+    makeWritable(&table->CallStaticObjectMethodV);
+    makeWritable(&table->CallStaticObjectMethodA);
+    table->CallStaticObjectMethod = (jobject (*)(JNIEnv *, jclass, jmethodID, ...)) callVar;
+    table->CallStaticObjectMethodV = callV;
+    table->CallStaticObjectMethodA = callA;
+    logf("jni: the device id is answered from android_id.txt (\"%s\"); the Java function table at %p is patched (pid %d)", gFakeText, (void *) table, (int) getpid());
+}
+
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *env = NULL;
+    (void) reserved;
+    if ((*vm)->GetEnv(vm, (void **) &env, JNI_VERSION_1_6) != JNI_OK || env == NULL) {
+        logf("jni: no Java environment when the library was loaded - the device's own id stays");
+        return JNI_VERSION_1_6;
+    }
+    installIdAnswer(env);
+    return JNI_VERSION_1_6;
+}
+
+#include "capture.c"

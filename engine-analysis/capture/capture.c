@@ -1,0 +1,606 @@
+
+/* =====================================================================================================================
+   The capture. Only when the file KawaiiDebug/capture exists while this library is loaded; otherwise none of
+   this runs. It saves, for the emulator, the state of the thread that enters one of the licence natives of the
+   engine: the registers (cap-<pid>-<n>-<name>.ctx.json), its stack, the engine's writable data, and - once at
+   the first sign-in and once at the first authorize - the Java memory the natives read through the Context.
+   Before any native is touched, the engine's whole memory is written out as the emulator's code image
+   (capture-out/engine/zstd.<offset>.<perms>.<size>.bin).
+
+   How a native is caught: its first instruction is replaced by a branch to a 128-byte record of its own, in a
+   page next to the engine.  The record starts with
+       stp x16, x17, [sp, #-16]! ; ldr x16, <the record> ; ldr x17, <minihook_capstub> ; br x17
+   so x16 points at four words (which native, its entry, where to go back, where to resume).  The stub saves
+   every register on the stack (x0 .. x30, x16 and x17 as they were, nzcv, sp, the thread register), calls
+   captureNative, restores everything, and jumps to the resume part of the record, which holds the displaced
+   first instruction and a jump to where the native would have gone: entry + 4, or - when the first
+   instruction was a branch - that branch's target.                                               */
+#include <elf.h>
+#include <errno.h>
+#include <stdlib.h>
+
+#define CAPTURE_FLAG "/storage/emulated/0/KawaiiDebug/capture"
+#define CAPTURE_DIR "/storage/emulated/0/KawaiiDebug/capture-out"
+#define CAP_CALLS 6                                  /* how many calls of each native save their state */
+#define CAP_N 7
+#define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the Java memory */
+#define CAP_HEAP_LIMIT (768UL * 1024 * 1024)         /* at most this much Java memory per dump */
+#define CAP_MAPS_MAX 24000                 /* a big process has some 7000 mappings; a thread's stack can come late in the list */
+#define NOP_WORD 0xD503201Fu
+
+static const char *const CAP_NAMES[CAP_N] = {
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeBeginAuthorization",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeAuthorize",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeAuthorizationValid",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeInstall",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeBootstrap",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeSuspendExpiredAuthorization",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeRevokeAuthorization",
+};
+static const char *const CAP_SHORT[CAP_N] = {"beginauthorization", "authorize", "authorizationvalid", "install", "bootstrap", "suspendexpired", "revoke"};
+
+static int gCapCount[CAP_N];
+static int gCapHeapDone[CAP_N];
+static int gCapEngineDone = 0;                      /* the engine's memory was written out (at the first call) */
+static uintptr_t gCapEntry[CAP_N];
+static uint32_t *gCapDisp[CAP_N];                    /* the record's slot for the displaced instruction */
+static uint64_t *gCapBack[CAP_N];                    /* the record's slot for the address to go back to */
+static uintptr_t gCapThunkPage = 0;                  /* 128 bytes per native, next to the engine */
+static uint64_t gCapNativeFn __attribute__((used)) = 0;   /* the address of the stub, for the stub's own load (only the assembly reads it: it must not be dropped) */
+static unsigned long gCapBase = 0;                   /* the engine's load address */
+static unsigned long gCapEnd = 0;                    /* the end of its last mapping */
+static uint32_t gCapFirst[CAP_N];                   /* each native's first instruction as it was */
+static pthread_mutex_t gCapMutex = PTHREAD_MUTEX_INITIALIZER;
+
+static int captureNative(uint64_t *info, uint64_t *regs);
+
+__asm__(
+    ".text\n"
+    ".balign 16\n"
+    ".globl minihook_capstub\n"
+    ".hidden minihook_capstub\n"
+    ".type minihook_capstub, %function\n"
+    "minihook_capstub:\n"
+    "    sub sp, sp, #0x140\n"
+    "    stp x0, x1, [sp, #0x00]\n"
+    "    stp x2, x3, [sp, #0x10]\n"
+    "    stp x4, x5, [sp, #0x20]\n"
+    "    stp x6, x7, [sp, #0x30]\n"
+    "    stp x8, x9, [sp, #0x40]\n"
+    "    stp x10, x11, [sp, #0x50]\n"
+    "    stp x12, x13, [sp, #0x60]\n"
+    "    stp x14, x15, [sp, #0x70]\n"
+    "    stp x18, x19, [sp, #0x90]\n"
+    "    stp x20, x21, [sp, #0xa0]\n"
+    "    stp x22, x23, [sp, #0xb0]\n"
+    "    stp x24, x25, [sp, #0xc0]\n"
+    "    stp x26, x27, [sp, #0xd0]\n"
+    "    stp x28, x29, [sp, #0xe0]\n"
+    "    str x30, [sp, #0xf0]\n"
+    "    mrs x9, nzcv\n"
+    "    str x9, [sp, #0xf8]\n"
+    "    str x16, [sp, #0x108]\n"
+    "    ldp x9, x10, [sp, #0x140]\n"             /* x16 and x17 as they were when the native was entered (the record pushed them) */
+    "    stp x9, x10, [sp, #0x110]\n"
+    "    add x9, sp, #0x150\n"
+    "    str x9, [sp, #0x120]\n"                  /* the sp of the entry */
+    "    mrs x9, tpidr_el0\n"
+    "    str x9, [sp, #0x128]\n"
+    "    mov x0, x16\n"
+    "    mov x1, sp\n"
+    "    adr x30, 9f\n"
+    "    ldr x16, gCapNativeFn\n"
+    "    br x16\n"
+    "9:\n"
+    "    ldr x16, [sp, #0x108]\n"
+    "    ldr x17, [x16, #24]\n"
+    "    ldr x9, [sp, #0xf8]\n"
+    "    msr nzcv, x9\n"
+    "    ldp x0, x1, [sp, #0x00]\n"
+    "    ldp x2, x3, [sp, #0x10]\n"
+    "    ldp x4, x5, [sp, #0x20]\n"
+    "    ldp x6, x7, [sp, #0x30]\n"
+    "    ldp x8, x9, [sp, #0x40]\n"
+    "    ldp x10, x11, [sp, #0x50]\n"
+    "    ldp x12, x13, [sp, #0x60]\n"
+    "    ldp x14, x15, [sp, #0x70]\n"
+    "    ldp x18, x19, [sp, #0x90]\n"             /* x16 and x17 stay what they are: scratch registers */
+    "    ldp x20, x21, [sp, #0xa0]\n"
+    "    ldp x22, x23, [sp, #0xb0]\n"
+    "    ldp x24, x25, [sp, #0xc0]\n"
+    "    ldp x26, x27, [sp, #0xd0]\n"
+    "    ldp x28, x29, [sp, #0xe0]\n"
+    "    ldr x30, [sp, #0xf0]\n"
+    "    add sp, sp, #0x150\n"
+    "    br x17\n"
+    ".size minihook_capstub, .-minihook_capstub\n"
+);
+extern const uint32_t minihook_capstub[];
+
+struct MapLine {
+    unsigned long start, end, offset;
+    char perms[8];
+    char name[400];
+};
+
+/* every mapping of the process: start, end, permissions, file offset, name (the rest of the line) */
+static int capReadMaps(struct MapLine *out, int max) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[2048];
+    int n = 0;
+    if (!f) return 0;
+    while (n < max && fgets(line, sizeof line, f)) {
+        struct MapLine *m = &out[n];
+        unsigned int maj, min;
+        unsigned long long ino;
+        char *p;
+        m->name[0] = 0;
+        if (sscanf(line, "%lx-%lx %7s %lx %x:%x %llu", &m->start, &m->end, m->perms, &m->offset, &maj, &min, &ino) != 7) continue;
+        p = line;
+        for (maj = 0; maj < 5 && *p; maj++) {                  /* the name follows the sixth field */
+            while (*p && *p != ' ') p++;
+            while (*p == ' ') p++;
+        }
+        while (*p && *p != ' ') p++;
+        while (*p == ' ') p++;
+        strncpy(m->name, p, sizeof m->name - 1);
+        m->name[sizeof m->name - 1] = 0;
+        for (p = m->name; *p; p++) if (*p == '\n') { *p = 0; break; }
+        if (m->end > m->start) n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static int capWriteFile(const char *path, const void *data, unsigned long size) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const char *p = (const char *) data;
+    unsigned long left = size;
+    if (fd < 0) return -1;
+    while (left) {
+        ssize_t w = write(fd, p, left);
+        if (w <= 0) { close(fd); return -1; }
+        p += w;
+        left -= (unsigned long) w;
+    }
+    close(fd);
+    return 0;
+}
+
+/* one piece for the emulator: NAME.idx with "address=... size=..." and NAME.bin with the bytes */
+static int capWritePiece(const char *stem, const char *tag, int idx, unsigned long addr, const void *data, unsigned long size) {
+    char path[1400];
+    FILE *f;
+    snprintf(path, sizeof path, "%s-%s%03d.idx", stem, tag, idx);
+    f = fopen(path, "w");
+    if (!f) return -1;
+    fprintf(f, "address=0x%lx size=0x%lx\n", addr, size);
+    fclose(f);
+    snprintf(path, sizeof path, "%s-%s%03d.bin", stem, tag, idx);
+    return capWriteFile(path, data, size);
+}
+
+/* the dynamic section of the engine's file on disk (the header in memory is scrambled): where its symbol
+   and string tables are, as addresses relative to the load address */
+static int capDynInfo(const char *path, uintptr_t *symtab, uintptr_t *strtab, uintptr_t *gnuhash) {
+    FILE *f = fopen(path, "rb");
+    Elf64_Ehdr eh;
+    Elf64_Dyn d;
+    unsigned long dynoff = 0, dynsize = 0, k;
+    int ok = -1;
+    if (!f) return -1;
+    if (fread(&eh, sizeof eh, 1, f) != 1 || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 || eh.e_phnum == 0 || eh.e_phentsize != sizeof(Elf64_Phdr)) goto out;
+    for (k = 0; k < eh.e_phnum; k++) {
+        Elf64_Phdr ph;
+        if (fseek(f, (long) eh.e_phoff + (long) (k * eh.e_phentsize), SEEK_SET) != 0 || fread(&ph, sizeof ph, 1, f) != 1) goto out;
+        if (ph.p_type == PT_DYNAMIC) { dynoff = (unsigned long) ph.p_offset; dynsize = (unsigned long) ph.p_filesz; }
+    }
+    if (!dynoff) goto out;
+    for (k = 0; k + sizeof d <= dynsize; k += sizeof d) {
+        if (fseek(f, (long) (dynoff + k), SEEK_SET) != 0 || fread(&d, sizeof d, 1, f) != 1) break;
+        if (d.d_tag == DT_NULL) break;
+        if (d.d_tag == DT_SYMTAB) *symtab = (uintptr_t) d.d_un.d_ptr;
+        else if (d.d_tag == DT_STRTAB) *strtab = (uintptr_t) d.d_un.d_ptr;
+        else if (d.d_tag == DT_GNU_HASH) *gnuhash = (uintptr_t) d.d_un.d_ptr;
+    }
+    ok = (*symtab && *strtab && *gnuhash) ? 0 : -1;
+out:
+    fclose(f);
+    return ok;
+}
+
+/* is the address inside a mapping of the engine's file that may be read? */
+static int capInEngine(const struct MapLine *maps, int n, uintptr_t a) {
+    int i;
+    for (i = 0; i < n; i++)
+        if (a >= maps[i].start && a < maps[i].end) return maps[i].perms[0] == 'r' && strstr(maps[i].name, ENGINE) != NULL;
+    return 0;
+}
+
+/* the engine's load address, the end of its memory, and its natives by name.  The file can be mapped more
+   than once (what the linker mapped, and what the engine mapped when it unpacked itself): the image that
+   runs is the one in which the symbol table is where the file's dynamic section says it is */
+static int capFindNatives(struct MapLine *maps, int n, unsigned long *base, unsigned long *end, uintptr_t *out) {
+    uintptr_t symtab = 0, strtab = 0, gnuhash = 0, nbuckets, bloom_size, nsym, i;
+    const uint32_t *buckets;
+    const Elf64_Sym *syms;
+    const char *path = NULL;
+    int c, found = 0;
+    unsigned long b;
+    for (c = 0; c < n; c++) if (strstr(maps[c].name, "/" ENGINE)) { path = maps[c].name; break; }
+    if (!path || capDynInfo(path, &symtab, &strtab, &gnuhash) != 0) return -1;
+    *base = 0;
+    *end = 0;
+    for (c = 0; c < n && !*base; c++)
+        if (maps[c].offset == 0 && strstr(maps[c].name, "/" ENGINE)) {
+            b = maps[c].start;
+            if (!capInEngine(maps, n, (uintptr_t) b + gnuhash) || !capInEngine(maps, n, (uintptr_t) b + symtab) || !capInEngine(maps, n, (uintptr_t) b + strtab)) continue;
+            *base = b;                                            /* its mappings: from the load address on, up to 256 MiB */
+            for (i = 0; i < (uintptr_t) n; i++)
+                if (strstr(maps[i].name, "/" ENGINE) && maps[i].start >= b && maps[i].start < b + 0x10000000UL && maps[i].end > *end) *end = maps[i].end;
+        }
+    if (!*base) return -1;
+    for (i = 0; i < (uintptr_t) n; i++) {                         /* what follows directly: the engine's bss */
+        const struct MapLine *m = &maps[i];
+        if (m->start == *end && m->perms[0] == 'r' && (m->name[0] == 0 || strcmp(m->name, "[anon:.bss]") == 0)) *end = m->end;
+    }
+    nbuckets = ((const uint32_t *) (*base + gnuhash))[0];
+    bloom_size = ((const uint32_t *) (*base + gnuhash))[2];
+    if (!nbuckets || nbuckets > 65536 || !bloom_size || (bloom_size & (bloom_size - 1))) return -1;
+    buckets = (const uint32_t *) (*base + gnuhash + 16 + 8 * bloom_size);
+    syms = (const Elf64_Sym *) (*base + symtab);
+    for (nsym = 0, i = 0; i < nbuckets; i++) if (buckets[i] > nsym) nsym = buckets[i];
+    if (!nsym || nsym > 0x100000) return -1;
+    while (!(syms[nsym].st_name & 1)) {                           /* the chain of the last bucket ends the table */
+        if (++nsym > 0x100000 || !capInEngine(maps, n, (uintptr_t) (syms + nsym))) return -1;
+    }
+    for (i = 0; i <= nsym; i++) {
+        const char *name;
+        int j;
+        if (!syms[i].st_name || !syms[i].st_value) continue;
+        name = (const char *) (*base + strtab + syms[i].st_name);
+        for (j = 0; j < CAP_N; j++)
+            if (!out[j] && strcmp(name, CAP_NAMES[j]) == 0) { out[j] = *base + (uintptr_t) syms[i].st_value; found++; }
+    }
+    return found;
+}
+
+static int capHasNative(const struct MapLine *m) {
+    int j;
+    for (j = 0; j < CAP_N; j++) if (gCapEntry[j] >= m->start && gCapEntry[j] + 4 <= m->end) return 1;
+    return 0;
+}
+
+/* is this address inside a mapping that may be read? */
+static int capReadable(const struct MapLine *maps, int n, uintptr_t a) {
+    int i;
+    for (i = 0; i < n; i++) if (maps[i].perms[0] == 'r' && a >= maps[i].start && a < maps[i].end) return 1;
+    return 0;
+}
+
+/* the engine's whole memory, as the emulator reads it (emu.py: dump-b4/zstd.<offset>.<perms>.<size>.bin) */
+static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
+    char engine[1200], path[1400];
+    unsigned long lo = ~0UL, hi = 0;
+    int i, count = 0;
+    engine[0] = 0;
+    lo = base;
+    hi = gCapEnd;
+    for (i = 0; i < n && !engine[0]; i++)
+        if (strstr(maps[i].name, "/" ENGINE)) {
+            strncpy(engine, maps[i].name, sizeof engine - 1);
+            engine[sizeof engine - 1] = 0;
+        }
+    if (!engine[0] || !gCapThunkPage) return -1;
+    mkdir(CAPTURE_DIR, 0755);
+    snprintf(path, sizeof path, "%s/engine", CAPTURE_DIR);
+    mkdir(path, 0755);
+    snprintf(path, sizeof path, "%s/maps.txt", CAPTURE_DIR);
+    {
+        FILE *in = fopen("/proc/self/maps", "r"), *out = fopen(path, "w");
+        int c;
+        if (in && out) while ((c = fgetc(in)) != EOF) fputc(c, out);
+        if (in) fclose(in);
+        if (out) fclose(out);
+    }
+    for (i = 0; i < n; i++) {
+        struct MapLine *m = &maps[i];
+        int mine = strcmp(m->name, engine) == 0;
+        int anon = (m->name[0] == 0 || strcmp(m->name, "[anon:.bss]") == 0) && m->start >= lo && m->end <= hi;
+        unsigned long size = m->end - m->start;
+        if (m->start < lo || m->start >= hi || m->perms[0] != 'r' || !(mine || anon) || size > (256UL << 20)) continue;
+        if ((m->start & ~(uintptr_t) 0xFFF) == (gCapThunkPage & ~(uintptr_t) 0xFFF)) continue;
+        snprintf(path, sizeof path, "%s/engine/zstd.%07lx.%.3s.%lx.bin", CAPTURE_DIR, m->start - lo, m->perms, size);
+        if (capWriteFile(path, (const void *) m->start, size) != 0) { logf("capture: the mapping at 0x%lx could not be written", m->start); continue; }
+        if ((gCapHookAddr >= m->start && gCapHookAddr + 16 <= m->end) || capHasNative(m)) {   /* what this library patched: the originals go into the image */
+            int fd = open(path, O_WRONLY), j;
+            if (fd >= 0) {
+                if (gCapHookAddr >= m->start && gCapHookAddr + 16 <= m->end) {
+                    uint32_t orig[4] = {INSN1, INSN2, INSN3, INSN4};
+                    if (pwrite(fd, orig, sizeof orig, (off_t) (gCapHookAddr - m->start)) != (ssize_t) sizeof orig) logf("capture: the openat wrapper could not be restored in the image");
+                }
+                for (j = 0; j < CAP_N; j++)
+                    if (gCapEntry[j] >= m->start && gCapEntry[j] + 4 <= m->end && gCapFirst[j])
+                        if (pwrite(fd, &gCapFirst[j], 4, (off_t) (gCapEntry[j] - m->start)) != 4) logf("capture: the first instruction of %s could not be restored in the image", CAP_SHORT[j]);
+                close(fd);
+            }
+        }
+        count++;
+    }
+    return count;
+}
+
+/* the Java memory: what ART owns that can be read and is not code; only pages that are in memory are written */
+static int capIsJava(const struct MapLine *m) {
+    size_t n = strlen(m->name);
+    if (m->perms[0] != 'r' || m->perms[3] == 'x') return 0;
+    if (strstr(m->name, "dalvik")) return 1;
+    return n > 4 && strcmp(m->name + n - 4, ".art") == 0;
+}
+
+static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, int *pieces) {
+    long pagesz = sysconf(_SC_PAGESIZE);
+    unsigned long total = 0, chunkmax;
+    unsigned char *vec;
+    int i, idx = 0;
+    *pieces = 0;
+    if (pagesz <= 0) return 0;
+    chunkmax = (unsigned long) pagesz * 65536;
+    vec = (unsigned char *) malloc(65536);
+    if (!vec) return 0;
+    for (i = 0; i < n && total < CAP_HEAP_LIMIT; i++) {
+        struct MapLine *m = &maps[i];
+        unsigned long size = m->end - m->start, off;
+        if (!capIsJava(m) || size > (2048UL << 20)) continue;
+        for (off = 0; off < size && total < CAP_HEAP_LIMIT; off += chunkmax) {
+            unsigned long chunk = size - off, np, k;
+            if (chunk > chunkmax) chunk = chunkmax;
+            np = chunk / (unsigned long) pagesz;
+            if (mincore((void *) (m->start + off), chunk, vec) != 0) continue;
+            k = 0;
+            while (k < np) {
+                unsigned long run, len;
+                if (!(vec[k] & 1)) { k++; continue; }
+                run = k;
+                for (;;) {
+                    unsigned long gap = 0;
+                    k++;
+                    while (gap < 16 && k + gap < np && !(vec[k + gap] & 1)) gap++;
+                    if (gap < 16 && k + gap < np) k += gap;       /* a short hole of untouched (zero) pages, then more */
+                    else break;
+                }
+                len = (k - run) * (unsigned long) pagesz;
+                if (capWritePiece(stem, "heap", idx++, m->start + off + run * (unsigned long) pagesz,
+                                 (const void *) (m->start + off + run * (unsigned long) pagesz), len) == 0) total += len;
+            }
+        }
+    }
+    free(vec);
+    *pieces = idx;
+    return total;
+}
+
+/* can this instruction be executed at another address? (everything here is: it does not use the program
+   counter) */
+static int capMovable(uint32_t w) {
+    uint32_t top = w >> 24, t = w >> 22;
+    if ((w & 0xFFFFF01Fu) == 0xD503201Fu || (w & 0xFFFFF01Fu) == 0xD503241Fu || (w & 0xFFFFF01Fu) == 0xD503249Fu
+        || (w & 0xFFFFF01Fu) == 0xD503251Fu) return 1;                      /* nop, yield, paciasp, bti */
+    if (((w >> 5) & 31) == 31 && (top == 0xF8 || top == 0xF9 || top == 0xB8 || top == 0xB9 || top == 0x38 || top == 0x39 || top == 0x78 || top == 0x79))
+        return 1;                                                          /* one load or store with the stack as base */
+    if ((t == 0x2A4 || t == 0x2A6 || t == 0x2A2 || t == 0x2A1 || t == 0x2A7 || t == 0x2A3) && ((w >> 5) & 31) == 31 && ((w >> 10) & 31) != 31)
+        return 1;                                                          /* a pair, with the stack as base */
+    if ((w & 0x1F800000u) == 0x12800000u || (w & 0x1F800000u) == 0x52800000u || (w & 0x1F800000u) == 0x72800000u) return 1;   /* movn, movz, movk */
+    if ((w & 0x1F000000u) == 0x11000000u && (((w >> 5) & 31) == 31 || (w & 31) == 31)) return 1;                              /* add / sub with the stack */
+    if ((w & 0xFFE0FC00u) == 0xAA0003E0u || (w & 0xFFE0FC00u) == 0x2A0003E0u) return 1;                                        /* mov register, register */
+    return 0;
+}
+
+/* a page for the records, within reach of a short branch from the natives */
+static uintptr_t capAllocPage(unsigned long lo, unsigned long hi) {
+    long pagesz = sysconf(_SC_PAGESIZE), k;
+    if (pagesz <= 0) return 0;
+    for (k = 1; k < 4096; k++) {
+        void *p = mmap((void *) ((hi + (unsigned long) pagesz * (unsigned long) k) & ~((uintptr_t) pagesz - 1)), (size_t) pagesz,
+                       PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (p != MAP_FAILED) return (uintptr_t) p;
+        p = mmap((void *) ((lo - (unsigned long) pagesz * (unsigned long) k) & ~((uintptr_t) pagesz - 1)), (size_t) pagesz,
+                 PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (p != MAP_FAILED) return (uintptr_t) p;
+    }
+    return 0;
+}
+
+/* the page of the records: writable only while one is written */
+static void capThunkWritable(int on) {
+    long pagesz = sysconf(_SC_PAGESIZE);
+    if (pagesz > 0) mprotect((void *) gCapThunkPage, (size_t) pagesz, on ? (PROT_READ | PROT_WRITE | PROT_EXEC) : (PROT_READ | PROT_EXEC));
+}
+
+/* the record of one native: 128 bytes, laid out as the comment at the top says */
+static void capBuildRecord(int which, uintptr_t entry) {
+    uint32_t *t = (uint32_t *) (gCapThunkPage + 128 * (uintptr_t) which);
+    uint64_t *rec = (uint64_t *) (t + 6);
+    memset(t, 0, 128);
+    t[0] = 0xA9BF47F0u;                                     /* stp x16, x17, [sp, #-16]! */
+    t[1] = 0x580001B0u;                                     /* ldr x16, the word at +56: the record */
+    t[2] = 0x580001D1u;                                     /* ldr x17, the word at +64: the stub */
+    t[3] = 0xD61F0220u;                                     /* br x17 */
+    rec[0] = (uint64_t) which;
+    rec[1] = (uint64_t) entry;
+    rec[2] = (uint64_t) (entry + 4);
+    rec[3] = (uint64_t) (uintptr_t) (t + 18);                /* the resume part */
+    *(uint64_t *) (t + 14) = (uint64_t) (uintptr_t) rec;
+    *(uint64_t *) (t + 16) = (uint64_t) (uintptr_t) minihook_capstub;
+    t[18] = NOP_WORD;                                       /* the displaced instruction */
+    t[19] = 0x58000090u;                                    /* ldr x16, the word at +92: where to go back to */
+    t[20] = 0xD61F0200u;                                    /* br x16 */
+    *(uint64_t *) (t + 23) = (uint64_t) (entry + 4);
+    gCapNativeFn = (uint64_t) (uintptr_t) minihook_capstub;
+    gCapDisp[which] = t + 18;
+    gCapBack[which] = (uint64_t *) (t + 23);
+    __builtin___clear_cache((char *) t, (char *) (t + 32));
+}
+
+/* the branch at the native's entry; 1 in place, 0 the native's code is not there yet, -1 impossible */
+static int capHook(int which) {
+    uintptr_t entry = gCapEntry[which], page, thunk = gCapThunkPage + 128 * (uintptr_t) which;
+    uint32_t *w = (uint32_t *) entry, first = *w;
+    long pagesz = sysconf(_SC_PAGESIZE), delta;
+    uintptr_t target = 0;
+    int isBranch = (first & 0xFC000000u) == 0x14000000u;
+    int r;
+    if (!isBranch && !capMovable(first)) return 0;
+    if (isBranch) {
+        long imm = (long) (first & 0x03FFFFFFu);
+        if (imm & 0x02000000) imm -= 0x04000000;
+        target = entry + (uintptr_t) (4 * imm);
+        if (target == thunk) return 1;                      /* in place already */
+    }
+    delta = (long) thunk - (long) entry;
+    r = (delta > 120L * 1024 * 1024 || delta < -120L * 1024 * 1024 || pagesz <= 0) ? -1 : 0;
+    page = entry & ~((uintptr_t) pagesz - 1);
+    if (r == 0 && mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) r = -1;
+    if (r == 0) {
+        capThunkWritable(1);
+        gCapFirst[which] = first;
+        if (isBranch) {
+            *gCapDisp[which] = NOP_WORD;                    /* the branch is replayed by the record's jump */
+            *gCapBack[which] = (uint64_t) target;
+        } else {
+            *gCapDisp[which] = first;
+            *gCapBack[which] = (uint64_t) (entry + 4);
+        }
+        __builtin___clear_cache((char *) gCapDisp[which], (char *) (gCapDisp[which] + 1));
+        capThunkWritable(0);
+        *w = 0x14000000u | ((uint32_t) ((delta >> 2) & 0x03FFFFFF));
+        __builtin___clear_cache((char *) w, (char *) (w + 1));
+        r = 1;
+    }
+    if (r >= 0) mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_EXEC);
+    return r;
+}
+
+/* called by the stub on the thread that entered the native, with every register as it was */
+static int captureNative(uint64_t *info, uint64_t *regs) {
+    int which = (int) info[0], call, n = 0, i, nd = 0, pieces = 0;
+    unsigned long sp = (unsigned long) regs[36], pc = (unsigned long) info[1], heap = 0;
+    unsigned long stackLo = 0, stackHi = 0;
+    struct timespec now;
+    char stem[1400], path[1400];
+    struct MapLine *maps;
+    FILE *f;
+    pthread_mutex_lock(&gCapMutex);
+    call = ++gCapCount[which];
+    if (call > CAP_CALLS) { pthread_mutex_unlock(&gCapMutex); return 0; }
+    snprintf(stem, sizeof stem, "%s/cap-%d-%d-%s", CAPTURE_DIR, (int) getpid(), call, CAP_SHORT[which]);
+    snprintf(path, sizeof path, "%s.ctx.json", stem);
+    f = fopen(path, "w");
+    if (!f) {
+        logf("capture: %s cannot be written (%s)", path, strerror(errno));
+        pthread_mutex_unlock(&gCapMutex);
+        return 0;
+    }
+    clock_gettime(CLOCK_REALTIME, &now);
+    fprintf(f, "{\"pid\": %d, \"tid\": %ld, \"time\": %ld.%09ld, \"base\": \"0x%lx\", \"at\": \"the entry of %s, call %d\", \"native\": \"%s\", \"call\": %d, "
+             "\"pc\": \"0x%lx\", \"sp\": \"0x%lx\", \"nzcv\": \"0x%llx\", \"tpidr_el0\": \"0x%llx\", \"regs\": {",
+             (int) getpid(), (long) syscall(SYS_gettid), (long) now.tv_sec, now.tv_nsec, gCapBase, CAP_SHORT[which], call, CAP_NAMES[which], call,
+             pc, sp, (unsigned long long) regs[31], (unsigned long long) regs[37]);
+    for (i = 0; i < 31; i++)
+        fprintf(f, "%s\"x%d\": \"0x%llx\"", i ? ", " : "", i, (unsigned long long) (i == 16 || i == 17 ? regs[34 + i - 16] : regs[i]));
+    fprintf(f, "}}\n");
+    fclose(f);
+    maps = (struct MapLine *) malloc(sizeof(struct MapLine) * CAP_MAPS_MAX);
+    if (maps) n = capReadMaps(maps, CAP_MAPS_MAX);
+    if (!gCapEngineDone && n) {                           /* once, with the engine's code certainly whole */
+        gCapEngineDone = 1;
+        i = capDumpEngine(maps, n, gCapBase);
+        logf("capture: the engine's memory is written out for the emulator: %d mapping(s)", i);
+    }
+    for (i = 0; i < n; i++) {
+        const struct MapLine *m = &maps[i];
+        if (sp >= m->start && sp < m->end && m->perms[0] == 'r') {   /* the thread's whole stack, with its thread storage */
+            stackLo = m->start;
+            stackHi = m->end;
+            break;
+        }
+    }
+    if (stackHi > stackLo) capWritePiece(stem, "stack", 0, stackLo, (const void *) stackLo, stackHi - stackLo);
+    for (i = 0; i < n; i++) {
+        struct MapLine *m = &maps[i];
+        if (m->perms[1] == 'w' && m->start >= gCapBase && m->start < gCapEnd && (strstr(m->name, "/" ENGINE) || m->name[0] == 0 || strcmp(m->name, "[anon:.bss]") == 0)
+            && m->start != (gCapThunkPage & ~(uintptr_t) 0xFFF))
+            if (capWritePiece(stem, "data", nd, m->start, (const void *) m->start, m->end - m->start) == 0) nd++;
+    }
+    if (!gCapHeapDone[which] && which < CAP_HEAP_NATIVES) {
+        gCapHeapDone[which] = 1;
+        heap = capDumpHeap(stem, maps, n, &pieces);
+    }
+    logf("capture: %s, call %d: registers, stack %#lx..%#lx, %d engine piece(s), %d Java piece(s) (%lu KiB)",
+         CAP_SHORT[which], call, stackLo, stackHi, nd, pieces, heap >> 10);
+    free(maps);
+    pthread_mutex_unlock(&gCapMutex);
+    return 0;
+}
+
+static void capArm(int which, int *hooked, unsigned long base) {
+    int r;
+    if (!gCapEntry[which]) return;
+    r = capHook(which);
+    if (r > 0) {
+        if (!(*hooked & (1 << which))) logf("capture: %s is caught from now on (entry at engine+0x%lx, its first word was %08x)", CAP_SHORT[which], gCapEntry[which] - base, gCapFirst[which]);
+        *hooked |= 1 << which;
+    }
+}
+
+/* the branches in place; a native whose code is not mapped yet waits for the next look */
+static void capArmAll(struct MapLine *maps, int *np, int *hooked, unsigned long base) {
+    int i, n = *np, pending = 0;
+    for (i = 0; i < CAP_N; i++) if (gCapEntry[i] && !(*hooked & (1 << i))) pending++;
+    if (pending && maps) { n = capReadMaps(maps, CAP_MAPS_MAX); *np = n; }
+    for (i = 0; i < CAP_N; i++) {
+        if (!gCapEntry[i] || (!(*hooked & (1 << i)) && !capReadable(maps, n, (uintptr_t) gCapEntry[i]))) continue;
+        capArm(i, hooked, base);
+    }
+}
+
+static void *captureThread(void *unused) {
+    struct MapLine *maps;
+    int n, i, tries, hooked = 0;
+    uintptr_t entries[CAP_N];
+    unsigned long lo, hi;
+    (void) unused;
+    maps = (struct MapLine *) malloc(sizeof(struct MapLine) * CAP_MAPS_MAX);
+    for (tries = 0; tries < 600; tries++) {                /* up to 6 s for the engine's running image */
+        n = maps ? capReadMaps(maps, CAP_MAPS_MAX) : 0;
+        for (i = 0; i < CAP_N; i++) entries[i] = 0;
+        lo = hi = 0;
+        i = n ? capFindNatives(maps, n, &lo, &hi, entries) : -1;
+        if (i >= 0) break;
+        usleep(10000);
+    }
+    if (i < 0) { logf("capture: the engine's running image is not found - nothing is captured"); free(maps); return NULL; }
+    gCapBase = lo;
+    gCapEnd = hi;
+    logf("capture: the engine at 0x%lx .. 0x%lx; %d of %d natives found by name", lo, hi, i, CAP_N);
+    gCapThunkPage = capAllocPage(lo, hi);
+    if (!gCapThunkPage) { logf("capture: no page for the records next to the engine - nothing is captured"); free(maps); return NULL; }
+    for (i = 0; i < CAP_N; i++) gCapEntry[i] = entries[i];
+    for (i = 0; i < CAP_N; i++) if (entries[i]) capBuildRecord(i, entries[i]);
+    capThunkWritable(0);
+    capArmAll(maps, &n, &hooked, lo);                      /* the natives first: the sign-in must not slip by */
+    logf("capture: armed; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
+    for (tries = 0; ; tries++) {                           /* every 50 ms for a minute, then every second: code that
+                                                              comes late, or a branch the engine wrote over */
+        if (tries == 1200) logf("capture: still watching; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
+        usleep(tries < 1200 ? 50000 : 1000000);
+        capArmAll(maps, &n, &hooked, lo);
+    }
+    return NULL;
+}
+
+static void captureStart(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, captureThread, NULL) == 0) pthread_detach(thread);
+    else logf("capture: no thread - nothing is captured");
+}
