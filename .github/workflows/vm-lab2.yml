@@ -164,7 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pkg/challenge pkg/answers pkg/with-source
-          cp -r dist work/samples pkg/challenge/
+          cp -r dist/bin dist/android work/samples pkg/challenge/
           cp vm-lab2/CHALLENGE.md pkg/challenge/README.md
           cp -r work/answers pkg/answers/answers
           mkdir -p pkg/answers/lowering && cp shards/work/gen/ir_*.txt pkg/answers/lowering/
@@ -172,7 +172,7 @@ jobs:
           mkdir -p pkg/answers/src && cp -r vm-lab2 vm-lab/vmlab.py vm-lab/vm.c pkg/answers/src/
           rm -rf pkg/answers/src/vm-lab2/__pycache__
           cp vm-lab2/CHALLENGE.md pkg/answers/README-challenge.md
-          cp -r dist work/samples vm-lab2 vm-lab/vmlab.py pkg/with-source/
+          cp -r dist/bin dist/android work/samples vm-lab2 vm-lab/vmlab.py pkg/with-source/
           rm -rf pkg/with-source/vm-lab2/__pycache__
           cp vm-lab2/CHALLENGE.md pkg/with-source/README.md
           cat > pkg/answers/README.md <<'TXT'
