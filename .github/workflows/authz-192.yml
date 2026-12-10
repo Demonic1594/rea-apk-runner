@@ -35,6 +35,9 @@ on:
       tail:
         description: 'how many of the last blocks of a replay are kept, disassembled (STEM.tail.txt)'
         default: '4000'
+      fetchlog:
+        description: 'true: log every field the machine fetches with its decoded value (STEM.fetch.txt; light)'
+        default: 'false'
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -85,6 +88,7 @@ jobs:
           ANDROID_ID: ${{ inputs.android_id }}
           BOOT: ${{ inputs.boot_epoch }}
           TAIL: ${{ inputs.tail }}
+          FETCHLOG: ${{ inputs.fetchlog }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -101,6 +105,7 @@ jobs:
             esac
             stem=$P/cap-$PID-$CALL-$n
             echo "######## $n, call $CALL: $stem"
+            [ "$FETCHLOG" = "true" ] && extra="$extra --fetchlog work/out/$n.fetch.txt" || true
             extra=""
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
