@@ -15,8 +15,10 @@ only what can matter:
 Loads, stores, computed jumps and calls stay. The result is printed per fetched field: what the piece
 of code that begins with that field really does.
 
-Usage: lively.py TRACE [--keys KEYSFILE] [-o OUT] [--program FILE] [--from N] [--count N] [--branch-credit]
+Usage: lively.py TRACE [--keys KEYSFILE] [-o OUT] [--program FILE] [--lift FILE] [--from N] [--count N] [--branch-credit]
        --program FILE   the compact view: per field its decode as a formula, then what the piece does
+       --lift FILE      the path lifted to assignments between the cells of the frame (M64[sp+0x138] ...),
+                        every instruction checked against the value the trace recorded
 """
 import collections
 import re
@@ -60,7 +62,7 @@ class Ins:
             self.kind = "indirect"
         elif m == "bl":
             self.kind = "call"
-        elif m.startswith("ld") and not m.startswith(NOLOAD):
+        elif m.startswith("ld") and not m.startswith(("ldx", "ldnp", "ldpsw")):      # ldar, ldapr, ldarb ... are loads too
             self.kind = "load"
         elif m.startswith("st") or m in ("cas", "casal", "casl", "swp", "swpal"):
             self.kind = "store"
@@ -575,6 +577,502 @@ def program(T, kept, vals, K, base, out):
     return blocks
 
 
+# ---------------------------------------------------------------- the lifted program
+# The reduced path as assignments between the cells of the frame, and a check of every assignment
+# against the value the trace recorded. A register that is written once and read once is substituted;
+# one that is read more often gets a name (t12).
+
+M = {8: 0xffffffffffffffff, 4: 0xffffffff, 2: 0xffff, 1: 0xff}
+NAME = {8: "M64", 4: "M32", 2: "M16", 1: "M8"}
+FLAGSET = ("adds", "subs", "adcs", "sbcs", "ands", "bics", "cmp", "cmn", "tst")
+CONDSEL = ("csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg")
+COND = {"eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al"}
+
+
+def cond_hold(cc, F):
+    n, z, c, v = F
+    return {"eq": z == 1, "ne": z == 0, "cs": c == 1, "hs": c == 1, "cc": c == 0, "lo": c == 0, "mi": n == 1, "pl": n == 0,
+            "vs": v == 1, "vc": v == 0, "hi": c == 1 and z == 0, "ls": c == 0 or z == 1, "ge": n == v, "lt": n != v,
+            "gt": z == 0 and n == v, "le": z == 1 or n != v, "al": True}[cc]
+
+
+def sext(v, bits):
+    v &= (1 << bits) - 1
+    return v - (1 << bits) if v >> (bits - 1) else v
+
+
+def compute(m, o, R, F, bits):
+    """the value the instruction writes into its first operand, and its flags (N, Z, C, V) or None"""
+    mask = (1 << bits) - 1
+    if m in ("cmp", "cmn", "tst"):
+        srcs = o[:2]
+    else:
+        srcs = [x for x in o[1:] if x not in COND]       # the condition code is not an operand
+
+    def val(opnd):
+        if "," in opnd:
+            reg, suf = [x.strip() for x in opnd.split(",", 1)]
+        else:
+            reg, suf = opnd, None
+        if reg.startswith("#"):
+            v = int(reg[1:], 0)
+        else:
+            r = reg_of(reg)
+            if r is None:
+                if reg in ("sp",):
+                    v = R(SP)
+                else:
+                    raise ValueError("operand %s" % reg)
+            else:
+                v = R(r)
+        if suf is None:
+            return v & mask
+        t = suf.split()
+        k = int(t[1].strip("#"), 0) if len(t) > 1 else 0
+        if t[0] in ("uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"):
+            w = {"b": 8, "h": 16, "w": 32, "x": 64}[t[0][3]]
+            v = (sext(v, w) if t[0][0] == "s" else v & ((1 << w) - 1)) & 0xffffffffffffffff
+            if len(t) > 1:
+                v <<= int(t[1].strip("#"), 0)
+            return v & mask
+        v &= mask
+        if t[0] == "lsl":
+            return (v << (k % bits)) & mask
+        if t[0] == "lsr":
+            return v >> (k % bits)
+        if t[0] == "asr":
+            return sext(v, bits) >> (k % bits) & mask
+        if t[0] == "ror":
+            k %= bits
+            return ((v >> k) | (v << (bits - k))) & mask if k else v
+        if t[0] == "mul":
+            return (v * val(t[1])) & mask
+        raise ValueError("shift %s" % suf)
+
+    A = val(srcs[0]) if srcs else None
+    B = val(srcs[1]) if len(srcs) > 1 else None
+    if m == "mov":
+        return A, None
+    if m == "mvn":
+        return (~A) & mask, None
+    if m == "neg":
+        return (-A) & mask, None
+    if m in ("add", "adds", "cmn"):
+        r = (A + B) & mask
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 1 if A + B > mask else 0, 1 if ((~(A ^ B)) & (A ^ r)) >> (bits - 1) & 1 else 0)) if m != "add" else (r, None)
+    if m in ("sub", "subs", "cmp"):
+        r = (A - B) & mask
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 1 if A >= B else 0, 1 if ((A ^ B) & (A ^ r)) >> (bits - 1) & 1 else 0)) if m != "sub" else (r, None)
+    if m in ("adc", "adcs"):
+        if F is None:
+            raise ValueError("flags not known")
+        c = F[2]
+        r = (A + B + c) & mask
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 1 if A + B + c > mask else 0, 1 if ((~(A ^ B)) & (A ^ r)) >> (bits - 1) & 1 else 0)) if m == "adcs" else (r, None)
+    if m in ("sbc", "sbcs"):
+        if F is None:
+            raise ValueError("flags not known")
+        b = 1 - F[2]
+        r = (A - B - b) & mask
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 1 if A >= B + b else 0, 1 if ((A ^ B) & (A ^ r)) >> (bits - 1) & 1 else 0)) if m == "sbcs" else (r, None)
+    if m in ("and", "ands", "tst"):
+        r = A & B
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 0, 0)) if m != "and" else (r, None)
+    if m in ("bic", "bics"):
+        r = A & ~B & mask
+        return (r, (r >> (bits - 1), 1 if r == 0 else 0, 0, 0)) if m == "bics" else (r, None)
+    if m == "orr":
+        return (A | B) & mask, None
+    if m == "orn":
+        return (A | ~B) & mask, None
+    if m == "msr" and o[-1].strip() in ("nzcv",):
+        return None, ((A >> 31) & 1, (A >> 30) & 1, (A >> 29) & 1, (A >> 28) & 1)
+    if m == "mrs" and o[1].strip() == "nzcv":
+        return ((F[0] << 31) | (F[1] << 30) | (F[2] << 29) | (F[3] << 28)) if F else None, None
+    if m == "eor":
+        return (A ^ B) & mask, None
+    if m == "eon":
+        return (A ^ ~B) & mask, None
+    if m == "mul":
+        return (sext(A, bits) * sext(B, bits)) & mask, None
+    if m == "madd":
+        return (sext(A, bits) * sext(B, bits) + val(srcs[2])) & mask, None
+    if m == "msub":
+        return (-sext(A, bits) * sext(B, bits) + val(srcs[2])) & mask, None
+    if m in ("lsl", "lsr", "asr", "ror"):
+        k = B % bits
+        if m == "lsl":
+            return (A << k) & mask, None
+        if m == "lsr":
+            return A >> k, None
+        if m == "asr":
+            return (sext(A, bits) >> k) & mask, None
+        return (((A >> k) | (A << (bits - k))) & mask) if k else A, None
+    if m == "rev":
+        return int.from_bytes(A.to_bytes(bits // 8, "little"), "big") if bits in (32, 64) else A, None
+    if m == "rev16":
+        return int.from_bytes(A.to_bytes(bits // 8, "little")[:2] + b"\0" * (bits // 8 - 2), "big"), None
+    if m == "rev32":
+        b = A.to_bytes(8, "little")
+        return int.from_bytes(b[4:] + b[:4], "little"), None
+    if m == "rbit":
+        return int(format(A, "0%db" % bits)[::-1], 2), None
+    if m == "clz":
+        return bits if A == 0 else bits - A.bit_length(), None
+    if m in ("uxtb", "uxth", "sxtb", "sxth", "sxtw"):
+        w = {"uxtb": 8, "uxth": 16, "sxtb": 8, "sxth": 16, "sxtw": 32}[m]
+        return (sext(A, w) if m[0] == "s" else A & ((1 << w) - 1)) & mask, None
+    if m == "bfi":
+        lsb, width = int(o[2].strip("#"), 0), int(o[3].strip("#"), 0)
+        d = R(reg_of(o[0])) & mask
+        return ((d & ~(((1 << width) - 1) << lsb)) | ((A & ((1 << width) - 1)) << lsb)) & mask, None
+    if m in ("ubfx", "sbfx", "ubfiz", "sbfiz"):
+        lsb, width = int(o[2].strip("#"), 0), int(o[3].strip("#"), 0)
+        if m[1:] in ("bfiz",):
+            return ((A & ((1 << width) - 1)) << lsb) & mask, None
+        x = (A >> lsb) & ((1 << width) - 1)
+        return (sext(x, width) & mask) if m[0] == "s" else x, None
+    if m in ("csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg"):
+        cc = o[-1]
+        if cc not in COND:
+            raise ValueError("condition %s" % cc)
+        if F is None:
+            raise ValueError("flags not known")
+        hold = cond_hold(cc, F)
+        if m == "csel":
+            return (A if hold else B) & mask, None
+        if m == "csinc":
+            return (A if hold else (B + 1)) & mask, None
+        if m == "csinv":
+            return (A if hold else ~B) & mask, None
+        if m == "csneg":
+            return (A if hold else -B) & mask, None
+        if m == "cset":
+            return (1 if hold else 0), None
+        if m == "csetm":
+            return (mask if hold else 0), None
+        inv = {"eq": "ne", "ne": "eq", "cs": "cc", "hs": "lo", "cc": "cs", "lo": "hs", "mi": "pl", "pl": "mi", "vs": "vc",
+               "vc": "vs", "hi": "ls", "ls": "hi", "ge": "lt", "lt": "ge", "gt": "le", "le": "gt"}[cc]
+        hold = cond_hold(inv, F)
+        if m == "cinc":
+            return (A if hold else (A + 1)) & mask, None
+        if m == "cinv":
+            return (A if hold else ~A) & mask, None
+        return (A if hold else -A) & mask, None
+    raise ValueError("instruction %s" % m)
+
+
+def cond_text(cc, kind, a, b):
+    """the condition, written on the operands of the instruction that set the flags"""
+    def pick(table):
+        return table[cc] % (a, b) if cc in table else "%s (%s, %s)" % (cc, a, b)
+    if kind in ("cmp", "sub", "subs"):
+        return pick({"eq": "%s == %s", "ne": "%s != %s", "lt": "%s <s %s", "le": "%s <=s %s", "gt": "%s >s %s", "ge": "%s >=s %s",
+                     "lo": "%s <u %s", "ls": "%s <=u %s", "hi": "%s >u %s", "hs": "%s >=u %s", "cs": "%s >=u %s", "cc": "%s <u %s",
+                     "mi": "(%s - %s) <s 0", "pl": "(%s - %s) >=s 0"})
+    if kind in ("cmn", "add", "adds"):
+        return "%s (%s + %s)" % (cc, a, b)
+    return pick({"eq": "(%s & %s) == 0", "ne": "(%s & %s) != 0", "mi": "(%s & %s) <s 0", "pl": "(%s & %s) >=s 0"})
+
+
+def blocks_of(T, kept):
+    """per fetched field: its number, the register it is loaded into, the decoded value's number in the
+    sequence, the decode steps, the fold, and the rest - the pieces of code between two fetches"""
+    n = len(T)
+    marks = [i for i, e in enumerate(T) if any(ev[0] == "F" for ev in e.mem)]
+    out = []
+    for b, start in enumerate(marks):
+        end = marks[b + 1] if b + 1 < len(marks) else n
+        o = ops_of(T[start].text)
+        fr = reg_of(o[0]) if o else None
+        dec, rest, fold = set(), [], None
+        for j in range(start + 1, end):
+            e = T[j]
+            if not kept[j]:
+                continue
+            if fold is None and e.kind == "other" and not e.mem and e.f == frozenset([fr]) and fr in e.reads:
+                dec.add(j)
+            elif fold is None and e.kind == "other" and not e.mem and fr in e.reads and fr not in e.f and len(e.f) == 1:
+                fold = j
+            else:
+                rest.append(j)
+        out.append((b + 1, start, end, fr, dec, fold, rest))
+    return marks, out
+
+
+def lift(T, kept, vals, K, base, out):
+    """the reduced path as assignments between the cells of the frame; every kept instruction is
+    checked against the value the trace recorded. The decode of the fields is left out: a field's
+    piece starts with the value the field decodes to"""
+    n = len(T)
+    # 1. the flags along the whole trace, and the check of every kept instruction
+    F = None
+    FL = [None] * n
+    stat = collections.Counter()
+    unmodelled = collections.Counter()
+    bad = []
+    for i, e in enumerate(T):
+        if e.kind in ("load", "store", "indirect", "branch"):
+            continue
+        if e.m == "bl":
+            if not e.inside:
+                F = None
+            continue
+        o = ops_of(e.text)
+        try:
+            v, f = compute(e.m, o, lambda r: e.reads.get(r, 0), F, 32 if o and o[0][:1] == "w" else 64)
+        except (ValueError, KeyError, IndexError, TypeError):
+            unmodelled[e.m] += 1
+            if e.m in FLAGSET or e.m == "msr":
+                F = None
+            if kept[i] and e.f:
+                stat["kept but not modelled (%s)" % e.m] += 1
+            continue
+        if f is not None:
+            F = f
+            got = e.writes.get(NZCV)
+            if got is not None and ((f[0] << 31) | (f[1] << 30) | (f[2] << 29) | (f[3] << 28)) != got:
+                stat["flags computed differently from the trace (%s)" % e.m] += 1
+                if len(bad) < 6:
+                    bad.append("flags %s reads %s trace %x model %s" % (e.text, {k: hex(x) for k, x in e.reads.items()}, got, f))
+                F = ((got >> 31) & 1, (got >> 30) & 1, (got >> 29) & 1, (got >> 28) & 1)     # the trace is right
+        FL[i] = F
+        if kept[i] and e.f and v is not None:
+            d = next(iter(e.f))
+            bits = 32 if o[0][:1] == "w" else 64
+            if (e.writes.get(d, 0) & ((1 << bits) - 1)) == v:
+                stat["kept instructions checked against the trace"] += 1
+            else:
+                stat["MISMATCH against the trace (%s)" % e.m] += 1
+                if len(bad) < 6:
+                    bad.append("%s reads %s writes %s model %x" % (e.text, {k: hex(x) for k, x in e.reads.items()}, {k: hex(x) for k, x in e.writes.items()}, v))
+    # 2. how often each kept definition is read by later kept instructions
+    uses = collections.Counter()
+    last = {}
+    for i, e in enumerate(T):
+        if not kept[i]:
+            continue
+        for r in e.r:
+            if r in last and e.kind != "indirect":    # a computed jump is not a use: its target is not printed
+                uses[last[r]] += 1
+        for r in e.w:
+            last[r] = i
+    # 3. the statements
+    E = {}                       # register -> (text, width) of what the kept code last put there; None: not known
+    state = {"F": None, "temp": 0, "field": 0, "i": 0}
+    lines = []
+
+    def use(e, r, bits):
+        if r == SP:
+            return "sp", None
+        cur = E.get(r)
+        if cur:
+            text, w = cur
+            if w == 64 and bits == 32:
+                return "(%s & 0xffffffff)" % text, None
+            return text, None
+        v = e.reads.get(r, 0) & ((1 << bits) - 1)
+        return "#0x%x" % v, v
+
+    def operand(e, opnd, bits):
+        reg, _, suf = [x.strip() for x in opnd.partition(",")]
+        if reg.startswith("#"):
+            text, val = reg, int(reg[1:].split()[0], 0)
+        elif reg in ("wzr", "xzr"):
+            text, val = "#0x0", 0
+        else:
+            r = reg_of(reg)
+            text, val = use(e, r, 32 if reg[:1] == "w" else 64) if r is not None else (reg, None)
+        if not suf:
+            return text, val
+        t = suf.split()
+        k = int(t[1].strip("#"), 0) if len(t) > 1 and t[1].startswith("#") else None
+        if t[0] in ("lsl", "lsr", "asr", "ror"):
+            sym = {"lsl": "<<", "lsr": ">>", "asr": ">>s", "ror": "ror"}[t[0]]
+            inner = "(%s %s %s)" % (text, sym, t[1])
+        elif t[0][:2] == "ux":
+            width = {"b": 8, "h": 16, "w": 32, "x": 64}[t[0][3]]
+            inner = "(%s & 0x%x)" % (text, (1 << width) - 1) if width < 64 else text
+            if len(t) > 1:
+                inner = "(%s << %s)" % (inner, t[1])
+            if val is not None:
+                val &= (1 << width) - 1
+                if len(t) > 1:
+                    val <<= int(t[1].strip("#"), 0)
+        else:
+            width = {"b": 8, "h": 16, "w": 32, "x": 64}[t[0][3]]
+            inner = "sext%d(%s)" % (width, text)
+            val = sext(val, width) & 0xffffffffffffffff if val is not None else None
+        return inner, val
+
+    def define(e, r, text, val, width):
+        if uses.get(state["i"], 0) == 0:            # read by nothing but a computed jump, or by nothing
+            E[r] = None
+            stat["definitions without a reader (not printed)"] += 1
+            return
+        if val is not None:
+            E[r] = ("#0x%x" % (val & ((1 << width) - 1)), width)
+        elif uses.get(state["i"], 0) <= 1 and len(text) <= 110:
+            E[r] = (text, width)
+        else:
+            state["temp"] += 1
+            name = "t%d" % state["temp"]
+            lines.append("   %s = %s   // = %#x" % (name, text, e.writes.get(r, 0) & ((1 << width) - 1)))
+            E[r] = (name, width)
+
+    def place(e, ev):
+        off = ev[1] - e.sp
+        if abs(off) < 0x10000:
+            return "sp%+#x" % off
+        return "E+%#x" % (ev[1] - base) if base <= ev[1] < base + 0x8000000 else "%#x" % ev[1]
+
+    def statement(i, tail):
+        e = T[i]
+        state["i"] = i
+        o = ops_of(e.text)
+        if e.kind in ("load", "store"):
+            datas = [x for x in o if REG.match(x) and "[" not in x]
+            evs = [ev for ev in e.mem if ev[0] != "F"]
+            for d, ev in zip(datas, evs):
+                r = reg_of(d)
+                cell = "%s[%s]" % (NAME[ev[2]], place(e, ev))
+                if e.kind == "load":
+                    text = "sext(%s)" % cell if e.m in ("ldrsw", "ldrsh", "ldursw", "ldursh") else cell
+                    define(e, r, text, None, 32 if d[:1] == "w" else 64)
+                else:
+                    src, _ = use(e, r, 32 if d[:1] == "w" else 64)
+                    if ev[2] < 8 and not src.startswith("#"):
+                        src = "(%s & 0x%x)" % (src, (1 << (8 * ev[2])) - 1)
+                    lines.append("   %s = %s   // = %#x%s" % (cell, src, ev[3], tail))
+                    stat["stores"] += 1
+            for r in e.w:
+                if r not in [reg_of(d) for d in datas]:
+                    E[r] = None
+            if e.kind == "load":
+                stat["loads"] += 1
+            return
+        if e.kind == "indirect":
+            if e.m == "blr":
+                lines.append("   call %s%s" % (use(e, next(iter(e.r)), 64)[0], tail))
+                for r in list(range(0, 18)) + [30]:
+                    E[r] = None
+                state["F"] = None
+            else:
+                stat["computed jumps (not printed)"] += 1
+            return
+        if e.m in ("paciasp", "autiasp", "pacibsp", "autibsp", "retaa", "retab"):
+            E[30] = None
+            return
+        if e.kind == "branch" or not o or not REG.match(o[0]):
+            if e.kind != "branch":
+                stat["without a register destination (%s)" % e.m] += 1
+            return
+        if e.m == "bl":
+            lines.append("   %s%s" % ("call E+%#x" % e.target if e.inside else "call out of the engine", tail))
+            for r in (list(range(0, 18)) + [30] if not e.inside else [30]):
+                E[r] = None
+            if not e.inside:
+                state["F"] = None
+            return
+        bits = 32 if o[0][:1] == "w" else 64
+        m = e.m
+        r = reg_of(o[0])
+        mask = (1 << bits) - 1
+        if m in FLAGSET:
+            srcs = o[:2] if m in ("cmp", "cmn", "tst") else o[1:3]
+            a, b = operand(e, srcs[0], bits), operand(e, srcs[1], bits)
+            if a[1] is not None and b[1] is not None:
+                state["F"] = (m, "#0x%x" % a[1], "#0x%x" % b[1])
+            else:
+                state["F"] = (m, a[0], b[0])
+            if m in ("cmp", "cmn", "tst"):
+                lines.append("   flags: %s %s %s%s" % (state["F"][1], {"cmp": "versus", "cmn": "versus -", "tst": "&"}[m], state["F"][2], tail))
+                stat["comparisons"] += 1
+                return
+        if m in CONDSEL:
+            if state["F"] is None:
+                text, val = "select(%s: flags not known)" % e.text, None
+                stat["selects with flags not known"] += 1
+            else:
+                kind, a, b = state["F"]
+                cond = cond_text(o[-1], kind, a, b)
+                s1 = operand(e, o[1], bits) if len(o) > 1 else ("#0x0", 0)
+                s2 = operand(e, o[2], bits) if len(o) > 2 else ("#0x0", 0)
+                text, val = {"csel": "(%s) ? %s : %s" % (cond, s1[0], s2[0]),
+                             "csinc": "(%s) ? %s : %s + 1" % (cond, s1[0], s2[0]),
+                             "csinv": "(%s) ? %s : ~(%s)" % (cond, s1[0], s2[0]),
+                             "csneg": "(%s) ? %s : -(%s)" % (cond, s1[0], s2[0]),
+                             "cset": "(%s) ? 1 : 0" % cond, "csetm": "(%s) ? -1 : 0" % cond,
+                             "cinc": "(%s) ? %s : %s + 1" % (cond, s1[0], s1[0]),
+                             "cinv": "(%s) ? %s : ~(%s)" % (cond, s1[0], s1[0]),
+                             "cneg": "(%s) ? %s : -(%s)" % (cond, s1[0], s1[0])}[m], None
+                try:
+                    v, _ = compute(m, o, lambda rr: e.reads.get(rr, 0), FL[i], bits)
+                    val = v
+                except Exception:
+                    val = None
+            define(e, r, text, val, bits)
+            stat["selects"] += 1
+            return
+        s1 = operand(e, o[1], bits) if len(o) > 1 else ("#0x0", 0)
+        s2 = operand(e, o[2], bits) if len(o) > 2 else ("#0x0", 0)
+        sym = {"add": "+", "sub": "-", "and": "&", "orr": "|", "eor": "^", "mul": "*", "adds": "+", "subs": "-", "ands": "&",
+               "lsl": "<<", "lsr": ">>", "asr": ">>s", "ror": "ror"}
+        neg = {"bic": "& ~", "orn": "| ~", "eon": "^ ~", "bics": "& ~"}
+        if m in sym or m in neg or m in ("adc", "sbc", "adcs", "sbcs"):
+            if m in sym:
+                text = "(%s %s %s)" % (s1[0], sym[m], s2[0])
+            elif m in neg:
+                text = "(%s %s %s)" % (s1[0], neg[m], "(%s)" % s2[0])
+            else:
+                text = "(%s %s %s %s)" % (s1[0], "+" if m[0] == "a" else "-", s2[0], "+ carry" if m[0] == "a" else "- borrow")
+        elif m == "mov":
+            text = s1[0]
+        elif m == "mvn":
+            text = "~(%s)" % s1[0]
+        elif m == "neg":
+            text = "-(%s)" % s1[0]
+        elif m in UN:
+            x = s1[0]
+            text = "(%s & 0xff)" % x if m == "uxtb" else "(%s & 0xffff)" % x if m == "uxth" else "%s(%s)" % (UN[m], x)
+        elif m == "bfi":
+            text = "bfi(%s, %s, %s, %s)" % (use(e, r, bits)[0], s1[0], o[2], o[3])
+        elif m in ("ubfx", "sbfx", "ubfiz", "sbfiz"):
+            text = "%s(%s, %s, %s)" % (m, s1[0], o[2], o[3])
+        else:
+            text = e.text
+            stat["not modelled (%s)" % m] += 1
+        if m in FLAGSET:
+            state["F"] = (m, s1[0], s2[0])
+        val = e.writes.get(r) & mask if (s1[1] is not None and (s2[1] is not None or len(o) <= 2) and m not in CONDSEL) else None
+        define(e, r, text, val, bits)
+        stat["computations"] += 1
+
+    marks, blocks = blocks_of(T, kept)
+    for i in range(marks[0]):
+        if kept[i]:
+            statement(i, "   // before the first field")
+    for number, start, end, fr, dec, fold, rest in blocks:
+        decoded = K.get(number, (None,))[0]
+        E[fr] = (("#0x%x" % decoded), 32 if ops_of(T[start].text)[0][:1] == "w" else 64) if decoded is not None else None
+        tail = "   // field %d" % number
+        last = start
+        for j in rest:
+            for k in range(last + 1, j):             # a dropped instruction that sets the flags breaks the chain
+                if T[k].m in FLAGSET or T[k].m == "msr":
+                    state["F"] = None
+            last = j
+            statement(j, tail)
+    for line in lines:
+        out.write(line + "\n")
+    out.write("\n# lift: %d lines; %s\n# not modelled in the whole trace: %s\n" % (
+        len(lines), ", ".join("%s %d" % kv for kv in sorted(stat.items())),
+        ", ".join("%s %d" % kv for kv in unmodelled.most_common(14)) or "none"))
+    for x in bad:
+        out.write("# mismatch: %s\n" % x)
+    return len(lines)
+
+
 def main(argv):
     args = argv[1:]
     if not args or args[0] in ("-h", "--help"):
@@ -626,6 +1124,11 @@ def main(argv):
         out.write("   E+%-9x %-44s%s\n" % (e.pc, text, (" ; " + ", ".join(notes)) if notes else ""))
     if out is not sys.stdout:
         out.close()
+    if "--lift" in args:
+        lout = open(args[args.index("--lift") + 1], "w")
+        nl = lift(T, kept, vals, K, base, lout)
+        lout.close()
+        print("lifted: %d lines" % nl)
     if "--program" in args:
         pout = open(args[args.index("--program") + 1], "w")
         nb = program(T, kept, vals, K, base, pout)

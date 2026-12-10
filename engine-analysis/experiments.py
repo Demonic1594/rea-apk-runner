@@ -171,7 +171,8 @@ def main():
                 subprocess.run([sys.executable, os.path.join(here, "lively.py"), trace,
                                 "--keys", os.path.join(results[name]["dir"], results[name]["stem"] + ".keys"),
                                 "-o", os.path.join(a.out, "%s.live.txt" % name),
-                                "--program", os.path.join(a.out, "%s.program.txt" % name)], check=True)
+                                "--program", os.path.join(a.out, "%s.program.txt" % name),
+                                "--lift", os.path.join(a.out, "%s.lift.txt" % name)], check=True)
                 os.remove(trace)
     reads = lambda n: os.path.join(results[n]["dir"], results[n]["stem"] + ".reads.txt")
     lines = ["| run | blocks | fetches | ended by | message | same as `base` for | same as `auth` for | first difference (handler, operand) vs `auth` |",
