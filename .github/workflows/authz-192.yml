@@ -1,0 +1,127 @@
+name: authz-192
+
+# Replays the licence natives of the Kawaii 1.9.2 engine from the capture taken on the phone, and lifts what ran
+# to readable code. The capture build (engine-analysis/capture) saves, at the entry of each licence native, the
+# registers, the thread's stack, the engine's data and the rest of the readable memory of the process.
+#
+# Input: the release asset cap192-replay-inputs.tar.gz (release targets): cap192/{emu (the emulator), the engine's
+# signing certificates, 2778/{engine (the engine's memory as the emulator's image), maps.txt, and per captured call
+# the saved files: cap-<pid>-<n>-<name>.ctx.json, -stack000, -dataNNN (the engine's writable memory),
+# -heapmaps.txt and the -heapNNN pieces a replay touches}}.
+# Output: the artifact authz-192 (and the asset kawaii-192-<native>-<call>.zip on the release kawaii-vm):
+#        per native the replay's result, its calls into Java and the C library, the path without its noise
+#        (live.txt), the program view (program.txt), the lift (lift.txt) and the decompiled path (decomp.txt).
+#
+# This is too heavy for the phone (the lifter holds a trace of millions of instructions in memory): it runs here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      natives:
+        description: 'the captured calls to replay, comma separated (beginauthorization, authorize, authorizationvalid) or all'
+        default: 'all'
+      call:
+        description: 'the number of the call (1 = the first one, the one with the saved memory)'
+        default: '1'
+      lifter:
+        description: 'true: record every instruction and lift it (slower); false: only the replay'
+        default: 'true'
+      pid:
+        description: 'the process id of the capture'
+        default: '2778'
+
+permissions:
+  contents: write
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The emulator and the capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/out
+          gh release download targets --pattern cap192-replay-inputs.tar.gz -D work/dl
+          tar xzf work/dl/cap192-replay-inputs.tar.gz -C work
+          mkdir -p work/cap192/${{ inputs.pid }}/dumps
+          ln -sfn "$PWD/work/cap192/${{ inputs.pid }}/engine" work/cap192/${{ inputs.pid }}/dumps/dump-b4
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+          python3 -c "import unicorn, capstone; print('unicorn', unicorn.__version__, 'capstone', capstone.__version__)"
+          ls work/cap192 work/cap192/${{ inputs.pid }} | head -n 70
+
+      - name: Replay and lift
+        env:
+          NATIVES: ${{ inputs.natives }}
+          CALL: ${{ inputs.call }}
+          LIFTER: ${{ inputs.lifter }}
+          PID: ${{ inputs.pid }}
+        run: |
+          set -uo pipefail
+          C=work/cap192; P=$C/$PID; PY=python3
+          [ "$NATIVES" = "all" ] && NATIVES="beginauthorization,authorize,authorizationvalid"
+          summary=work/out/summary.md
+          echo "| native | call | stopped | blocks | returned | calls into Java | the engine's message |" > $summary
+          echo "|---|---|---|---|---|---|---|" >> $summary
+          for n in ${NATIVES//,/ }; do
+            case "$n" in
+              beginauthorization) off=0x1231924 ;;
+              authorize) off=0x12329dc ;;
+              authorizationvalid) off=0x1233a90 ;;
+              *) echo "unknown native $n"; exit 1 ;;
+            esac
+            stem=$P/cap-$PID-$CALL-$n
+            echo "######## $n, call $CALL: $stem"
+            extra=""
+            if [ "$LIFTER" = "true" ]; then
+              extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
+            fi
+            $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet $extra > work/out/$n.result 2> work/out/$n.log
+            echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
+            tail -n 4 work/out/$n.log | cut -c1-400
+            r=$(cut -c1-200 work/out/$n.result)
+            for ext in jni imports reads data; do [ -f $stem.$ext.txt ] && mv -f $stem.$ext.txt work/out/$n.$ext.txt; done
+            blocks=$(echo "$r" | sed -n 's/.*blocks=\([0-9]*\).*/\1/p'); ret=$(echo "$r" | sed -n 's/.*stopped=\([^ ]*\).*/\1/p')
+            msg=$(echo "$r" | sed -n 's/.*message=\([^ ]*\).*/\1/p'); jni=$( [ -f work/out/$n.jni.txt ] && wc -l < work/out/$n.jni.txt || echo 0 )
+            x0=$(grep -o 'registers: x0=0x[0-9a-f]*' work/out/$n.log | tail -n 1 | sed 's/registers: //')
+            echo "| $n | $CALL | $ret | $blocks | $x0 | $jni | \`${msg:0:48}\` |" >> $summary
+            if [ "$LIFTER" = "true" ] && [ -s work/out/$n.trace ]; then
+              echo "######## $n: the path without its noise"
+              $PY engine-analysis/lively.py work/out/$n.trace --keys work/out/$n.keys -o work/out/$n.live.txt --program work/out/$n.program.txt --lift work/out/$n.lift.txt --decomp work/out/$n.decomp.txt > work/out/$n.lively.out 2> work/out/$n.lively.err; echo "lively rc=$?"
+              head -n 12 work/out/$n.lively.out | cut -c1-200; tail -n 3 work/out/$n.lively.err | cut -c1-300
+              wc -l work/out/$n.live.txt work/out/$n.program.txt work/out/$n.lift.txt work/out/$n.decomp.txt
+              rm -f work/out/$n.trace
+            fi
+          done
+          cat $summary
+          ls -la work/out | awk '{print $5, $9}'
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd work/out && zip -qr ../../kawaii-192-${{ inputs.natives }}-${{ inputs.call }}.zip . && cd ../..
+          ls -la kawaii-192-*.zip | awk '{print $5, $9}'
+
+      - name: Publish
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view kawaii-vm >/dev/null 2>&1 || gh release create kawaii-vm --title "kawaii-vm" --notes "Replays of the Kawaii engine's virtual machine"
+          gh release upload kawaii-vm kawaii-192-*.zip --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: authz-192
+          path: work/out
+          if-no-files-found: error
