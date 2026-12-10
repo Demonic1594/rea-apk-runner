@@ -477,6 +477,7 @@ static void dumpWords(const char *what, const void *at, int count) {
 /* 4. the hooked natives, really called */
 static int testExecution(void) {
     struct sigaction sa;
+    int mfd;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = onFault;
     sa.sa_flags = SA_SIGINFO;
@@ -504,7 +505,6 @@ static int testExecution(void) {
     unsigned long (*fa)(void) = (unsigned long (*)(void)) gCapEntry[2];
     unsigned long (*fb)(void) = (unsigned long (*)(void)) gCapEntry[1];
     unsigned long r, off, size, word = 0, ssize = 0, hsize = 0;
-    int mfd;
     DIR *d;
     struct dirent *e;
     int images = 0;
