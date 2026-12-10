@@ -105,11 +105,11 @@ jobs:
             esac
             stem=$P/cap-$PID-$CALL-$n
             echo "######## $n, call $CALL: $stem"
-            [ "$FETCHLOG" = "true" ] && extra="$extra --fetchlog work/out/$n.fetch.txt" || true
             extra=""
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
+            [ "$FETCHLOG" = "true" ] && extra="$extra --fetchlog work/out/$n.fetch.txt"
             $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" --tail "$TAIL" $extra > work/out/$n.result 2> work/out/$n.log
             echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
             tail -n 4 work/out/$n.log | cut -c1-400
