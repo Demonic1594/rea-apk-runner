@@ -384,55 +384,183 @@ decodes its constants at run time like everything else. SHA-256 tables are at `E
 the VM block `E+0x2d165ec`) calls the VM functions `E+0x1356f78(a, b, sig, out96, out16)` and
 `E+0x13576a0(a, b, sig, out32)`; the 32-byte result is compared with the hex string at `E+0x243f5a0`.
 
-## 5. Where this stands, and what would move it
+## 5. The licence logic around the machine (the natives, the decision, the verifier)
+
+### 5a. The natives of the vendor are virtualised too
+
+`jnisym.py` lists the 30 JNI natives of the vendor from the runtime image (the ELF header is
+scrambled in memory and the library is packed on disk, but the dynamic section at `E+0x6263fc8` is
+intact): `cloud-run-2026-12-10/jni-natives.txt`. The ones that matter for the licence are stubs of four
+instructions: push a 32-bit tag, jump to a piece of the machine. Six programs of the machine hold them:
+
+| native | address | tag | the program of the machine (entry piece) |
+|---|---|---|---|
+| `nativeBootstrap` | `E+0x12332fc` | `0x5c3b1dea` | `E+0x27ecfd4` |
+| `nativeInstall` | `E+0x122e86c` | `0x2cb43c41` | `E+0x292651c` |
+| `nativeBeginAuthorization` | `E+0x12309b4` | `0x4428643d` | `E+0x29b401c` |
+| `nativeAuthorize` | `E+0x1231a58` | `0xd1d7b1d4` | `E+0x28ec034` |
+| `nativeUnload` | `E+0x1233098` | `0xd1bd9cd5` | `E+0x28ec034` |
+| `nativeAuthorizationValid` | `E+0x1232b8c` | `0xf9bc10c3` | `E+0x2b1d6e0` |
+| `nativeSuspendExpiredAuthorization` | `E+0x1232ba4` | `0x709bc00d` | `E+0x2e0396c` |
+| `nativeRevokeAuthorization` | `E+0x1232c3c` | `0x514e3f6a` | `E+0x27ecfd4` |
+
+The capture the whole of sections 1 and 1b-1f are built on (`ctx-E/lab-24492-2-install`) was taken
+inside the program of `nativeInstall`, at the read of the flag byte (`E+0x257a6ec`). The pieces of the
+machine lie from `E+0x2451000` to `E+0x3820000`. Four of the stubs begin with a branch to a trampoline
+in `.bss` (`E+0x6265100`, `E+0x6265200`, `E+0x6265500`, `E+0x6265600`) that was not captured.
+
+### 5b. What the program of `nativeInstall` decides on
+
+The no-lease path and the lease path (section 1f) were compared instruction by instruction. They run
+the **same 135,846 instructions** (fields 1 to 1861), and in all that time exactly two instructions
+carry different register values:
+
+```
+E+0x293e214   ldar w22, [x21]        x21 = E+0x243f56c        1 without a lease, 4 with one
+E+0x293e23c   tbnz w22, #0, E+0x293e334                        bit 0 set -> the no-lease route
+```
+
+And in those 135,846 instructions the program reads exactly two words of the engine's state: the flag
+byte `E+0x243a2dc` at its start (`ldarb w6, [x2]`, 1 in both) and that one 32-bit word. Everything
+else in the first 1,861 fields is bookkeeping: moves between the cells of the frame that are all
+overwritten before anything that lasts reads them.
+
+So the licence decision of this program is: **bit 0 of the word at `E+0x243f56c`** - 1 (odd) means not
+authorised, 4 (even) means authorised. The rolling key differs after the two routes, which is why the
+same stream bytes decode to different distances at field 2198 (section 1f): the machine hides its one
+conditional jump in the key.
+
+### 5c. The program's whole interface with the engine's state
+
+Every access of either path to memory outside its own frame (all of them are reads; the program writes
+nothing outside its frame):
+
+| when | address | no lease | lease |
+|---|---|---|---|
+| start | byte `E+0x243a2dc` | 1 | 1 |
+| field 1861 | word `E+0x243f56c` (read 4 times) | 1 | 4 |
+| field 1861, after the jump | 96 bytes `E+0x243f6a0` .. `E+0x243f6f0`, copied into the frame | all zero | `0x7e575795893f`, `0x6b18e501`, `0x9269c15e13c4ce10`, 2, then 8 words of wrapped data |
+| field 1907 | byte `E+0x243f568` | 1 | 1 |
+| field 3292 (no lease only) | `E+0x22a6920`, `E+0x22a6928` | pointers `0x77468b0950`, `0x77468b0960` | - |
+| | `E+0x60382f8`, `E+0x6038300` | `0x30000002e0`, `0x30000002e8` | - |
+| field 3292 / 4701 | `E+0x22a6800`, `E+0x60381d8` | pointer `0x77468b0710`, `0x30000001c0` | the same |
+| field 3731 / 5140 | 56 bytes at `E+0x2870a3` | the text `A current native authorization capability is required.` | the same |
+| end | through a Java object `0xb40000792ec3f150` (`ldr x29, [x1, w4, uxtw]` at `E+0x342bb04`) | not captured | not captured |
+
+The machine makes no calls at all in this program (the `bl` instructions it executes are the `bl .+4`
+stubs of section 1c). With the missing memory mapped as zeros it runs 267 more fields and dies on a
+null class pointer (`E+0x31f8778`, address `0x538`): it is about to call a method of that Java object
+through its class, without `JNIEnv`.
+
+### 5d. What is left of the program once it is decompiled
+
+`decomp.py` (with `lively.py --decomp`) gives every definition its own name, replaces a load by the
+value stored there (byte for byte, through copies), removes what nothing live reads, and re-evaluates
+every statement that is left from the values the trace recorded:
+
+| | no lease | lease | no lease, missing memory zeroed |
+|---|---|---|---|
+| statements before / left | 12,037 / **809** | 16,048 / **809** | / 344 |
+| stores left / cells written | 382 / 93 | 382 / 93 | 161 |
+| statements re-evaluated, all like the trace | 807 | 807 | |
+| first field with a statement that lasts | 4188 | 5597 | |
+
+Of the 809, 19 compute anything (constants `0`, `-1`, `0xffffffff`, `'.'` 0x2e, and a VM address
+`E+0x281881b`); the other 790 are moves of a value from one cell to another: the program saves its
+registers into the area `sp+0x200` .. `sp+0x2f0` (a call), reloads its arguments, and ends with
+`M64[sp+0x2f8] = M64[sp+0x80]` (the Java object) just before the access that is not captured.
+
+The file is `cloud-run-2026-12-10/base.decomp.txt` (708 lines; `auth.decomp.txt` and `basefake.decomp.txt`
+for the other two).
+
+### 5e. The block of authorisation state
+
+`E+0x243f560` .. `E+0x243f768`, as the authorised capture has it (`cap-auth/lab-15328-auth-mem.bin`):
+
+| address | content | with a lease |
+|---|---|---|
+| `E+0x243f568` | byte: the one-time initialisation succeeded (`0x136c080`: `stlrb w8` of `init() & 1`) | 1 |
+| `E+0x243f56c` | the state word the install program branches on | 4 |
+| `E+0x243f570` | a counter | 2 |
+| `E+0x243f578` | the `once` flag of the verifier (`-1` = done) | -1 |
+| `E+0x243f588` | a global string of 64 hex characters | - |
+| `E+0x243f5a0` | a global string of 128 hex characters (two 32-byte values); a 13-digit millisecond time follows it in memory | - |
+| `E+0x243f5b8`, `E+0x243f5e0` | two empty global strings | |
+| `E+0x243f6a0` .. `E+0x243f738` | the 96 bytes of section 3 | |
+| `E+0x243f738` | 48 bytes of data | |
+
+### 5f. The native verifier, `E+0x136128c`
+
+Plain C++, unobfuscated. Nothing in the ordinary native code calls it or forms its address, so it is
+reached from the machine or through a pointer built another way; and three of its parts are stubs into
+the machine:
+
+```
+bool differs(a0, a1, signature, length)          // true when the recomputed string is not the stored one
+    if (signature == 0 || length != 0x40) return false;          // the signature is exactly 64 bytes
+    if (!hash_vm(a0, a1, &value32, &string)) return false;       // E+0x1356f78: tag 0x2e8fef11 -> the program of nativeInstall
+    once { status = init_vm() & 1; }                             // E+0x1356430: tag 0x52b2c5bf; status = E+0x243f568
+    if ((status & 1) == 0) return false;
+    ok = sigop_vm(a0, a1, signature, 0x40, &secret32);           // E+0x13576a0: tag 0xd2ab266a -> the program of nativeBootstrap
+    wipe(secret32);                                              // memset, 32 bytes: the result is a secret
+    if (!ok) return false;
+    if (stored.size() == 0) return false;                        // stored = the string at E+0x243f5a0
+    if (stored.size() != computed.size()) return true;
+    return constant_time_compare(stored, computed) != 0;
+```
+
+The 64-byte signature is checked inside the program of `nativeBootstrap` (`sigop`), and from it comes a
+32-byte value that is wiped right after the check. The signature's algorithm is not named anywhere in
+the engine (no string, no table of known constants: the constants are built instruction by instruction)
+and can only be read out of that program.
+
+### 5g. `nativeAuthorizationValid`
+
+Called from the saved state with the emulator's new `--call` option, it runs 76 fields (5,477
+instructions), then loads a global Java reference out of the machine's data (`E+0x33a4048`:
+`0xb4000078434ecb90`) and dereferences it. That object is on the Java heap, which no capture holds;
+with zeros in its place the machine's key goes wrong and it jumps to garbage. So this function needs
+memory that only a new capture can supply.
+
+## 6. Where this stands, and what would move it
 
 Known now:
 
-- The shape of the machine: a memory-based interpreter whose variables are slots of the native stack
-  frame; its program is a stream of fields read backwards (1, 2, 4, 8 bytes), each decoded by XOR with one
-  rolling key that every decoded field changes, and then used as a slot offset, an immediate, or part of
-  the address of the next handler; the handlers are unique, scattered, jump-threaded code (`br` through a
-  computed register), and between two fetches the engine runs 24 to 493 instructions (section 1).
-- Where the capability changes what the machine does: fetch 1980 (the status byte), fetch 2197 (the
-  count field: with 0 the machine never looks at the lease, with 1 or more it runs 1,409 more
-  instructions), fetch 2413 and 2745 (the wrapped qwords are used there).
-- That single bits of the capability never change one fetch: the verification does not branch on data.
-- That "A current native authorization capability is required." is written in authorised sessions too and
-  is not the verdict.
-- What every field is for (section 1e): a 1- or 2-byte field is the offset of a slot of the frame, read
-  or written with a plain `ldr`/`str`; a 4-byte field is the distance to the next piece of code; the
-  8-byte fields are constants and stream pointers.
-- The whole no-lease path as a straight-line program without its noise (section 1f): 4,819 fields,
-  1,706 instructions, 18,577 loads, stores, operations and jumps; no loop, one conditional jump; eight
-  working registers and 88 variables; one decode formula per fetch handler.
+- The machine completely (sections 1, 1b-1f): fields, decode, handlers, storage, the one jump, and the
+  whole path decompiled and verified against the trace.
+- What the program of `nativeInstall` does (section 5): it verifies nothing; it reads one word of state
+  and branches on its bit 0, copies the 96 bytes of the capability into its frame, reads the status
+  byte, and ends in a call through a Java object. Its whole interface with the engine's state is the
+  handful of reads in the table of section 5c.
+- Where the licence really lives: in the programs of `nativeBeginAuthorization` and `nativeAuthorize`
+  (the server's reply is checked there), in the three machine functions of the native verifier
+  (`E+0x136128c`: init, hash, signature operation - the signature is 64 bytes), in the program of
+  `nativeAuthorizationValid`, and in what sets the state word `E+0x243f56c` from 1 to 4.
+- That the machine does not write the engine's state in any traced path: the state is written by code
+  that has not been traced.
 
-Not known: what the program computes (the 18,577 lines of the no-lease path and the 25,171 of the
-lease path have not been read yet, and neither has the code that follows the one conditional jump),
-what the 64 bytes of wrapped data of the capability are bound to, and the result of the verification
-(it falls after a call into memory that was not captured).
+Not known: the signature algorithm and what the 32-byte secret derived from the signature is; what the
+word at `E+0x243f56c` counts (1 -> 4) and which native changes it; what the wrapped 64 bytes of the
+capability are bound to (in the traced part they are only copied); what the install program does after
+the Java object is dereferenced.
+
 Ways forward, in order of promise:
 
-1. **Reading the program.** The path is lifted and checked (`base.lift.txt`, `auth.lift.txt`, section
-   1f): 12,483 and 16,566 assignments between named cells of the frame, straight-line, no loop, one
-   jump. What is left is to read them - by hand and by model, function by function: what the first
-   1,860 fields compute from the flag byte and whatever else they read, what the callee does with the
-   capability it is handed, and where the result goes that decides. The reading can be checked against
-   the emulator on the saved states and on perturbed ones. With the decode formula of every handler it
-   is also
-   possible, in principle, to write fields back into the stream (each formula is a chain of
-   invertible operations in the width of its field, and the key is the running XOR of the values) -
-   that is the road to changing the program instead of understanding the server's signature.
-2. **The memory after the message.** To see the verdict, the emulator needs the pages around
-   `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
-   authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device
-   address. Then the authorised replay runs to the return of `nativeInstall`, and the diff against a
-   run with one wrapped qword zeroed shows the instruction that decides.
-3. **A real lease with a known device id inside the emulator.** `emu/emu.py` can in principle run the
-   natives from a cold start (`bootstrap`, `install`, `beginauthorization`, `authorize LEASE SIG`), which
-   would allow the verification of a real signature to be traced. Today its `bootstrap` stops after a few
-   blocks at a Java-heap pointer of the process the images came from (`0xb4000078434ecbc0`, read at
-   `E+0x2facbf0`): that path has to be repaired first (the saved-state replays of `ctx.py` are not
-   affected). The libraries it may need are in `kawaii-nokey/apk-libs/arm64-v8a` (`--libdir`).
+1. **A capture during a sign-in.** The emulator can replay any native from a saved state (`ctx.py
+   --call ADDRESS`), as it replays the install program. What is missing is a state saved while
+   `nativeBeginAuthorization` and `nativeAuthorize` run - that needs the capture build (the gadget
+   variant) and one sign-in with an account (which uses that account's window of the day). With it the
+   same pipeline (trace, reduce, decompile, verify) applies to the programs that hold the signature
+   check, and the state word's writer becomes visible. The capture must also take the Java heap pages
+   those natives touch, or their calls into Java end the replay as the install program's does.
+2. **The Java object of `nativeAuthorizationValid`** (`E+0x33a4048`): the same capture, with the pages
+   around `0x7843ecb90` and the class it points to.
+3. **Writing into the machine.** With the decode formula of every handler (section 1f) the stream can
+   be re-encoded; that would allow changing a program of the machine instead of understanding it - for
+   instance the branch on the state word. It is only worth trying once it is known what the authorised
+   route needs from the capability: the 64 wrapped bytes come from the server, and a path that merely
+   takes the authorised branch with zeros in their place may not run.
 
 What is meanwhile not needed for use: the signed-in build (see kawaii-nokey/README.md) obtains real
-leases with the vendor's own flow; the machine is only in the way of an offline, server-less use.
+leases with the vendor's own flow; and the vendor has announced a global free trial, during which the
+account's time limit is not applied.

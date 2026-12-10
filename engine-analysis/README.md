@@ -20,6 +20,12 @@ replayed with Unicorn (`emu/` in the kawaii-nokey work directory, package `kawai
   anything loaded from memory goes, what nothing reads goes, identity operations go. With `--program`
   it prints one block per fetched field: the decode as a formula, the fold into the key, then what the
   piece does as assignments between frame offsets (`*.program.txt`).
+- `decomp.py` - the decompiler for the IR `lively.py --decomp` builds from the trace: single
+  assignment, loads replaced by the stored values, dead code removed, every statement left re-evaluated
+  against the trace (`cloud-run-2026-12-10/*.decomp.txt`).
+- `xref.py`, `engdis.py`, `jnisym.py` - static tools for the engine's ordinary native code (they need the
+  runtime dumps `dump-b4/` of the work directory): cross-references from adrp/add/ldr/str to data
+  words, disassembly at an address, and the JNI natives of the vendor with their addresses.
 - `fieldroles.py` - reads the slice listings and says what every field is used for: the offset of a frame
   slot (read or written through), the distance to the next piece of code, an immediate.
 - `cloud-run-2026-12-10/` - what the workflow produced (tables, keys, instructions, slices); the access
@@ -61,5 +67,12 @@ without its noise (`cloud-run-2026-12-10/base.program.txt`, 35,654 lines, one bl
 lease path `auth.program.txt`, 47,342). What each piece does is an assignment between frame offsets:
 88 variables, eight working registers, `& | ^ + - << >>` and their negations; no loop, one conditional
 jump. `--lift FILE` lifts it to assignments between the cells of the frame (`M64[sp+0x138] = ...`),
-checked instruction by instruction against the trace (`base.lift.txt`, 12,483 lines; `auth.lift.txt`,
-16,566). Not done: reading the program.
+checked instruction by instruction against the trace. `--decomp FILE` goes to the end: 809 statements
+are all that lasts of each path, and the licence decision of the install program is one branch on bit 0
+of the word at `E+0x243f56c` (report, section 5).
+
+The licence logic itself is not in that program: it is in the other programs of the machine (the
+natives `nativeBeginAuthorization`, `nativeAuthorize`, `nativeAuthorizationValid`, and the three
+machine functions of the native verifier at `E+0x136128c`), which no capture has traced yet.
+`emu/ctx.py --call ADDRESS` calls any native from a saved state; what is needed is a state saved
+during a sign-in.
