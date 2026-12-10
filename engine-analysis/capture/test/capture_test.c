@@ -103,7 +103,7 @@ static int nativeValues(const char *path, unsigned long long *val) {
     Elf64_Dyn d;
     Elf64_Sym sym;
     unsigned int hdr[4];
-    unsigned long long v, symtab = 0, strtab = 0, gnuhash = 0, dynoff = 0, dynsize = 0, k, n, i, bmax = 0;
+    unsigned long long v, symtab = 0, strtab = 0, gnuhash = 0, dynoff = 0, dynsize = 0, k, n, i, bmax = 0, last = 0;
     int got = 0;
     if (!f) { printf("  %s cannot be read\n", path); return -1; }
     readPhdrs(f);
@@ -123,11 +123,17 @@ static int nativeValues(const char *path, unsigned long long *val) {
         if (fread(&v, 4, 1, f) != 1) break;
         if (v > bmax) bmax = v;
     }
-    for (n = 1; n < 100000; n++) {
+    /* the last chain of the hash ends at the first symbol whose name offset is odd: from the last bucket's first symbol on */
+    for (n = bmax; n < 100000; n++) {
+        fseek(f, (long) (foff(symtab) + n * sizeof(Elf64_Sym)), SEEK_SET);
+        if (fread(&sym, sizeof sym, 1, f) != 1) break;
+        if (sym.st_name & 1) break;
+    }
+    last = n;
+    for (n = 1; n <= last; n++) {
         char name[300];
         fseek(f, (long) (foff(symtab) + n * sizeof(Elf64_Sym)), SEEK_SET);
         if (fread(&sym, sizeof sym, 1, f) != 1) break;
-        if (sym.st_name & 1) break;                       /* the end of the last chain */
         if (!sym.st_name || !sym.st_value) continue;
         fseek(f, (long) (foff(strtab) + sym.st_name), SEEK_SET);
         for (k = 0; k < sizeof name - 1 && fread(name + k, 1, 1, f) == 1 && name[k]; k++) {}
@@ -230,6 +236,21 @@ static int jsonIs(const char *path, const char *key, unsigned long long value) {
     return textHas(path, needle);
 }
 
+/* the name of a maps line, read the other way round from the capture's parser: the sixth field, to the end of the line */
+static void refName(const char *line, char *out, size_t n) {
+    const char *p = line, *name = NULL;
+    int fields = 0;
+    while (*p && *p != '\n') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '\n') break;
+        fields++;
+        if (fields == 6) { name = p; break; }
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+    }
+    if (name) snprintf(out, n, "%s", name); else out[0] = 0;
+    for (p = out; *p; p++) if (*p == '\n') { *(char *) p = 0; break; }
+}
+
 /* 1. the maps of the phone: every line, every name */
 static int testMaps(const char *path) {
     FILE *f = fopen(path, "r");
@@ -245,7 +266,8 @@ static int testMaps(const char *path) {
         name[0] = 0;
         if (line[0] == '\n') continue;
         lines++;
-        if (sscanf(line, "%*x-%*x %*4s %*x %*x:%*x %*d %399s", name) == 1) withname++;
+        refName(line, name, sizeof name);
+        if (name[0]) withname++;
         for (j = i; j < n && !m; j++) if (gMaps[j].start == start && gMaps[j].end > gMaps[j].start) m = &gMaps[j];
         if (!m) { bad++; continue; }
         i = j;
@@ -279,8 +301,8 @@ static int testImage(const char *path) {
     if (fstat(fd, &st) != 0 || mmap((void *) 0x500000000000UL, ((unsigned long) st.st_size + gPage - 1) & ~(gPage - 1), PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0) == MAP_FAILED)
         check(0, "a second, read-only mapping of the engine's file, below the engine (as on the phone)");
     close(fd);
-    snprintf(line, sizeof line, "500000000000-%lx r--p 00000000 00:01 1 /data/app/~~x/com.roblox.client-y/lib/arm64/%s",
-             0x500000000000UL + (((unsigned long) st.st_size + gPage - 1) & ~(gPage - 1)), ENGINE);
+    snprintf(line, sizeof line, "500000000000-%lx r--p 00000000 00:01 1 %s",
+             0x500000000000UL + (((unsigned long) st.st_size + gPage - 1) & ~(gPage - 1)), path);
     addLine(line);
     addLine("02000000-12000000 rw-p 00000000 00:00 0                                  [anon:dalvik-main space]");
     addLine("7ffd00000000-7ffd00100000 rw-p 00000000 00:00 0                          [stack]");

@@ -229,12 +229,20 @@ static int capFindNatives(struct MapLine *maps, int n, unsigned long *base, unsi
     uintptr_t symtab = 0, strtab = 0, gnuhash = 0, nbuckets, bloom_size, nsym, i;
     const uint32_t *buckets;
     const Elf64_Sym *syms;
-    const char *path = NULL;
+    const char *path = NULL, *first = NULL;
     int c, found = 0, named = 0;
     unsigned long b, lowest = 0;
-    for (c = 0; c < n; c++) if (strstr(maps[c].name, "/" ENGINE)) { named++; if (!path) path = maps[c].name; }
-    if (!path) { if (say) logf("capture: no mapping of %s among the %d line(s) of %s - the capture needs the engine's library", ENGINE, n, gCapMaps); return -1; }
-    if (capDynInfo(path, &symtab, &strtab, &gnuhash) != 0) { if (say) logf("capture: the dynamic section of %s cannot be read", path); return -1; }
+    for (c = 0; c < n; c++)                        /* the library's file: the first of its mappings whose file can be read */
+        if (strstr(maps[c].name, "/" ENGINE)) {
+            named++;
+            if (!first) first = maps[c].name;
+            if (!path && capDynInfo(maps[c].name, &symtab, &strtab, &gnuhash) == 0) path = maps[c].name;
+        }
+    if (!path) {
+        if (say && named) logf("capture: the dynamic section of %s cannot be read", first);
+        if (say && !named) logf("capture: no mapping of %s among the %d line(s) of %s - the capture needs the engine's library", ENGINE, n, gCapMaps);
+        return -1;
+    }
     *base = 0;
     *end = 0;
     for (c = 0; c < n && !*base; c++)
