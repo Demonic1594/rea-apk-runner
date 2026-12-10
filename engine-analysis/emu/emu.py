@@ -1390,7 +1390,7 @@ def module_of(e, addr):
                 m = re.match(r"([0-9a-f]+)-([0-9a-f]+) (\S+) ([0-9a-f]+) \S+ \S+\s*(\S.*)", l)
                 if not m:
                     continue
-                st, en, off, name = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3), 16), m.group(4).strip()
+                st, en, off, name = int(m.group(1), 16), int(m.group(2), 16), int(m.group(4), 16), m.group(5).strip()
                 if not name or name.startswith("["):
                     continue
                 d = by.setdefault(name, [st, en, None])

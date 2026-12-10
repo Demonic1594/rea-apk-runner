@@ -127,16 +127,18 @@ def dependence(T):
     return ondata
 
 
-def liveness(T, ondata, branch_credit=False):
+def liveness(T, ondata, branch_credit=False, live_at_end=(), live_in=None):
     """from the end backwards: which instruction writes something that is still needed. Conditional
     branches do not count as readers (in this machine none of them steers: every run of the install
     path fetches the same fields in the same order whatever the capability holds); with branch_credit
-    those whose condition descends from something loaded do"""
+    those whose condition descends from something loaded do.  live_at_end: registers (and the flags, 32)
+    that are still needed after the trace - for a piece of a path; live_in: a set, filled with the
+    registers the trace needs at its start"""
     n = len(T)
     use = bytearray(n)
     needflags = bytearray(n)
     wanted = set()                       # stores whose bytes are read later
-    live = set()
+    live = set(live_at_end)
     if n:
         use[n - 1] = 1                   # where the trace stops
     for i in range(n - 1, -1, -1):
@@ -171,13 +173,81 @@ def liveness(T, ondata, branch_credit=False):
             use[i] = 1
             live -= w
             live |= e.r
+    if live_in is not None:
+        live_in.clear()
+        live_in.update(live)
     return use, needflags, wanted
 
 
-def sweep(T, use, needflags, wanted, ondata, branch_credit=False):
+def is_data(T):
+    """per instruction: does it work on something that was loaded from memory (or fetched) in this trace"""
+    data = {}
+    out = bytearray(len(T))
+    for i, e in enumerate(T):
+        d = e.kind == "load" or any(data.get(r) for r in e.reads)
+        if e.kind == "call" and not e.inside:
+            d = True
+        out[i] = 1 if d else 0
+        for w in e.w:
+            data[w] = d
+        if e.kind == "call" and not e.inside:
+            for r in CALLER_SAVED:
+                data[r] = True
+    return out
+
+
+def liveness_pieces(T, ondata, data, live_at_end=(), live_in=None):
+    """liveness for one piece of a path.  Roots: stores, computed jumps, calls, branches that decide on
+    loaded data, and the registers the next piece needs (live_at_end).  An instruction that works on
+    nothing loaded is kept only when its result is needed by the next piece or by something that works
+    on loaded data - arithmetic made of the handler's noise does not keep its sources alive"""
+    n = len(T)
+    use = bytearray(n)
+    needflags = bytearray(n)
+    wanted = set()
+    live = set(live_at_end)
+    hand = set(live_at_end)
+    for i in range(n - 1, -1, -1):
+        e = T[i]
+        k = e.kind
+        needflags[i] = 1 if NZCV in live else 0
+        if k == "branch":
+            if ondata[i]:
+                use[i] = 1
+                live |= e.r
+            continue
+        if k in ("indirect", "call", "store"):
+            use[i] = 1
+            live |= e.r
+            continue
+        if k == "load":
+            if e.w & live:
+                use[i] = 1
+                live -= e.w
+                live |= e.r
+                for ev in e.mem:
+                    if ev[0] in "RF":
+                        wanted.update(x for x in ev[4] if x >= 0)
+            continue
+        w = e.w
+        if w & live and (data[i] or w & hand or not e.f):
+            use[i] = 1
+            live -= w
+            live |= e.r
+        else:
+            live -= w
+    if live_in is not None:
+        live_in.clear()
+        live_in.update(live)
+    return use, needflags, wanted
+
+
+def sweep(T, use, needflags, wanted, ondata, branch_credit=False, pieces=False):
     """forward again. A value that does not descend from anything loaded from memory carries no data
     of this run: the instruction that makes it is dropped and its concrete value is printed where it
-    is used. What stays computes with loaded data, or moves it, or jumps"""
+    is used. What stays computes with loaded data, or moves it, or jumps.
+    pieces: the trace is one handler's run cut out of the path: memory and the registers alive at its end
+    are what it hands to the next one, so stores stay and so does everything still alive at the end"""
     n = len(T)
     kind = [""] * n
     stats = collections.Counter()
@@ -205,7 +275,7 @@ def sweep(T, use, needflags, wanted, ondata, branch_credit=False):
                 stats["dropped: nothing reads the loaded value"] += 1
             continue
         if k == "store":
-            if i in wanted or loaded:
+            if pieces or i in wanted or loaded:
                 kept[i] = 1
                 pure_at[i] = {r: v for r, v in e.reads.items() if not data.get(r)}
                 stats["kept: store"] += 1
@@ -229,7 +299,7 @@ def sweep(T, use, needflags, wanted, ondata, branch_credit=False):
         d = bool(loaded)
         for r in e.w:
             data[r] = d
-        if not d:
+        if not d and not (pieces and use[i]):
             stats["dropped: result not derived from anything loaded"] += 1
             continue
         if not use[i]:

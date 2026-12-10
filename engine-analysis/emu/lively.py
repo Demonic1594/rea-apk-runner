@@ -21,6 +21,19 @@ UNARY = ("uxtb", "uxth", "uxtw", "sxtb", "sxth", "sxtw", "swpb", "swph", "rev", 
 _REGS = _SP = _NZCV = None
 
 
+MD = None
+
+
+def md():
+    """one capstone decoder with details for the whole process"""
+    global MD
+    if MD is None:
+        import capstone
+        MD = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
+        MD.detail = True
+    return MD
+
+
 def bind(arm64_const):
     global _REGS, _SP, _NZCV
     _REGS = [getattr(arm64_const, "UC_ARM64_REG_X%d" % i) for i in range(31)]
@@ -71,58 +84,7 @@ class Live:
             if ins is None:
                 d = ("?", "?", (), ())
             else:
-                m, ops = ins.mnemonic, ins.op_str
-                base = m.split(".")[0]
-                reads, writes, w2 = set(), set(), set()
-                operands = getattr(ins, "operands", [])
-                regs = [ridx(ins.reg_name(o.reg)) for o in operands if o.type == 1]
-                first = regs[0] if regs and operands and operands[0].type == 1 else None
-                store = base.startswith("st") or base in ("cas", "casal", "casl", "casa", "casl", "swp", "swpal")
-                jump = base in ("b", "br", "blr", "ret", "cbz", "cbnz", "tbz", "tbnz", "braa", "brab", "draa", "drab", "retaa", "retab", "bl", "blr") or base.startswith("b.")
-                cmp_ = base in ("cmp", "cmn", "tst", "ccmp", "ccmn")
-                load = base.startswith("ld")
-                # written: the destinations (the registers before the memory operand of a load)
-                if first is not None and not (store or jump or cmp_):
-                    w2.add(first)
-                if load:
-                    for o in operands:
-                        if o.type == 3:
-                            break
-                        if o.type == 1:
-                            w2.add(ridx(ins.reg_name(o.reg)))
-                if base in ("adds", "subs", "adcs", "sbcs", "ands", "bics", "cmp", "cmn", "tst", "ccmp", "ccmn", "fcmp", "fcmpe", "fccmp") or (m == "msr" and "nzcv" in ops):
-                    w2.add(NZCV)
-                if m in ("bl", "blr", "paciasp", "pacibsp", "autiasp", "autibsp"):
-                    w2.add(30)
-                # read: every register operand but a destination that is only written
-                for k, o in enumerate(operands):
-                    if o.type == 3:
-                        for r in (o.mem.base, o.mem.index):
-                            if r:
-                                reads.add(ridx(ins.reg_name(r)))
-                    elif o.type == 1:
-                        r = ridx(ins.reg_name(o.reg))
-                        if k == 0 and r is not None and r in w2 and base not in ("bfi", "bfil", "sbfi", "sbfiz") and not store and base not in ("cas", "casal", "casl", "casa", "casl", "swp", "swpal", "ldar", "ldarb", "ldarh", "ldapr", "ldaprb", "ldaprh", "ldxr", "ldxrb", "ldxrh", "ldxp", "ldaxr", "ldaxrb", "ldaxrh", "ldaxp"):
-                            continue
-                        if r is not None:
-                            reads.add(r)
-                if base in ("adc", "adcs", "sbc", "sbcs", "ccmp", "ccmn", "fccmp", "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg") or m.startswith("b.") or (m == "mrs" and "nzcv" in ops):
-                    reads.add(NZCV)
-                if m in ("ret", "retaa", "retab", "braa", "brab", "draa", "drab"):
-                    reads.add(30)
-                # what capstone adds: the base register of a pre- or post-indexed memory operand
-                try:
-                    _, w = ins.regs_access()
-                    for x in w:
-                        r = ridx(ins.reg_name(x))
-                        if r in (SP,) or r is None:
-                            w2.add(r) if r is not None else None
-                except Exception:
-                    pass
-                writes |= {r for r in w2 if r is not None}
-                reads = {r for r in reads if r is not None}
-                reads.discard(NZCV) if base in ("cbz", "cbnz", "tbz", "tbnz") else None
-                d = (m, ops, tuple(sorted(reads)), tuple(sorted(writes)))
+                d = classify(ins)
             self.cache[pc] = d
         return d
 
@@ -182,3 +144,58 @@ class Live:
     def finish(self, uc):
         self.flush(uc)
         self.out.close()
+
+def classify(ins):
+    """(mnemonic, operands, reads, writes) of a decoded instruction"""
+    m, ops = ins.mnemonic, ins.op_str
+    base = m.split(".")[0]
+    reads, writes, w2 = set(), set(), set()
+    operands = getattr(ins, "operands", [])
+    regs = [ridx(ins.reg_name(o.reg)) for o in operands if o.type == 1]
+    first = regs[0] if regs and operands and operands[0].type == 1 else None
+    store = base.startswith("st") or base in ("cas", "casal", "casl", "casa", "casl", "swp", "swpal")
+    jump = base in ("b", "br", "blr", "ret", "cbz", "cbnz", "tbz", "tbnz", "braa", "brab", "draa", "drab", "retaa", "retab", "bl", "blr") or base.startswith("b.")
+    cmp_ = base in ("cmp", "cmn", "tst", "ccmp", "ccmn")
+    load = base.startswith("ld")
+    # written: the destinations (the registers before the memory operand of a load)
+    if first is not None and not (store or jump or cmp_):
+        w2.add(first)
+    if load:
+        for o in operands:
+            if o.type == 3:
+                break
+            if o.type == 1:
+                w2.add(ridx(ins.reg_name(o.reg)))
+    if base in ("adds", "subs", "adcs", "sbcs", "ands", "bics", "cmp", "cmn", "tst", "ccmp", "ccmn", "fcmp", "fcmpe", "fccmp") or (m == "msr" and "nzcv" in ops):
+        w2.add(NZCV)
+    if m in ("bl", "blr", "paciasp", "pacibsp", "autiasp", "autibsp"):
+        w2.add(30)
+    # read: every register operand but a destination that is only written
+    for k, o in enumerate(operands):
+        if o.type == 3:
+            for r in (o.mem.base, o.mem.index):
+                if r:
+                    reads.add(ridx(ins.reg_name(r)))
+        elif o.type == 1:
+            r = ridx(ins.reg_name(o.reg))
+            if k == 0 and r is not None and r in w2 and base not in ("bfi", "bfil", "sbfi", "sbfiz") and not store and base not in ("cas", "casal", "casl", "casa", "casl", "swp", "swpal", "ldar", "ldarb", "ldarh", "ldapr", "ldaprb", "ldaprh", "ldxr", "ldxrb", "ldxrh", "ldxp", "ldaxr", "ldaxrb", "ldaxrh", "ldaxp"):
+                continue
+            if r is not None:
+                reads.add(r)
+    if base in ("adc", "adcs", "sbc", "sbcs", "ccmp", "ccmn", "fccmp", "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc", "cinv", "cneg") or m.startswith("b.") or (m == "mrs" and "nzcv" in ops):
+        reads.add(NZCV)
+    if m in ("ret", "retaa", "retab", "braa", "brab", "draa", "drab"):
+        reads.add(30)
+    # what capstone adds: the base register of a pre- or post-indexed memory operand
+    try:
+        _, w = ins.regs_access()
+        for x in w:
+            r = ridx(ins.reg_name(x))
+            if r in (SP,) or r is None:
+                w2.add(r) if r is not None else None
+    except Exception:
+        pass
+    writes |= {r for r in w2 if r is not None}
+    reads = {r for r in reads if r is not None}
+    reads.discard(NZCV) if base in ("cbz", "cbnz", "tbz", "tbnz") else None
+    return (m, ops, tuple(sorted(reads)), tuple(sorted(writes)))

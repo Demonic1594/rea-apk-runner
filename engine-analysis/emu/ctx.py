@@ -73,6 +73,7 @@ def main():
     ap.add_argument("--dumps", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--max-instructions", type=int, default=20000000)
     ap.add_argument("--trace", default=None, help="write the blocks that run, disassembled, to this file")
+    ap.add_argument("--tail", type=int, default=0, help="keep the last N blocks (disassembled at the end) and the last 600 reads outside the stack, in STEM.tail.txt")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--fake-heap", action="store_true", help="map memory that is not in the saved pieces with zeros when it is first touched")
     ap.add_argument("--apk", default="/storage/emulated/0/KawaiiDebug/base-original.apk")
@@ -99,6 +100,7 @@ def main():
     ap.add_argument("--maps", default=None, help="the /proc/self/maps of the capture (maps.txt): where libart.so is, to find the engine's JavaVM slot")
     ap.add_argument("--keep-args", action="store_true", help="with --call: x1 .. x7 stay as they were saved (the real objects), not zeroed")
     ap.add_argument("--fetchlog", default=None, help="log every field the engine's machine fetches with its decoded value, to this file (light: needs --handlers)")
+    ap.add_argument("--firstsight", default=None, help="with --fetchlog: the first run of every handler of the machine (and of every other path a handler takes) is lifted instruction by instruction, to this file (for engine-analysis/pieces.py)")
     ap.add_argument("--fetch-first", type=int, default=0, help="with --fetchlog: the first fetch to follow (counting from 0)")
     ap.add_argument("--fetch-last", type=int, default=(1 << 62), help="with --fetchlog: the last fetch to follow")
     ap.add_argument("--files", action="append", default=[], help="ENDS=PATH: the mappings whose name ends with ENDS (the phone's maps) are read from this file (a library's code, the application's APK)")
@@ -306,8 +308,15 @@ def main():
             pass
         e.uc.hook_add(emu.UC_HOOK_CODE, on_stub, begin=a_, end=a_)
 
+    tailblocks, tailreads = (__import__("collections").deque(maxlen=o.tail), __import__("collections").deque(maxlen=600)) if o.tail else (None, None)
+    fieldlog = [None]                     # the field log, told of every block
+
     def on_block(uc, address, size, ud):
         state["n"] += 1
+        if fieldlog[0] is not None:
+            fieldlog[0].on_block(uc, address, size)
+        if tailblocks is not None:
+            tailblocks.append((address, size, uc.reg_read(emu.SP)))
         if state["out"] is not None and base <= address < base + emu.ENGINE_SIZE:
             state["out"].write("E+0x%07x [%d]  %s\n" % (address - base, size, text(address, min(size // 4, 12))))
         if o.stop_after and state["n"] * 8 > o.stop_after:
@@ -327,8 +336,9 @@ def main():
     fetchlog = None
     if o.fetchlog:
         import fetchlog as fetchlogmod
-        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last)
+        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last, o.firstsight)
         fetchlog.install()
+        fieldlog[0] = fetchlog
     if o.taint:
         import taint as taintmod
         taintmod.arm64(A)
@@ -385,7 +395,7 @@ def main():
     regs = open(o.regs, "w") if o.regs else None
 
     def on_other_read(uc, access, address, size, value, ud):
-        if o.no_io:
+        if o.no_io and tailreads is None:
             return
         p = uc.reg_read(A.UC_ARM64_REG_PC)
         if sp - 0x400000 <= address < sp + 0x400000 and not o.allreads:
@@ -394,7 +404,12 @@ def main():
             val = int.from_bytes(e.rd(address, size), "little")
         except Exception:
             val = -1
-        others.write("E+0x%07x  %-56s  [0x%x%s] %d = 0x%x\n" % (p - base, text(p), address, (" (E+0x%x)" % (address - base)) if base <= address < base + emu.ENGINE_SIZE else "", size, val))
+        line_ = "E+0x%07x  %-56s  [0x%x%s] %d = 0x%x" % (p - base, text(p), address, (" (E+0x%x)" % (address - base)) if base <= address < base + emu.ENGINE_SIZE else "", size, val)
+        if tailreads is not None:
+            tailreads.append(line_)
+        if o.no_io:
+            return
+        others.write(line_ + "\n")
         if regs is not None and base + P["vmcode"][0] <= address < base + P["vmcode"][1]:      # a fetch of the program stream
             state["nf"] = state.get("nf", 0) + 1
             regs.write("%d E+0x%x %s\n" % (state["nf"] - 1, p - base, " ".join("%x" % uc.reg_read(r) for r in emu.REGS + [emu.SP])))
@@ -500,12 +515,30 @@ def main():
         log("ctx: x1 not readable: %s" % ex)
     if fetchlog:
         fetchlog.finish()
-        log("ctx: %d fetch(es), %d decoded, %d not followed; %d other load(s) in the machine's region" % (fetchlog.n, fetchlog.written, fetchlog.bad, fetchlog.other))
+        log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
+        if fetchlog.pieces:
+            log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out; %d path(s) seen but not caught" % (
+                fetchlog.npieces, len(fetchlog.handlers), fetchlog.pidx, fetchlog.perr, sum(len(v) for v in fetchlog.pending.values())))
+        for c in e.calls:
+            if c[0].startswith("fetchlog:"):
+                log("ctx: " + c[0])
     if e.jnicalls:
         with open(o.stem + ".jni.txt", "w") as jf:
             for nm, ar, lrr in e.jnicalls:
                 jf.write("%s(%s) from E+0x%x\n" % (nm, ", ".join("0x%x" % v for v in ar), lrr - base))
         log("ctx: %d call(s) into Java, listed in %s.jni.txt; the last: %s" % (len(e.jnicalls), os.path.basename(o.stem), e.jnicalls[-1][0]))
+    if tailblocks is not None:
+        with open(o.stem + ".tail.txt", "w") as tf:
+            tf.write("# the last %d block(s) of %d, then the last reads outside the thread's stack\n" % (len(tailblocks), state["n"]))
+            for address, size, spb in tailblocks:
+                if base <= address < base + emu.ENGINE_SIZE:
+                    tf.write("E+0x%07x [%d] sp 0x%x  %s\n" % (address - base, size, spb, text(address, min(size // 4, 14))))
+                else:
+                    tf.write("0x%x [%d] sp 0x%x\n" % (address, size, spb))
+            tf.write("# reads\n")
+            for lrr in tailreads:
+                tf.write(lrr + "\n")
+        log("ctx: the last %d block(s) and %d read(s) are in %s.tail.txt" % (len(tailblocks), len(tailreads), os.path.basename(o.stem)))
     if e.zerorange:
         log("ctx: %d mapping(s) of the capture's list; %d page(s) that were not in memory were touched with zeros" % (len(e.zerorange), len(e.faked)))
     if e.lazyloaded:                                        # which saved pieces were needed: the ones to take along

@@ -38,6 +38,9 @@ on:
       fetchlog:
         description: 'true: log every field the machine fetches with its decoded value (STEM.fetch.txt; light)'
         default: 'false'
+      firstsight:
+        description: 'true (with fetchlog): the first run of every handler of the machine is lifted, checked against a short per-instruction trace and reduced (STEM.pieces.txt, STEM.check.txt, STEM.pieces.lift.txt)'
+        default: 'false'
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -89,6 +92,7 @@ jobs:
           BOOT: ${{ inputs.boot_epoch }}
           TAIL: ${{ inputs.tail }}
           FETCHLOG: ${{ inputs.fetchlog }}
+          FIRSTSIGHT: ${{ inputs.firstsight }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -110,6 +114,7 @@ jobs:
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
             [ "$FETCHLOG" = "true" ] && extra="$extra --fetchlog work/out/$n.fetch.txt"
+            [ "$FIRSTSIGHT" = "true" ] && extra="$extra --firstsight work/out/$n.pieces.txt"
             $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" --tail "$TAIL" $extra > work/out/$n.result 2> work/out/$n.log
             echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
             tail -n 4 work/out/$n.log | cut -c1-400
@@ -120,6 +125,20 @@ jobs:
             msg=$(echo "$r" | sed -n 's/.*message=\([^ ]*\).*/\1/p'); jni=$( [ -f work/out/$n.jni.txt ] && wc -l < work/out/$n.jni.txt || echo 0 )
             x0=$(grep -o 'registers: x0=0x[0-9a-f]*' work/out/$n.log | tail -n 1 | sed 's/registers: //')
             echo "| $n | $CALL | $ret | $blocks | $x0 | $jni | \`${msg:0:48}\` |" >> $summary
+            if [ "$FIRSTSIGHT" = "true" ] && [ -s work/out/$n.pieces.txt ]; then
+              echo "######## $n: the lifted handlers checked against a per-instruction trace of the first 400000 instructions"
+              t=$P/cap-$PID-$CALL-$n-check
+              $PY $C/emu/ctx.py $t --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions 400000 --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" --fetchlog $t.fetch.txt --firstsight $t.pieces.txt --live $t.live.txt
+              $PY $C/emu/checkpieces.py $t.pieces.txt $t.live.txt > work/out/$n.check.txt 2>&1; echo "check rc=$?"
+              head -n 12 work/out/$n.check.txt | cut -c1-300
+              rm -f $t.fetch.txt $t.pieces.txt $t.live.txt $t.*
+              echo "######## $n: what every handler does"
+              $PY engine-analysis/pieces.py work/out/$n.pieces.txt --keys work/out/$n.fetch.txt -o work/out/$n.pieces.lift.txt > work/out/$n.pieces.out 2>&1; echo "pieces rc=$?"
+              cut -c1-600 work/out/$n.pieces.out
+              wc -l work/out/$n.fetch.txt work/out/$n.pieces.txt work/out/$n.pieces.lift.txt
+              gzip -1 -f work/out/$n.fetch.txt work/out/$n.pieces.txt      # hundreds of megabytes as text
+              ls -la work/out | awk '{print $5, $9}' | grep "$n"
+            fi
             if [ "$LIFTER" = "true" ] && [ -s work/out/$n.trace ]; then
               echo "######## $n: the path without its noise"
               $PY engine-analysis/lively.py work/out/$n.trace --keys work/out/$n.keys -o work/out/$n.live.txt --program work/out/$n.program.txt --lift work/out/$n.lift.txt --decomp work/out/$n.decomp.txt > work/out/$n.lively.out 2> work/out/$n.lively.err; echo "lively rc=$?"
