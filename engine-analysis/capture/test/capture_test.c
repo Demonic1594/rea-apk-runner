@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <elf.h>
 
@@ -437,8 +439,28 @@ __asm__(
     "    ldp x29, x30, [sp], #16\n"
     "    ret\n");
 
+/* where it dies, if it dies: the faulting instruction and the registers (musl's layout of the context) */
+static void onFault(int sig, siginfo_t *si, void *ctx) {
+    ucontext_t *uc = (ucontext_t *) ctx;
+    int i;
+    fprintf(stderr, "FAULT: signal %d at %p; pc 0x%llx, sp 0x%llx, fault address 0x%llx\n", sig, si->si_addr,
+            (unsigned long long) uc->uc_mcontext.pc, (unsigned long long) uc->uc_mcontext.sp, (unsigned long long) uc->uc_mcontext.fault_address);
+    for (i = 0; i < 31; i++) fprintf(stderr, "%s x%d=0x%llx", i % 8 ? "" : "\n   ", i, (unsigned long long) uc->uc_mcontext.regs[i]);
+    fputc('\n', stderr);
+    _exit(139);
+}
+
 /* 4. the hooked natives, really called */
 static int testExecution(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = onFault;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    printf("  the stub at %p, the records at 0x%lx, the plain native at 0x%lx, the other at 0x%lx, captureNative at %p, the sp of the test 0x%lx\n",
+           (const void *) minihook_capstub, (unsigned long) gCapThunkPage, (unsigned long) gCapEntry[2], (unsigned long) gCapEntry[1], (const void *) captureNative,
+           (unsigned long) (uintptr_t) &sa);
     unsigned long (*fa)(void) = (unsigned long (*)(void)) gCapEntry[2];
     unsigned long (*fb)(void) = (unsigned long (*)(void)) gCapEntry[1];
     unsigned long r, off, size, word = 0, ssize = 0;
@@ -514,6 +536,7 @@ int main(int argc, char **argv) {
     gPage = (unsigned long) sysconf(_SC_PAGESIZE);
     if (gPage <= 0) gPage = 0x1000;
     mkdir(gDir, 0755);
+    setvbuf(stdout, NULL, _IONBF, 0);
     printf("== the capture's code, %s\n",
 #ifdef __aarch64__
            "aarch64: the parsers, the hooks, and a hooked native really called");
