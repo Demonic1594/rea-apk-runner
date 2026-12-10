@@ -163,9 +163,10 @@ one byte with a constant, it is the result of a few thousand decoded instruction
 
 Between two fetches the engine runs 24 to 493 instructions, and most of them do nothing. `emu/ctx.py
 --slice FILE` keeps, for every fetched field, only the instructions that ran until the next fetch and
-touch field-derived data or decide control flow: the decode, the fold into the key, and whatever the
-decoded value is used for. That is 7 to 118 instructions per field (mostly 10 to 18). Files:
-`base.slice` (98,297 lines), `auth.slice` (128,103 lines; `authproc` gives the same file).
+touch field-derived data or decide control flow: the decode, the fold into the key, whatever the decoded
+value is used for - and, with `--addr-taint`, whatever is done with a value loaded through such an
+address. That is 7 to 118 instructions per field (mostly 10 to 18). Files: `base.slice` (103,689
+lines), `auth.slice` (136,050 lines; `authproc` gives the same file).
 
 The beginning of the no-lease path, its first six fields with what their slices keep (decode and junk
 branches left out):
@@ -203,9 +204,23 @@ So an operand is addressed as `sp + offset` (sometimes plus a second register), 
 signed distance from one piece of code to the next (`next = piece + value`), and the rare 8-byte fields
 are 64-bit constants or, at jumps, the pointer of the next piece of the stream.
 
-What the slices cannot show: the pieces that fetch no field. The step between "load through slot A" and
-"store through slot C" - the operation itself - has no field, so it has no slice; those pieces are only
-in `*.lift.txt` (every piece that ran, in order, with the registers).
+What happens to a slot's content. Of the 3,445 slot loads, 3,045 (88 %) are followed in the same piece
+by a store of the loaded word into a cell at a small fixed distance below a pointer register (the
+register changes from piece to piece; the distances do not): `-8` 1,251 x, `-0x10` 1,106 x, `-0x18`
+460 x, then `-4` 69 x, `-0x20` 64 x and a few odd ones. So the machine keeps its operands in three
+working cells - call them a, b and c, at `P-8`, `P-0x10` and `P-0x18` - and a piece is one of:
+
+```
+load    ldr x27,[x2,x1]      stur x27,[P,#-8]      frame slot -> working cell a
+load    ldr x0,[x1,x6]       orr w10,w0,w19,lsr #10 | and w10,w10,w27 | orn w10,w21,w10
+                                                    str w10,[P,x21]   frame slot -> a few boolean ops -> a cell
+store   (a working cell is written back into a frame slot)
+```
+
+The slices cannot show one kind of piece: the one that fetches no field and touches no slot. The step
+that computes with the working cells alone (a and b into c, a comparison that decides a jump) has no
+field, so it has no slice; those pieces are only in `*.lift.txt` (every piece that ran, in order, with
+the registers).
 
 ## 2. What the capability does to the machine
 
@@ -297,6 +312,7 @@ Known now:
 - What every field is for (section 1e): a 1- or 2-byte field is the offset of a slot of the frame, read
   or written with a plain `ldr`/`str`; a 4-byte field is the distance to the next piece of code; the
   8-byte fields are constants and stream pointers.
+- That the operands pass through three working cells (88 % of the slot loads end in one of them).
 
 Not known: the operation of the pieces that have no field (the step between a load through one slot and
 a store through another), what the 64 bytes of wrapped data of the capability are bound to, and the
@@ -305,10 +321,11 @@ Ways forward, in order of promise:
 
 1. **Lifting the operations.** The operands are known (section 1d: every instruction's frame offsets,
    its displacement, its jump pointer) and every piece with a field is reduced to its slice (section
-   1e: 10 to 18 useful instructions). Missing is the piece in between, the one that fetches nothing: it
-   has to be sliced the same way, with as "tainted" everything the preceding pieces wrote (registers
-   and slots), so that an instruction reads "load slot A, load slot B, OP, store slot C". Then each of
-   the ~1,500 pieces of a path becomes "slot A := slot B OP slot C" or "if slot A ... jump", and with
+   1e: 10 to 18 useful instructions; loads and stores go between the frame slots and three working
+   cells). Missing are the pieces that work on the cells alone: they have to be sliced the same way,
+   with as "tainted" the working cells and every register and slot the preceding pieces wrote, so that
+   an instruction reads "load slot A, load slot B, OP, store slot C". Then each of the ~1,500 pieces of
+   a path becomes "slot A := slot B OP slot C" or "if slot A ... jump", and with
    1,706 instructions in the no-lease path that is the whole program of the install check. Where a
    slice is not enough, a piece is short and has one entry (the fetch) and one exit (the `br`): run it
    with the registers of the trace and the slot contents changed one at a time, or symbolically with an

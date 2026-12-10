@@ -42,8 +42,9 @@ groups them into instructions (the fields read through one pointer value). With 
 reads as 1,706 instructions and the lease path as 2,264; the operands are frame offsets; one open thing
 remains per instruction: the operation of its handler.
 
-`emu/ctx.py --slice FILE` keeps of every piece of code with a field only the instructions that touch
-field-derived data or decide control flow (10 to 18 instead of up to 493). `fieldroles.py` classifies
+`emu/ctx.py --slice FILE --addr-taint` keeps of every piece of code with a field only the instructions
+that touch field-derived data or decide control flow (10 to 18 instead of up to 493), and follows what
+is done with a value loaded from a slot. `fieldroles.py` classifies
 the fields by what their decoded value is used for: a 1- or 2-byte field is the offset of a frame slot,
 read or written with a plain `ldr`/`str` (64-bit words); 96.7 % of the 4-byte fields are the distance
 to the next piece of code; 8-byte fields are 64-bit constants and stream pointers. Open: the pieces
