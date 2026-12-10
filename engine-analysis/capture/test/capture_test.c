@@ -395,9 +395,11 @@ __asm__(
     ".balign 16\n"
     ".globl callWithFlags\n"
     "callWithFlags:\n"
+    "    stp x29, x30, [sp, #-16]!\n"        /* blr replaces the return address: it is kept */
     "    cmp x1, x2\n"
     "    blr x0\n"
     "    cset x0, eq\n"
+    "    ldp x29, x30, [sp], #16\n"
     "    ret\n"
     ".balign 16\n"
     ".globl callChecking\n"
