@@ -204,23 +204,89 @@ So an operand is addressed as `sp + offset` (sometimes plus a second register), 
 signed distance from one piece of code to the next (`next = piece + value`), and the rare 8-byte fields
 are 64-bit constants or, at jumps, the pointer of the next piece of the stream.
 
-What happens to a slot's content. Of the 3,445 slot loads, 3,045 (88 %) are followed in the same piece
-by a store of the loaded word into a cell at a small fixed distance below a pointer register (the
-register changes from piece to piece; the distances do not): `-8` 1,251 x, `-0x10` 1,106 x, `-0x18`
-460 x, then `-4` 69 x, `-0x20` 64 x and a few odd ones. So the machine keeps its operands in three
-working cells - call them a, b and c, at `P-8`, `P-0x10` and `P-0x18` - and a piece is one of:
+What happens to a slot's content: 3,045 of the 3,445 slot loads (88 %) are followed in the same piece
+by a store of the loaded word into the machine's working storage above the variables (section 1f says
+what that storage is: eight registers at `sp+0x2c0` .. `sp+0x2f8`). The slices stop here: a piece that
+fetches no field and touches no slot has no slice.
+
+### 1f. The path without its noise (`--live`, `lively.py`)
+
+`emu/ctx.py --live FILE` records every instruction the engine executes with the values of the registers
+it reads and writes and every memory access. `engine-analysis/lively.py` reduces that to what carries
+data. The rule that does most of the work is dependence, not constness: on one trace every register
+holds one value between two writes, so "constant" says nothing - the question is whether a value
+descends from anything that was loaded from memory. An instruction whose result does not is dropped,
+and its concrete value is printed where it is used. Then liveness over the trace removes what nothing
+reads, and instructions that leave their one data operand unchanged (`x - 0`, `x | 0`, `x ^ ~0`) go too.
+
+| | no lease (`base`) | lease (`auth` = `authproc`) |
+|---|---|---|
+| instructions executed | 357,458 | 466,962 |
+| dropped: not derived from anything loaded | 257,534 | 334,534 |
+| dropped: result never read | 6,798 | 10,087 |
+| dropped: conditional branch | 23,059 | 29,942 |
+| dropped: leaves its data operand unchanged | 918 | 1,230 |
+| kept: loads / stores / register operations / computed jumps | 3,967 / 3,792 / 54,972 / 1,593 | 5,261 / 4,931 / 72,668 / 2,075 |
+| of the kept register operations: the decode of the fields and the fold into the key | about 44,000 | about 58,000 |
+| what is left per field, after its decode | **18,577 lines**: 3,966 loads, 3,791 stores, 10,805 operations, 1,592 jumps | **25,171 lines** |
+| fields with a decode formula / with a fold into the key | 4,818 / 4,792 | 6,227 / 6,196 |
+| fetch handlers, each with one decode formula | 1,268 | 1,664 |
+
+No conditional branch steers: 1,436 of them read something loaded (the comparisons the machine makes),
+but every experiment of section 2 fetches the same fields up to number 2,197 whatever is changed, and
+after that the path is chosen another way (below). The program views are `base.program.txt` (35,654
+lines) and `auth.program.txt` (47,342) in the results directory and on the release `kawaii-vm`.
+
+What the machine is, read from the program view:
+
+**Storage.** One frame. 88 variables of 8 bytes at `sp+0x000` .. `sp+0x2b8` (108 distinct offsets below
+`sp+0x2c0` are used in the no-lease path), then eight working registers of 8 bytes at `sp+0x2c0`, `0x2c8`, ... `0x2f8`, whose
+halves are also addressed as 16- and 32-bit cells (`+2`, `+4`, `+6`), then more temporaries from
+`sp+0x300`. Memory traffic is 64-bit: 3,579 loads and 3,429 stores of 8 bytes against 386 and 362 of 4.
+
+**Operations.** A field's piece is one of:
 
 ```
-load    ldr x27,[x2,x1]      stur x27,[P,#-8]      frame slot -> working cell a
-load    ldr x0,[x1,x6]       orr w10,w0,w19,lsr #10 | and w10,w10,w27 | orn w10,w21,w10
-                                                    str w10,[P,x21]   frame slot -> a few boolean ops -> a cell
-store   (a working cell is written back into a frame slot)
+r    = [sp+off]            a variable into a working register
+[sp+off] = r               a working register into a variable
+r    = r OP r              with OP among & | ^ + +carry - << >> and their negations (~a & b, ~a | b, a & ~b ...)
+[sp+a] = [sp+b]            a variable into another variable (two fields)
+key ^= value               every field is folded into the key
+goto                       the next piece (the 4-byte fields carry the distance)
 ```
 
-The slices cannot show one kind of piece: the one that fetches no field and touches no slot. The step
-that computes with the working cells alone (a and b into c, a comparison that decides a jump) has no
-field, so it has no slice; those pieces are only in `*.lift.txt` (every piece that ran, in order, with
-the registers).
+The first operations of the path, as `lively.py` prints them (field 13 of 4,819):
+
+```
+# field 13: 2 byte(s) at E+0x30ec243  = 0x138  (fetched by E+0x34e2a64)
+   value = field, then ^ key, - 0xa207, 0 - w1, rol16(1), 0 - w1, & 0xffff
+   key ^= 0x138
+   w0  = [sp+0x138]      = 0x1
+   w27 = [sp+0x2ce]      = 0x1
+   w10 = w10 & w27
+   w10 = ~w10
+   [sp+0x2ce] = w10      (0xfffffffe)
+   goto E+0x35836fc
+```
+
+**The decode of a field** is a chain of xor, rotate, add, negate, not and byte-swap with constants that
+are fixed per fetch handler (1,268 handlers in the no-lease path, one formula each - 59 of them print
+in two or three ways only because a select names another scratch register), applied to
+`field ^ key` in the width of the field, and it ends in the fold `key ^= value`. A handler computes its
+constants in a roundabout way (moves, comparisons, selects on scratch registers), which is why a
+quarter of a piece is arithmetic that leads nowhere.
+
+**Control flow.** There is none to speak of. In both paths every field lies at its own address in the
+stream (4,819 and 6,228 distinct addresses scattered over 12 and 17 MB): no field is ever fetched twice,
+so there is no loop; and there is one conditional jump. The two paths are identical for 2,197 fields;
+then field 2197 loads a word from the variable `sp+0x98` - and that word is the stream address of the
+next field to fetch (`E+0x30248dc` without a lease, `E+0x3024805` with one). The machine jumps by
+loading an address out of a variable, and which of two addresses that variable holds was decided
+earlier, without a branch, from the count field of section 2 (the machine compares without branching
+and selects the address).
+
+After the jump both paths move blocks of variables around (`[sp+0x218] = [sp+0x130]`, ...) and go on
+with straight-line code; among the words moved in the no-lease path is the ASCII text `environ1`.
 
 ## 2. What the capability does to the machine
 
@@ -312,27 +378,28 @@ Known now:
 - What every field is for (section 1e): a 1- or 2-byte field is the offset of a slot of the frame, read
   or written with a plain `ldr`/`str`; a 4-byte field is the distance to the next piece of code; the
   8-byte fields are constants and stream pointers.
-- That the operands pass through three working cells (88 % of the slot loads end in one of them).
+- The whole no-lease path as a straight-line program without its noise (section 1f): 4,819 fields,
+  1,706 instructions, 18,577 loads, stores, operations and jumps; no loop, one conditional jump; eight
+  working registers and 88 variables; one decode formula per fetch handler.
 
-Not known: the operation of the pieces that have no field (the step between a load through one slot and
-a store through another), what the 64 bytes of wrapped data of the capability are bound to, and the
-result of the verification (it falls after a call into memory that was not captured).
+Not known: what the program computes (the 18,577 lines of the no-lease path and the 25,171 of the
+lease path have not been read yet, and neither has the code that follows the one conditional jump),
+what the 64 bytes of wrapped data of the capability are bound to, and the result of the verification
+(it falls after a call into memory that was not captured).
 Ways forward, in order of promise:
 
-1. **Lifting the operations.** The operands are known (section 1d: every instruction's frame offsets,
-   its displacement, its jump pointer) and every piece with a field is reduced to its slice (section
-   1e: 10 to 18 useful instructions; loads and stores go between the frame slots and three working
-   cells). Missing are the pieces that work on the cells alone: they have to be sliced the same way,
-   with as "tainted" the working cells and every register and slot the preceding pieces wrote, so that
-   an instruction reads "load slot A, load slot B, OP, store slot C". Then each of the ~1,500 pieces of
-   a path becomes "slot A := slot B OP slot C" or "if slot A ... jump", and with
-   1,706 instructions in the no-lease path that is the whole program of the install check. Where a
-   slice is not enough, a piece is short and has one entry (the fetch) and one exit (the `br`): run it
-   with the registers of the trace and the slot contents changed one at a time, or symbolically with an
-   SMT lifter (angr, Triton or Miasm on GitHub Actions). The raw material is in the artifact:
-   `*.keys` (decoded fields), `*.instructions.txt` (instructions), `*.lift.txt` (every piece that ran,
-   with the registers), `*.taint` (what each field influences), `*.slice` (the useful instructions of
-   every piece with a field).
+1. **Reading the program.** The operands, the decode of every field and now the operation of every
+   piece are known (sections 1d, 1e, 1f); what is left is to read 1,706 instructions. Two ways: by
+   hand and by model from `base.program.txt` (the lines are assignments between named frame offsets),
+   which should take the install check apart function by function - the moves that precede the one
+   conditional jump look like the argument setup of a call; or by lifting the program view mechanically
+   (substitute the registers that are written once and read once, name the variables and the eight
+   registers, group the fields into instructions) into C, and checking that C against the emulator on
+   the saved states and on perturbed ones. Since the path has no loop and one jump, the C would be a
+   straight-line function of a few thousand lines. With the decode formula of every handler it is also
+   possible, in principle, to write fields back into the stream (each formula is a chain of
+   invertible operations in the width of its field, and the key is the running XOR of the values) -
+   that is the road to changing the program instead of understanding the server's signature.
 2. **The memory after the message.** To see the verdict, the emulator needs the pages around
    `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
    authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device

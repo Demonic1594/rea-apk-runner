@@ -15,6 +15,11 @@ replayed with Unicorn (`emu/` in the kawaii-nokey work directory, package `kawai
 - `emu/ctx.py --regs FILE` (in the kawaii-nokey work directory) writes the registers at every fetch;
   `vmtrace.py lift RUN.reads.txt RUN.regs OUT` turns that into the listing of every executed
   instruction with the registers it changed.
+- `lively.py` - reads the trace `emu/ctx.py --live FILE` writes (every executed instruction with its
+  register values and memory accesses) and prints the path without its noise: what is not derived from
+  anything loaded from memory goes, what nothing reads goes, identity operations go. With `--program`
+  it prints one block per fetched field: the decode as a formula, the fold into the key, then what the
+  piece does as assignments between frame offsets (`*.program.txt`).
 - `fieldroles.py` - reads the slice listings and says what every field is used for: the offset of a frame
   slot (read or written through), the distance to the next piece of code, an immediate.
 - `cloud-run-2026-12-10/` - what the workflow produced (tables, keys, instructions, slices); the access
@@ -31,6 +36,8 @@ By hand:
     python3 vmtrace.py fetch  OUTDIR/auth/*.reads.txt --from 2190 --count 60
     python3 vmtrace.py diff   OUTDIR/base/*.reads.txt OUTDIR/auth/*.reads.txt
     python3 fieldroles.py OUTDIR/base/*.slice OUTDIR/auth/*.slice
+    emu/ctx.py STEM --live STEM.trace ...      (in the kawaii-nokey work directory)
+    python3 lively.py STEM.trace --keys STEM.keys -o STEM.live.txt --program STEM.program.txt
 
 ## Where the decoding stands (Dec 10)
 
@@ -47,5 +54,10 @@ that touch field-derived data or decide control flow (10 to 18 instead of up to 
 is done with a value loaded from a slot. `fieldroles.py` classifies
 the fields by what their decoded value is used for: a 1- or 2-byte field is the offset of a frame slot,
 read or written with a plain `ldr`/`str` (64-bit words); 96.7 % of the 4-byte fields are the distance
-to the next piece of code; 8-byte fields are 64-bit constants and stream pointers. Open: the pieces
-without a field, the ones that hold the operation itself.
+to the next piece of code; 8-byte fields are 64-bit constants and stream pointers.
+
+`emu/ctx.py --live FILE` + `lively.py` go to the end of this road: the whole path as straight-line code
+without its noise (`cloud-run-2026-12-10/base.program.txt`, 35,654 lines, one block per field; the
+lease path `auth.program.txt`, 47,342). What each piece does is an assignment between frame offsets:
+88 variables, eight working registers, `& | ^ + - << >>` and their negations; no loop, one conditional
+jump. Not done: reading the program.
