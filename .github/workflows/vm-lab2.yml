@@ -133,7 +133,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist/bin
           python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out shards/vm2shards.h
-          ls shards/work/gen | head -n 5
           gcc $CFLAGS -static -s -Ivm-lab2 -Ishards -o dist/bin/vm2-x86_64 vm-lab2/vm2main.c shards/obj-x86_64/*.o
           aarch64-linux-gnu-gcc $CFLAGS -static -s -DVM_ANTITRACE -Ivm-lab2 -Ishards -o dist/bin/vm2-aarch64 vm-lab2/vm2main.c shards/obj-aarch64/*.o
           ls -la dist/bin | awk '{print $5, $9}'
