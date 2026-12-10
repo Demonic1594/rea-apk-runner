@@ -38,6 +38,9 @@ on:
       android_id:
         description: 'the android id presented to the engine on the phone (android_id.txt)'
         default: ''
+      boot_epoch:
+        description: 'the wall-clock time (seconds) at which the phone booted: the boottime clock the engine reads counts from there'
+        default: '1796896276.987'
 
 permissions:
   contents: write
@@ -77,6 +80,7 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           UID_: ${{ inputs.uid }}
           ANDROID_ID: ${{ inputs.android_id }}
+          BOOT: ${{ inputs.boot_epoch }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -97,7 +101,7 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" $extra > work/out/$n.result 2> work/out/$n.log
+            $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" $extra > work/out/$n.result 2> work/out/$n.log
             echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
             tail -n 4 work/out/$n.log | cut -c1-400
             r=$(cut -c1-200 work/out/$n.result)
