@@ -36,7 +36,7 @@ env:
   SHARDS: ${{ github.event.inputs.shards || '20' }}
   EMBED: ${{ github.event.inputs.embed || '12' }}
   PUBLISH: ${{ github.event.inputs.publish || 'true' }}
-  CFLAGS: -O2 -fwrapv -w -fno-ipa-icf
+  CFLAGS: -O2 -fwrapv -w -fno-ipa-icf -fno-asynchronous-unwind-tables -fno-unwind-tables
 
 jobs:
   shard:
@@ -155,7 +155,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           for i in $(seq -f "%04g" 0 $((EMBED - 1))); do
-            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC -O2 -fwrapv -w -DVM_ANTITRACE -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/work/gen/$i.c"
+            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC -O2 -fwrapv -w -DVM_ANTITRACE -g0 -fno-asynchronous-unwind-tables -fno-unwind-tables -Wl,--strip-all -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/work/gen/$i.c"
           done
           ls -la dist/android | awk '{print $5, $9}' | tail -n +4
       - name: Packages
