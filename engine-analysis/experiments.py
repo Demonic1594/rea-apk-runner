@@ -65,7 +65,7 @@ def run(work, d, apk, args, py, budget, stem=STEM, regs=False):
     t0 = time.time()
     cmd = [py, os.path.join(work, "emu", "ctx.py"), os.path.join(d, stem), "--apk", apk, "--brief", "--quiet", "--allreads", "--max-instructions", "80000000"] + args
     if regs:
-        cmd += ["--regs", os.path.join(d, stem + ".regs"), "--taint", os.path.join(d, stem + ".taint")]
+        cmd += ["--regs", os.path.join(d, stem + ".regs"), "--taint", os.path.join(d, stem + ".taint"), "--keys", os.path.join(d, stem + ".keys")]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=budget)
     except subprocess.TimeoutExpired:

@@ -20,8 +20,11 @@ read with the instruction that made it) and turns them into:
   vmtrace.py diff   A.reads.txt B.reads.txt                    where two runs stop doing the same thing
   vmtrace.py tsv    RUN.reads.txt OUT.tsv                      every event as a table
   vmtrace.py dispatch RUN.taint                                 how the machine decides where to go (taint table)
+  vmtrace.py decode  RUN.reads.txt RUN.regs [--from N --count N]  every fetched field with its decoded value
+  vmtrace.py keys    RUN.keys                                  what the decoded fields of a run look like
 """
 import argparse
+import os
 import collections
 import re
 import sys
@@ -246,6 +249,140 @@ def dispatch(path):
         print("   " + trailer)
 
 
+# ---------------------------------------------------------------- the key, and what every field decodes to
+IMAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work", "kawaii-nokey", "dump-b6", "zstdmid.2451000.r-x.13d0000.bin")
+IMAGE_BASE = 0x2451000
+
+
+def load_image(path=None):
+    path = path or IMAGE
+    return (open(path, "rb").read(), IMAGE_BASE) if os.path.exists(path) else (None, IMAGE_BASE)
+
+
+def decode(reads, regs, image=None, start=0, count=0):
+    """Every fetched field with its decoded value.
+
+    A handler starts with the load of its field, and the next thing it does with the loaded register is
+    (nearly always) an XOR with the key register (`eor w7, w7, w20`). The key is folded with every decoded
+    field (`eor x20, x20, x7`), so the decoded value is the key before the fold XOR the key after it - and
+    both are in the register trace: at this fetch and at the next. Nothing has to be guessed about the bit
+    permutation in between: its result IS the folded value."""
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+    img, ibase = load_image(image) if image is None else (open(image, "rb").read(), IMAGE_BASE)
+    md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+    rows = [r for r in load(reads) if r["kind"] == "fetch"]
+    lines = [l.split() for l in open(regs) if l.strip()]
+    n = min(len(rows), len(lines))
+    out = []
+    import collections
+    stat = collections.Counter()
+    for i in range(start, min(n, start + count) if count else n):
+        r = rows[i]
+        if i + 1 >= n:
+            break
+        x = [int(v, 16) for v in lines[i][2:]]
+        x2 = [int(v, 16) for v in lines[i + 1][2:]]
+        pc = r["pc"]
+        key = None
+        dest = None
+        if img is not None and ibase <= pc < ibase + len(img):
+            off = pc - ibase
+            ins = list(md.disasm(img[off:off + 20], pc))
+            dest = None
+            if ins and ins[0].mnemonic.startswith("ld"):
+                dest = ins[0].op_str.split(",")[0].strip()
+                stat["load"] += 1
+                for k in ins[1:4]:
+                    ops = [o.strip() for o in k.op_str.split(",")]
+                    if k.mnemonic == "eor" and len(ops) == 3 and ops[0] == dest and dest in ops[1:3]:
+                        other = ops[1] if ops[2] == dest else ops[2]
+                        if other.startswith(("x", "w")) and other[1:].isdigit():
+                            key = int(other[1:])
+            elif ins:
+                stat["not a load"] += 1
+        rec = {"step": r["step"], "pc": pc, "addr": r["off"], "size": r["size"], "raw": r["value"], "dest": dest, "key": key}
+        if key is not None:
+            before, after = x[key], x2[key]
+            dec = before ^ after
+            rec["k0"], rec["k1"] = before, after
+            rec["decoded"] = dec
+            stat["key found"] += 1
+            if dec >= (1 << r["size"] * 8):
+                stat["decoded wider than the field (more than one fold, or the key register changed otherwise"] += 1
+            elif r["size"] in (1, 2):
+                stat["1-2 byte fields decoded"] += 1
+                if dec % 8 == 0:
+                    stat["... a multiple of 8 (an offset in the frame)"] += 1
+                if dec < 64:
+                    stat["... below 64 (an index)"] += 1
+        else:
+            stat["no key"] += 1
+        out.append(rec)
+    return out, stat
+
+
+def print_decode(reads, regs, start, count, image=None):
+    recs, stat = decode(reads, regs, image, start, count)
+    print("%5s %-11s %-4s %-16s %-5s %-18s %-18s %s" % ("step", "handler", "size", "raw", "key", "key before", "key after", "decoded"))
+    for rec in recs:
+        if "decoded" in rec:
+            print("%5d E+0x%-8x %-4d %-16x x%-4d %016x %016x %x %s" % (
+                rec["step"], rec["pc"], rec["size"], rec["raw"], rec["key"], rec["k0"], rec["k1"], rec["decoded"],
+                "(frame offset %d = slot %d)" % (rec["decoded"], rec["decoded"] // 8) if rec["size"] <= 2 and rec["decoded"] % 8 == 0 and rec["decoded"] < 4096 else ""))
+        else:
+            print("%5d E+0x%-8x %-4d %-16x %s" % (rec["step"], rec["pc"], rec["size"], rec["raw"], "(no XOR with a register found)" if "dest" in rec else ""))
+    print("--- %d fetches: %s" % (len(recs), ", ".join("%s %d" % kv for kv in sorted(stat.items()))))
+
+
+def keys_summary(path):
+    """what the decoded fields of a run look like (emu/ctx.py --keys)"""
+    import collections
+    rows = []
+    for l in open(path, encoding="utf-8", errors="replace"):
+        if l.startswith("#") or not l.strip():
+            continue
+        p = l.rstrip("\n").split("\t")
+        rows.append((int(p[0]), int(p[1].replace("E+0x", ""), 16), int(p[2]), int(p[3].replace("x", "")), int(p[4], 16), int(p[5], 16), int(p[6], 16)))
+    print("== %s: %d decoded fields" % (path, len(rows)))
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[r[2]].append(r)
+    for w in sorted(by):
+        v = [r[6] for r in by[w]]
+        c = collections.Counter()
+        for x in v:
+            if w <= 2:
+                if x == 0:
+                    c["zero"] += 1
+                elif x % 8 == 0 and x < 0x2000:
+                    c["multiple of 8 below 0x2000 (an offset in the frame)"] += 1
+                elif x < 0x100:
+                    c["below 0x100"] += 1
+                else:
+                    c["other"] += 1
+            elif w == 4:
+                if x == 0:
+                    c["zero"] += 1
+                elif x >= 0xff000000:
+                    c["negative (>= 0xff000000)"] += 1
+                elif x < 0x10000:
+                    c["below 0x10000"] += 1
+                else:
+                    c["0x10000 .. 0xfeffffff"] += 1
+            else:
+                if 0x2451000 <= x < 0x3820000:
+                    c["a pointer into the code image (the stream, a handler)"] += 1
+                elif x >= (1 << 63):
+                    c["negative"] += 1
+                else:
+                    c["other"] += 1
+        print("   %d byte(s): %d fields: %s" % (w, len(v), ", ".join("%s %d" % kv for kv in c.most_common())))
+        top = collections.Counter(v).most_common(6)
+        print("      most frequent values: %s" % ", ".join("%#x x%d" % kv for kv in top))
+    kregs = collections.Counter(r[3] for r in rows)
+    print("   key registers: %s" % ", ".join("x%d %d" % kv for kv in kregs.most_common(8)))
+
+
 def tsv(path, out):
     rows = load(path)
     with open(out, "w") as f:
@@ -275,6 +412,14 @@ def main():
     li.add_argument("--count", type=int, default=40)
     di = sub.add_parser("dispatch")
     di.add_argument("files", nargs="+")
+    ke = sub.add_parser("keys")
+    ke.add_argument("files", nargs="+")
+    de = sub.add_parser("decode")
+    de.add_argument("reads")
+    de.add_argument("regs")
+    de.add_argument("--image", default=None)
+    de.add_argument("--from", dest="start", type=int, default=0)
+    de.add_argument("--count", type=int, default=0)
     t = sub.add_parser("tsv")
     t.add_argument("file")
     t.add_argument("out")
@@ -291,6 +436,11 @@ def main():
     elif a.cmd == "dispatch":
         for f in a.files:
             dispatch(f)
+    elif a.cmd == "keys":
+        for f in a.files:
+            keys_summary(f)
+    elif a.cmd == "decode":
+        print_decode(a.reads, a.regs, a.start, a.count, a.image)
     elif a.cmd == "tsv":
         tsv(a.file, a.out)
 
