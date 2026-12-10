@@ -79,7 +79,10 @@ jobs:
             f="work/out/runs/$n/lab-"*"-install.taint"
             cp work/out/runs/$n/*.taint "work/out/$n.taint"
             python3 engine-analysis/vmtrace.py dispatch "work/out/$n.taint" > "work/out/$n.dispatch.txt"
+            cp work/out/runs/$n/*.keys "work/out/$n.keys"
           done
+          python3 engine-analysis/vmtrace.py keys work/out/base.keys work/out/auth.keys work/out/authproc.keys > work/out/keys-summary.txt
+          cat work/out/keys-summary.txt
           cat work/out/base.dispatch.txt
           wc -l work/out/*.lift.txt
           rm -f work/out/runs/*/*.bin work/out/runs/*/*.idx
