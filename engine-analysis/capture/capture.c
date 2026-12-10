@@ -344,7 +344,7 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
 /* the Java memory: what ART owns that can be read and is not code; only pages that are in memory are written */
 static int capIsJava(const struct MapLine *m) {
     size_t n = strlen(m->name);
-    if (m->perms[0] != 'r' || m->perms[3] == 'x') return 0;
+    if (m->perms[0] != 'r' || m->perms[2] == 'x') return 0;      /* rwxps: the third letter says whether it is code */
     if (strstr(m->name, "dalvik")) return 1;
     return n > 4 && strcmp(m->name + n - 4, ".art") == 0;
 }
@@ -602,12 +602,14 @@ static void *captureThread(void *unused) {
     capThunkWritable(0);
     capArmAll(maps, &n, &hooked, lo);                      /* the natives first: the sign-in must not slip by */
     logf("capture: armed; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
-    for (tries = 0; ; tries++) {                           /* every 50 ms for a minute, then every second: code that
-                                                              comes late, or a branch the engine wrote over */
+    for (tries = 0; tries < 1200 + 300; tries++) {         /* every 50 ms for a minute, then every second for five: code
+                                                              that comes late, or a branch the engine wrote over */
         if (tries == 1200) logf("capture: still watching; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
         usleep(tries < 1200 ? 50000 : 1000000);
         capArmAll(maps, &n, &hooked, lo);
     }
+    logf("capture: done watching; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
+    free(maps);
     return NULL;
 }
 

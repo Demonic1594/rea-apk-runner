@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +19,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 #include <elf.h>
 
@@ -29,7 +33,8 @@
 #define CAPTURE_DIR gDir                     /* the tests say where the capture writes */
 static char gDir[700];
 static int gFailed = 0;
-static void logf(const char *fmt, ...) {
+static uintptr_t gCapHookAddr = 0;          /* what minihook.c has: where it patched the engine's openat wrapper (nothing here) */
+static void testlogf(const char *fmt, ...) {
     va_list ap;
     fputs("       log: ", stdout);
     va_start(ap, fmt);
@@ -37,11 +42,13 @@ static void logf(const char *fmt, ...) {
     va_end(ap);
     putc('\n', stdout);
 }
+#define logf testlogf
 #include "../capture.c"
 
 static unsigned long gPage = 0x1000;
 #define BASE 0x700000000000UL
-static unsigned long gEnd = 0, gVal[CAP_N];
+static unsigned long gEnd = 0;
+static unsigned long long gVal[CAP_N];
 static struct MapLine gMaps[CAP_MAPS_MAX], gMaps2[CAP_MAPS_MAX];
 static Elf64_Phdr *gPh;
 static int gPhnum;
