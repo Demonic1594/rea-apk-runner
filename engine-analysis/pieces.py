@@ -134,9 +134,15 @@ def transfer(C, live):
 CALL = __import__("re").compile(r"\s+E\+([0-9a-f]+)\s+call (.*)$")
 
 
-def flatten(lines, starts):
+def flatten(T, lines, starts):
     """drop the `bl` instructions the flattening of the handler's code uses as jumps to its next block; a call
     anywhere else is a call and stays (the lines carry the address of their instruction)"""
+    import re
+    blk, k = {}, 0                         # instruction address -> the number of its block in the run
+    for e in T:
+        if k + 1 < len(starts) and e.pc == starts[k + 1]:
+            k += 1
+        blk[e.pc] = k
     out = []
     for l in lines:
         m = CALL.match(l)
@@ -144,9 +150,9 @@ def flatten(lines, starts):
             out.append(l)
             continue
         a = int(m.group(1), 16)
-        mt = __import__("re").search(r"E\+0x([0-9a-f]+)", m.group(2))
-        k = max([i for i, st in enumerate(starts) if st <= a] or [0])
-        if mt and k + 1 < len(starts) and starts[k + 1] == int(mt.group(1), 16):
+        mt = re.search(r"E\+0x([0-9a-f]+)", m.group(2))
+        k = blk.get(a)
+        if mt and k is not None and k + 1 < len(starts) and starts[k + 1] == int(mt.group(1), 16):
             continue                                   # the next block of the piece: a jump
         out.append("   call E+0x%s" % mt.group(1) if mt else l)
     return out
@@ -172,7 +178,7 @@ def reduce(T, a, decoded, base, hide=0, starts=()):
         if decoded:
             l = l.replace("#0x%x" % decoded, "field").replace("+0x%x]" % decoded, "+field]")
         lines.append(l)
-    return flatten(lines, starts), stats
+    return flatten(T, lines, starts), stats
 
 
 def leaves(T, use, live_at_end):

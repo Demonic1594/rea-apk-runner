@@ -129,7 +129,10 @@ def main(argv):
     order = list(chains)
     index = {h: k for k, h in enumerate(order)}
     out.write("# %d fetches, %d handlers (%d lifted), %d blocks\n" % (n, len(set(path)), sum(1 for h in set(path) if h in T), len(order)))
-    varying = sum(1 for h in set(path) if len({d for p, d in zip(path, dec) if p == h}) > 1)
+    seen = collections.defaultdict(set)
+    for p, d in zip(path, dec):
+        seen[p].add(d)
+    varying = sum(1 for v in seen.values() if len(v) > 1)
     out.write("# handlers whose field varies: %d of %d\n" % (varying, len(set(path))))
     for k, h in enumerate(order[:nblocks]):
         s, ln = chains[h]
