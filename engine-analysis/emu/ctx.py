@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""Follow the engine's decision after the capability copy, from a state saved on the device.
+
+The lab command "snapctx" makes the next "install" call save, when the engine reads the status byte at
+engine+0x243f568 (E+0x25d20a8, the last access of the install path a watch sees): the registers
+(lab-<pid>-<n>-install.ctx.json), the stack around sp, and the engine's data. This maps the engine's code from
+the dumps at the device's base, overlays what was saved, sets the registers and runs - the 96-byte copy of
+the capability sits on the stack, and every read of the stack above sp, with the instruction that made it, is
+listed; the blocks that run are written to a trace file.
+
+A state can also come from the capture build (mini/capture.c): cap-<pid>-<n>-<name>.ctx.json with the
+registers at the entry of a licence native, the thread's whole stack, the engine's writable data, and the Java
+memory in many pieces (-heapNNN), which are mapped a window at a time when first touched. The engine's code
+image then is capture-out/engine (as dump-b4) and --profile 1.9.2 names the constants of that engine.
+
+Usage: ctx.py STEM [options]      STEM = the prefix of the saved files (lab-<pid>-<n>-install, cap-<pid>-<n>-<name>)
+"""
+import argparse
+import re
+import glob
+import json
+import os
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import emu
+from unicorn import (UC_HOOK_BLOCK, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_HOOK_MEM_FETCH_UNMAPPED, UC_HOOK_MEM_UNMAPPED, UcError,
+                     UC_MEM_READ_UNMAPPED, UC_MEM_WRITE_UNMAPPED, UC_MEM_FETCH_UNMAPPED)
+ACCESS = {UC_MEM_READ_UNMAPPED: "read", UC_MEM_WRITE_UNMAPPED: "write", UC_MEM_FETCH_UNMAPPED: "fetch", 16: "read", 17: "write", 18: "fetch", 19: "access"}
+from unicorn import arm64_const as A
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+
+
+def log(*a):
+    print(*a, file=sys.stderr)
+
+
+class Opts:
+    pass
+
+
+def set_javavm(e, base, P, mapsfile):
+    """the slot where JNI_OnLoad kept the JavaVM* (1.9.1: known; later: a word of the engine's data that points into
+    the writable memory of libart.so) now holds this emulator's JavaVM"""
+    ranges = []
+    for l in open(mapsfile):
+        m = re.match(r"([0-9a-f]+)-([0-9a-f]+) (\S+) \S+ \S+ \S+\s*(.*)", l)
+        if m and "libart.so" in m.group(4) and "w" in m.group(3):
+            ranges.append((int(m.group(1), 16), int(m.group(2), 16)))
+    found = []
+    for lo, hi in P["data"]:
+        a = base + lo
+        while a < base + hi:
+            n = min(base + hi - a, 0x40000) & ~7
+            try:
+                words = struct.unpack("<%dQ" % (n // 8), e.rd(a, n))
+            except Exception:
+                a += 0x40000
+                continue
+            for i, w in enumerate(words):
+                if any(r0 <= w < r1 for r0, r1 in ranges):
+                    found.append((a - base + 8 * i, w))
+            a += n
+    log("ctx: the engine's data points into libart.so from %d word(s): %s" % (len(found), " ".join("E+0x%x=0x%x" % f for f in found[:12])))
+    for off, w in found:
+        e.w64(base + off, emu.VM)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dumps", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--max-instructions", type=int, default=20000000)
+    ap.add_argument("--trace", default=None, help="write the blocks that run, disassembled, to this file")
+    ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--fake-heap", action="store_true", help="map memory that is not in the saved pieces with zeros when it is first touched")
+    ap.add_argument("--apk", default="/storage/emulated/0/KawaiiDebug/base-original.apk")
+    ap.add_argument("--cert", default="kawaii")
+    ap.add_argument("--clock", type=int, default=1796704000)
+    ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
+    ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
+    ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--brief", action="store_true", help="one line at the end: the outcome of the run as key=value pairs")
+    ap.add_argument("--no-io", action="store_true", help="no trace, data, imports or reads files")
+    ap.add_argument("--allreads", action="store_true", help="the reads file lists the thread's stack too")
+    ap.add_argument("--slice", default=None, help="with --taint: per fetch, the instructions of its handler that touch field-derived data or decide where to go, to this file")
+    ap.add_argument("--live", default=None, help="record every instruction the engine executes with its register values and memory accesses, to this file (for engine-analysis/lively.py)")
+    ap.add_argument("--addr-taint", action="store_true", help="with --taint: a value loaded through an address a field gave counts as field-derived, so the operation made with a slot's content shows in the slice")
+    ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
+    ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
+    ap.add_argument("--regs", default=None, help="write the registers (x0..x30, sp) as they are at every fetch of the program stream to this file")
+    ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
+    ap.add_argument("--arg", action="append", default=[], help="with --call: REG=VALUE (hex): x1=1234")
+    ap.add_argument("--java", action="append", default=[], help="with --call: REG=bytes:FILE or REG=string:FILE or REG=class - a Java object of this emulator in that register")
+    ap.add_argument("--entry", action="store_true", help="start at the native's first instruction with the state of STEM.entry.json (x0 = this emulator's JNIEnv)")
+    ap.add_argument("--profile", default="1.9.1", choices=("1.9.1", "1.9.2"), help="the engine version whose constants are used (default 1.9.1)")
+    ap.add_argument("--eager-heap", action="store_true", help="map and fill every saved piece at once, the Java memory too (default: a window at a time, when touched)")
+    ap.add_argument("--maps", default=None, help="the /proc/self/maps of the capture (maps.txt): where libart.so is, to find the engine's JavaVM slot")
+    ap.add_argument("--keep-args", action="store_true", help="with --call: x1 .. x7 stay as they were saved (the real objects), not zeroed")
+    ap.add_argument("--fetchlog", default=None, help="log every field the engine's machine fetches with its decoded value, to this file (light: needs --handlers)")
+    ap.add_argument("--fetch-first", type=int, default=0, help="with --fetchlog: the first fetch to follow (counting from 0)")
+    ap.add_argument("--fetch-last", type=int, default=(1 << 62), help="with --fetchlog: the last fetch to follow")
+    ap.add_argument("--files", action="append", default=[], help="ENDS=PATH: the mappings whose name ends with ENDS (the phone's maps) are read from this file (a library's code, the application's APK)")
+    ap.add_argument("--boot-epoch", type=float, default=None, help="the wall-clock time at which the phone booted: what the monotonic and boottime clocks count from (default: from the capture)")
+    ap.add_argument("--sdk", type=int, default=None, help="what Build.VERSION.SDK_INT answers when the native asks Java (default: the emulator's 37)")
+    ap.add_argument("--uid", type=int, default=None, help="the application's uid that applicationInfo.uid answers (default: the emulator's)")
+    ap.add_argument("--android-id", default=None, help="what Settings.Secure.getString(resolver, \"android_id\") answers when the native asks Java")
+    ap.add_argument("--java-calls", action="store_true", help="the native's calls into Java are answered for the objects of the capture instead of ending the run (the calls are listed in STEM.jni.txt)")
+    ap.add_argument("--real-env", action="store_true", help="with --call: x0 stays the JNIEnv of the phone (its memory is saved; only its table of functions is this emulator's)")
+    ap.add_argument("--real-lr", action="store_true", help="with --call: the native returns to where it returned on the phone (a trap is put there), not to an address on the stack")
+    ap.add_argument("stem")
+    o = ap.parse_args()
+    ctx = json.load(open(o.stem + ".ctx.json"))
+    base = int(ctx["base"], 16)
+    emu.BASE = base                                    # the engine sits where it sat on the device
+    captured = "native" in ctx                         # a state of the capture build
+    if captured:                                       # its registers: pc, sp and nzcv are outside "regs", the clock is the time of the capture
+        for k in ("pc", "sp"):
+            ctx["regs"].setdefault(k, ctx[k])
+        ctx["regs"].setdefault("nzcv", ctx.get("nzcv", "0"))
+        if o.clock == ap.get_default("clock"):
+            o.clock = int(float(ctx["time"]))
+    if o.profile != "1.9.1" or captured:
+        emu.use_profile(o.profile)
+        emu.OLD["b4"] = base                           # the image came from this very run: its pointers are at this base
+        extent = emu.image_extent(o.dumps)
+        if extent:
+            emu.ENGINE_SIZE = max(extent, emu.P["size"])
+    P = emu.P
+    t = Opts()
+    t.sdk, t.uid, t.android_id = o.sdk, o.uid, o.android_id
+    t.maps = o.maps                                     # the phone's maps: the loaded modules as they were
+    t.pid, t.tid = ctx.get("pid"), ctx.get("tid")       # the process and the thread of the capture
+    t.clock_f = float(ctx.get("time", o.clock))                 # the capture's time, to the fraction of a second
+    t.boot_epoch = o.boot_epoch if o.boot_epoch is not None else ctx.get("boot_epoch")     # None when neither says it: the wall clock is answered for every clock
+    t.dumps = o.dumps; t.cert = o.cert; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
+    t.real_objects = o.real_env or o.java_calls
+    t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
+    e = emu.Emu(t)
+    result = {}
+    if captured and P["javavm"] is None and o.maps:
+        set_javavm(e, base, P, o.maps)
+    # what was saved: stack, data pieces
+    pieces = []
+    for idx in sorted(glob.glob(o.stem + "-*.idx")):
+        kv = dict(t.split("=", 1) for l in open(idx).read().strip().splitlines() for t in l.split() if "=" in t)
+        a, n = int(kv["address"], 16), int(kv["size"], 16)
+        if "-heap" in idx and not o.eager_heap:
+            pieces.append((a, n, None, os.path.basename(idx)[:-4], idx[:-4] + ".bin"))
+            continue
+        data = open(idx[:-4] + ".bin", "rb").read()
+        if len(data) != n:
+            log("ctx: %s holds 0x%x byte(s), the index says 0x%x" % (os.path.basename(idx), len(data), n))
+        pieces.append((a, n, data, os.path.basename(idx)[:-4], idx[:-4] + ".bin"))
+    lazy = 0
+    eager = [(a, n) for a, n, data, name, binfile in pieces if data is not None]
+    overlay = []                                        # a full snapshot was taken after the stack and the data pieces were written:
+    for a, n, data, name, binfile in pieces:           # where the two cover the same memory, the snapshot is the later copy
+        if data is None and "-heap" in name and any(a < b + m and b < a + n for b, m in eager):
+            with open(binfile, "rb") as bf:
+                overlay.append((a, n, bf.read()))
+    for a, n, data, name, binfile in pieces:
+        if data is None:
+            e.lazy.append((a, a + n, binfile, 0))        # the saved memory: a window at a time, when touched
+            lazy += 1
+            continue
+        e.map(a, n)
+        e.wr(a, data[:n])
+    for spec in o.files:                                 # what the capture left out because it is a file's own bytes (code,
+        k, _, v = spec.partition("=")                     # the application's APK): the mapping is filled from the file
+        for l in open(o.maps):
+            m = re.match(r"([0-9a-f]+)-([0-9a-f]+) (\S+) ([0-9a-f]+) \S+ \S+\s*(.*)", l)
+            if m and m.group(5).strip().endswith(k) and not any(p[0] <= int(m.group(1), 16) < p[1] for p in e.zerorange):
+                e.lazy.append((int(m.group(1), 16), int(m.group(2), 16), v, int(m.group(4), 16)))
+    for a, n, data in overlay:                          # the thread's stack among it: what the later snapshot holds there wins
+        e.map(a, n)
+        e.wr(a, data[:n])
+    if overlay:
+        log("ctx: %d piece(s) of the full snapshot lie over the stack or the data pieces: the full snapshot's copy is used there (it was taken later)" % len(overlay))
+    e.lazy.sort()
+    for off, stub_ in getattr(e, "gotstubs", []):        # a capture holds the engine's slots as they were on the phone: the imports are answered here again
+        e.w64(base + off, stub_)
+    if os.path.exists(o.stem + "-heapmaps.txt"):          # the mappings the capture looked at: what it did not write was not in memory
+        for l in open(o.stem + "-heapmaps.txt"):
+            m = re.match(r"([0-9a-f]+)-([0-9a-f]+)\s+\S+\s*(.*)", l)
+            if m:
+                e.zerorange.append((int(m.group(1), 16), int(m.group(2), 16)))
+        e.zerorange.sort()
+    if o.entry:
+        ent = json.load(open(o.stem + ".entry.json"))
+        ctx["regs"] = dict(ent["regs"])
+        ctx["regs"]["pc"] = ent["pc"]
+        ctx["at"] = "the native's entry E+0x%x" % (int(ent["pc"], 16) - base)
+        for idx in sorted(glob.glob(o.stem + "-estack.idx") + glob.glob(o.stem + "-tls.idx") + glob.glob(o.stem + "-hstack.idx")):
+            kv = dict(t.split("=", 1) for l in open(idx).read().strip().splitlines() for t in l.split() if "=" in t)
+            a, n = int(kv["address"], 16), int(kv["size"], 16)
+            data_ = open(idx[:-4] + ".bin", "rb").read()
+            e.map(a, n)
+            e.wr(a, data_[:n])
+            pieces.append((a, n, data_, os.path.basename(idx)[:-4].rsplit("-", 1)[-1]))
+    for pk in o.poke:                                         # after the pieces: they hold the memory as it was captured
+        k, v = pk.split("=")
+        e.wr(base + int(k, 16), bytes.fromhex(v if len(v) % 2 == 0 else "0" + v))
+    if o.call:
+        ctx["regs"]["pc"] = "%#x" % (base + int(o.call, 16))
+        ctx["at"] = "a call to E+0x%x" % int(o.call, 16)
+    sp = int(ctx["regs"]["sp"], 16)
+    lo, hi = sp - 0x400000, sp + 0x400000
+    try:
+        e.uc.mem_map(lo & ~0xfff, (hi & ~0xfff) - (lo & ~0xfff))   # the rest of the thread's stack: room to push and pop
+    except UcError:
+        for a in range(lo & ~0xfff, hi, 0x10000):
+            e.map(a, 0x10000)
+    for k in range(31):
+        if "x%d" % k in ctx["regs"]:
+            e.setreg(k, int(ctx["regs"]["x%d" % k], 16))
+    if "x30" in ctx["regs"]:
+        e.setreg(30, int(ctx["regs"]["x30"], 16))
+    if ctx.get("tpidr_el0") and not o.call:            # the thread register of the thread that entered the native
+        e.uc.reg_write(A.UC_ARM64_REG_TPIDR_EL0, int(ctx["tpidr_el0"], 16))
+    if o.entry or o.call:
+        e.setreg(0, e.env)                                   # the JNIEnv of this emulator: its functions are answered here
+        if o.real_env and ctx.get("tpidr_el0"):               # the thread's own registers as they were on the phone: its TLS block (the stack
+            e.uc.reg_write(A.UC_ARM64_REG_TPIDR_EL0, int(ctx["tpidr_el0"], 16))   # guard among it) and x18 are in the saved stack
+            e.setreg(18, int(ctx["regs"]["x18"], 16))
+        elif o.entry and ent.get("x18"):
+            e.setreg(18, int(ent["x18"], 16))                # the thread's TLS block as it was on the device
+        else:
+            e.setreg(18, emu.TLS)
+        result_entry_lr = e.reg(30)
+    if o.call and not o.keep_args:
+        for r in (1, 2, 3, 4, 5, 6, 7):                      # a clean set of arguments
+            e.setreg(r, 0)
+        if o.real_env and "x0" in ctx["regs"]:           # the JNIEnv as it was on the phone: its object is in the saved memory, its table is answered here
+            x0_ = int(ctx["regs"]["x0"], 16)
+            e.ensure(x0_)
+            e.w64(x0_ & 0x0000FFFFFFFFFFFF, e.envtable)
+            e.setreg(0, x0_)
+        for a_ in o.arg:
+            r_, v_ = a_.split("=")
+            e.setreg(int(r_[1:], 16) if r_[1:].isdigit() else int(r_[1:]), int(v_, 16))
+        result_entry_lr = e.reg(30) if o.real_lr else sp + 0x300000     # where the call returns to: as on the phone, or an address in the mapped part of the stack
+        e.setreg(30, result_entry_lr)
+        for j_ in o.java:                                  # Java arguments: byte arrays and strings of this emulator
+            r_, rest = j_.split("=", 1)
+            kind, _, val = rest.partition(":")
+            if kind == "bytes":
+                e.setreg(int(r_[1:]), e.jbytes(open(val, "rb").read()))
+            elif kind == "string":
+                e.setreg(int(r_[1:]), e.jstring(open(val, "rb").read()))
+            elif kind == "class":
+                e.setreg(int(r_[1:]), e.jnew(("class", val)))
+            else:
+                raise SystemExit("--java: %s is not bytes, string or class" % kind)
+    e.uc.reg_write(emu.SP, sp)
+    try:
+        e.uc.reg_write(A.UC_ARM64_REG_NZCV, int(ctx["regs"].get("nzcv", "0"), 16))
+    except Exception as ex:
+        log("ctx: NZCV not set: %s" % ex)
+    pc = int(ctx["regs"]["pc"], 16)
+    if o.entry or o.call:
+        def on_return(uc, address, size, ud):
+            if address == result_entry_lr:
+                e.stopped = "returned to the caller: x0 = 0x%x" % e.reg(0)
+                uc.emu_stop()
+        try:
+            e.uc.mem_map(result_entry_lr & ~0xfff, 0x1000)
+            e.uc.hook_add(emu.UC_HOOK_CODE, on_return, begin=result_entry_lr, end=result_entry_lr)
+        except UcError:
+            pass
+    if not o.quiet:
+        log("ctx: pid %s, engine at 0x%x, starting at %s (sp 0x%x); %d piece(s) saved%s" % (
+            ctx["pid"], base, ctx["at"], sp, len(pieces), (" (%d of the Java memory, on demand)" % lazy) if lazy else ""))
+        log("ctx: the 96 bytes copied to the stack are looked for below (non-zero words above sp):")
+        for i in range(0, 0x1000, 8):
+            v = e.u64(sp + i)
+            if v:
+                log("ctx:   [sp%+#6x] %016x" % (i, v))
+    md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+    state = {"n": 0, "reads": [], "blocks": [], "out": open(o.trace, "w") if o.trace else None, "last": 0}
+    if o.no_io:
+        sys.stderr = open(os.devnull, "w")
+
+    def text(a, n=4):
+        out = []
+        w = e.rd(a, 4 * n)
+        for ins in md.disasm(w, a - base):
+            out.append("%s %s" % (ins.mnemonic, ins.op_str))
+        return " | ".join(out) if out else "(junk)"
+
+    stubs = {}
+    for st in o.stub:
+        k, v = st.split("=")
+        stubs[int(k, 16)] = int(v, 16)
+
+    def on_stub(uc, address, size, ud):
+        if address in stubs:
+            log("ctx: the call to 0x%x is not run: returns 0x%x (x0-x7 were %s)" % (address, stubs[address], " ".join("0x%x" % e.reg(i) for i in range(8))))
+            e.setreg(0, stubs[address])
+            uc.reg_write(A.UC_ARM64_REG_PC, uc.reg_read(A.UC_ARM64_REG_LR))
+    for a_ in stubs:
+        try:
+            e.uc.mem_map(a_ & ~0xfff, 0x1000)
+        except UcError:
+            pass
+        e.uc.hook_add(emu.UC_HOOK_CODE, on_stub, begin=a_, end=a_)
+
+    def on_block(uc, address, size, ud):
+        state["n"] += 1
+        if state["out"] is not None and base <= address < base + emu.ENGINE_SIZE:
+            state["out"].write("E+0x%07x [%d]  %s\n" % (address - base, size, text(address, min(size // 4, 12))))
+        if o.stop_after and state["n"] * 8 > o.stop_after:
+            e.stopped = "stopped after about %d blocks" % state["n"]
+            uc.emu_stop()
+
+    def on_read(uc, access, address, size, value, ud):
+        if o.no_io:
+            return
+        p = uc.reg_read(A.UC_ARM64_REG_PC)
+        if base <= p < base + emu.ENGINE_SIZE:
+            val = int.from_bytes(e.rd(address, size), "little")
+            state["reads"].append((p - base, address - sp, size, val))
+            log("ctx: read above sp: E+0x%07x  %-44s  [sp%+#7x] %d byte(s) = 0x%x" % (p - base, text(p), address - sp, size, val))
+
+    e.uc.hook_add(UC_HOOK_BLOCK, on_block)
+    fetchlog = None
+    if o.fetchlog:
+        import fetchlog as fetchlogmod
+        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last)
+        fetchlog.install()
+    if o.taint:
+        import taint as taintmod
+        taintmod.arm64(A)
+        tmd = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+        tmd.detail = True
+        taint_file = open(o.taint, "w")
+        taint_file.write(taintmod.header())
+        keys_file = open(o.keys, "w") if o.keys else None
+        if keys_file:
+            keys_file.write("# fetch  handler  size  key_register  key_before_fold  key_after_fold  decoded  next_instruction\n")
+        slice_file = open(o.slice, "w") if o.slice else None
+        tracker = taintmod.Taint(tmd, base, taint_file, base + P["vmcode"][0], base + P["vmcode"][1], keys_file, slice_file, o.addr_taint)
+        e.uc.hook_add(emu.UC_HOOK_CODE, tracker.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
+        e.uc.hook_add(UC_HOOK_MEM_READ, tracker.on_read, begin=0, end=0xffffffffffffffff)
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, tracker.on_write, begin=0, end=0xffffffffffffffff)
+    live = None
+    if o.live:
+        import taint as taintmod
+        import lively
+        taintmod.arm64(A)
+        lively.bind(A)
+        lmd = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+        lmd.detail = True
+        live = lively.Live(lmd, base, open(o.live, "w"), base + P["vmcode"][0], base + P["vmcode"][1])
+        e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
+        e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff)
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)
+    # what the engine reads in its own data (outside the code), and every call through its table of imports
+    data = open(os.devnull, "w") if o.no_io else open(o.stem + ".data.txt", "w")
+
+    def on_data_read(uc, access, address, size, value, ud):
+        p = uc.reg_read(A.UC_ARM64_REG_PC)
+        if base <= p < base + emu.ENGINE_SIZE and not (base + P["code"][0] <= p < base + P["code"][1]):
+            return
+        val = int.from_bytes(e.rd(address, size), "little")
+        data.write("E+0x%07x  %-50s  [E+0x%x] %d = 0x%x\n" % (p - base, text(p), address - base, size, val))
+
+    def on_data_write(uc, access, address, size, value, ud):
+        p = uc.reg_read(A.UC_ARM64_REG_PC)
+        data.write("E+0x%07x  %-50s  [E+0x%x] %d <= 0x%x (write)\n" % (p - base, text(p), address - base, size, value & 0xffffffffffffffff))
+
+    for lo_, hi_ in P["data"]:
+        e.uc.hook_add(UC_HOOK_MEM_READ, on_data_read, begin=base + lo_, end=base + hi_ - 1)
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, on_data_write, begin=base + lo_, end=base + hi_ - 1)
+    imports = open(os.devnull, "w") if o.no_io else open(o.stem + ".imports.txt", "w")
+
+    def on_import_log(uc, address, size, ud):
+        imports.write("%s(%s)\n" % (e.imports.get(address, hex(address)), ", ".join("0x%x" % e.reg(i) for i in range(6))))
+
+    e.uc.hook_add(emu.UC_HOOK_CODE, on_import_log, begin=emu.IMPORTS, end=emu.IMPORTS + 0xffff)
+    e.uc.hook_add(UC_HOOK_MEM_READ, on_read, begin=sp, end=sp + 0x7fff)
+    # every other read: literals in the code, tables, other memory (not the thread's stack)
+    others = open(os.devnull, "w") if o.no_io else open(o.stem + ".reads.txt", "w")
+    regs = open(o.regs, "w") if o.regs else None
+
+    def on_other_read(uc, access, address, size, value, ud):
+        if o.no_io:
+            return
+        p = uc.reg_read(A.UC_ARM64_REG_PC)
+        if sp - 0x400000 <= address < sp + 0x400000 and not o.allreads:
+            return
+        try:
+            val = int.from_bytes(e.rd(address, size), "little")
+        except Exception:
+            val = -1
+        others.write("E+0x%07x  %-56s  [0x%x%s] %d = 0x%x\n" % (p - base, text(p), address, (" (E+0x%x)" % (address - base)) if base <= address < base + emu.ENGINE_SIZE else "", size, val))
+        if regs is not None and base + P["vmcode"][0] <= address < base + P["vmcode"][1]:      # a fetch of the program stream
+            state["nf"] = state.get("nf", 0) + 1
+            regs.write("%d E+0x%x %s\n" % (state["nf"] - 1, p - base, " ".join("%x" % uc.reg_read(r) for r in emu.REGS + [emu.SP])))
+
+    e.uc.hook_add(UC_HOOK_MEM_READ, on_other_read, begin=0, end=0xffffffffffffffff)
+    # the engine's calls into Java end the run: the first one is reported
+    real_on_jni = e.on_jni
+
+    if not o.java_calls:                       # the engine's calls into Java end the run: the first one is reported
+        def on_jni(uc, address, size, ud):
+            i = (address - emu.JNI) // 8
+            log("ctx: the engine calls into Java: %s" % emu.JNI_NAMES.get(i, i))
+            e.stopped = "calls into Java: %s" % emu.JNI_NAMES.get(i, i)
+            uc.emu_stop()
+
+        e.uc.hook_add(emu.UC_HOOK_CODE, on_jni, begin=emu.JNI, end=emu.JNI + 0xfff)
+
+    def on_memcpy(uc, address, size, ud):
+        state["copy"] = (e.reg(0), e.reg(1))
+        log("ctx: the copy of the capability: from E+0x%x to 0x%x (sp %s), 96 bytes" % (e.reg(0) - base, e.reg(1), ("+%#x" % (e.reg(1) - sp)) if e.reg(1) >= sp else ("- %#x" % (sp - e.reg(1)))))
+
+    if P["memcpy"]:
+        e.uc.hook_add(emu.UC_HOOK_CODE, on_memcpy, begin=base + P["memcpy"], end=base + P["memcpy"])
+    # reads of the copy after it was made
+    def on_copy_read(uc, access, address, size, value, ud):
+        if o.no_io:
+            return
+        if "copy" in state:
+            p = uc.reg_read(A.UC_ARM64_REG_PC)
+            log("ctx: READ OF THE COPY: E+0x%07x  %-60s  [copy%+#x] %d byte(s) = 0x%x" % (p - base, text(p), address - state["copy"][1], size, int.from_bytes(e.rd(address, size), "little")))
+
+    e.uc.hook_add(UC_HOOK_MEM_READ, on_copy_read, begin=0, end=0xffffffffffffffff)
+    # pointers with a tag in the top byte (Java objects): the processor ignores it, the emulator does not - the page is mapped again without the tag
+    def any_mapped(plain):
+        for lo_, hi_, prot in e.uc.mem_regions():
+            if lo_ <= plain < hi_:
+                return True
+        return False
+
+    e.explain = lambda *a, **k: None                      # the emulator's explanation reads engine memory around pc: not for code outside the engine
+
+    def on_unmapped(uc, access, address, size, value, ud):
+        plain = address & 0x0000ffffffffffff
+        state["unmapped"] = (access, address, size, value, uc.reg_read(A.UC_ARM64_REG_PC))
+        if plain != address and any_mapped(plain):
+            pg = plain & ~0xfff
+            data = e.rd(pg, 0x1000)
+            a2 = address & ~0xfff
+            try:
+                e.uc.mem_map(a2, 0x1000)
+                e.wr(a2, data)
+                log("ctx: a tagged access at 0x%x: the page without the tag is mapped under the tagged address too" % address)
+                return True
+            except UcError:
+                return False
+        return False
+
+    e.uc.hook_add(UC_HOOK_MEM_UNMAPPED, on_unmapped, begin=0, end=0xffffffffffffffff)
+    e.stopped = None
+    t0 = time.time()
+    try:
+        e.uc.emu_start(pc, 0, timeout=3600 * 1000000, count=o.max_instructions)
+    except UcError as ex:
+        e.stopped = e.stopped or ("error %s at E+0x%x" % (ex, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
+    if e.stopped is None:
+        e.stopped = "instruction limit" if e.icount >= o.max_instructions else "stopped at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
+    log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, state["n"], time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
+    if o.taint:
+        taint_file.write(tracker.trailer())
+        taint_file.close()
+    if live:
+        live.finish(e.uc)
+    if o.keys:
+        keys_file.close()
+    if o.slice:
+        slice_file.write(tracker.slice_head + "".join(tracker.slice_cur))
+        slice_file.close()
+    result["stopped"] = e.stopped
+    result["blocks"] = state["n"]
+    result["message"] = None
+    try:
+        heap = e.rd(emu.HEAP, 0x4000)
+        best = b""
+        for mm in re.finditer(rb"[ -~]{12,}", heap):
+            if len(mm.group(0)) > len(best):
+                best = mm.group(0)
+        if best:
+            result["message"] = best.decode("latin1")
+    except Exception as ex:
+        result["message"] = "heap unreadable: %s" % ex
+    if "unmapped" in state:
+        result["unmapped"] = state["unmapped"][1]
+    if o.brief:
+        print("RESULT " + " ".join("%s=%s" % (k, (str(v).replace(" ", "_") if v is not None else "none")) for k, v in result.items()))
+    if "unmapped" in state and (e.stopped or "").startswith("error"):
+        access, address, size, value, pcul = state["unmapped"]
+        log("ctx: unmapped %s at 0x%x (size %d, value 0x%x) from 0x%x" % (ACCESS.get(access, str(access)), address, size, value & 0xffffffffffffffff, pcul))
+    log("ctx: registers: " + " ".join("x%d=0x%x" % (i, e.reg(i)) for i in range(0, 31)))
+    try:
+        x1 = e.reg(1)
+        log("ctx: memory at x1 (0x%x), 8 words: %s" % (x1, " ".join(e.rd((x1 & 0xffffffffffffffff) + 8 * k, 8).hex() for k in range(8))))
+    except Exception as ex:
+        log("ctx: x1 not readable: %s" % ex)
+    if fetchlog:
+        fetchlog.finish()
+        log("ctx: %d fetch(es), %d decoded, %d not followed; %d other load(s) in the machine's region" % (fetchlog.n, fetchlog.written, fetchlog.bad, fetchlog.other))
+    if e.jnicalls:
+        with open(o.stem + ".jni.txt", "w") as jf:
+            for nm, ar, lrr in e.jnicalls:
+                jf.write("%s(%s) from E+0x%x\n" % (nm, ", ".join("0x%x" % v for v in ar), lrr - base))
+        log("ctx: %d call(s) into Java, listed in %s.jni.txt; the last: %s" % (len(e.jnicalls), os.path.basename(o.stem), e.jnicalls[-1][0]))
+    if e.zerorange:
+        log("ctx: %d mapping(s) of the capture's list; %d page(s) that were not in memory were touched with zeros" % (len(e.zerorange), len(e.faked)))
+    if e.lazyloaded:                                        # which saved pieces were needed: the ones to take along
+        need = []
+        for w in e.lazyloaded:
+            if w[2] not in need:
+                need.append(w[2])
+        log("ctx: %d window(s) of the saved memory were touched (%d MiB), from %d piece(s): %s%s" % (
+            len(e.lazyloaded), sum(w[1] for w in e.lazyloaded) >> 20, len(need), " ".join(need[:14]), " ..." if len(need) > 14 else ""))
+    if e.faked:
+        log("ctx: memory that was not saved, read with zeros (%d time(s)): %s" % (len(e.faked), " ".join("E+0x%x->0x%x" % (f[0], f[1]) for f in e.faked[:12])))
+    if state["out"]:
+        state["out"].close()
+    data.close()
+    imports.close()
+    others.close()
+    log("ctx: %d read(s) above sp; pc E+0x%x; the words above sp now (first 0x200): %s" % (
+        len(state["reads"]), e.uc.reg_read(A.UC_ARM64_REG_PC) - base, " ".join("%016x" % e.u64(sp + i) for i in range(0, 0x200, 8))))
+
+
+if __name__ == "__main__":
+    main()
