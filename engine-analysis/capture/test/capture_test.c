@@ -33,6 +33,8 @@
 #define INSN3 0xb100101fu
 #define INSN4 0x54ffff40u
 #define CAPTURE_DIR gDir                     /* the tests say where the capture writes */
+#define CAP_WATCH_QUICK 2                    /* and how long its watch lasts */
+#define CAP_WATCH_SLOW 1
 static char gDir[700];
 static int gFailed = 0;
 static uintptr_t gCapHookAddr = 0;          /* what minihook.c has: where it patched the engine's openat wrapper (nothing here) */
@@ -357,6 +359,31 @@ static int testImage(const char *path) {
     return 0;
 }
 
+/* 2b. the thread the phone starts, against the real maps of this process: the engine is found again, a new page of
+      records is made, the two natives that have code are caught once more */
+static int testThread(void) {
+    unsigned long old = gCapThunkPage, page;
+    uint32_t *w;
+    w = (uint32_t *) gCapEntry[2];                        /* as if nothing had been hooked yet */
+    page = gCapEntry[2] & ~(gPage - 1);
+    mprotect((void *) page, 2 * gPage, PROT_READ | PROT_WRITE | PROT_EXEC);
+    w[0] = 0xD2800B40u;
+    w = (uint32_t *) gCapEntry[1];
+    page = gCapEntry[1] & ~(gPage - 1);
+    mprotect((void *) page, 2 * gPage, PROT_READ | PROT_WRITE | PROT_EXEC);
+    w[0] = 0x14000002u;
+    __builtin___clear_cache((char *) gCapEntry[2], (char *) (gCapEntry[2] + 16));
+    __builtin___clear_cache((char *) gCapEntry[1], (char *) (gCapEntry[1] + 16));
+    gCapMaps = "/proc/self/maps";
+    captureThread(NULL);
+    check(gCapThunkPage != 0 && gCapThunkPage != old, "the thread found the engine in the real maps of this process and made a page of records next to it");
+    check(gCapBase == BASE && gCapEnd == gEnd, "it took the image at the load address, to the end of its last mapping");
+    check(*(uint32_t *) gCapEntry[2] == (0x14000000u | (uint32_t) ((((long) (gCapThunkPage + 256) - (long) gCapEntry[2]) >> 2) & 0x03FFFFFF))
+          && *(uint32_t *) gCapEntry[1] == (0x14000000u | (uint32_t) ((((long) (gCapThunkPage + 128) - (long) gCapEntry[1]) >> 2) & 0x03FFFFFF)),
+          "and caught the two natives that have code");
+    return 0;
+}
+
 /* 3. what may be moved into the record */
 static void testMovable(void) {
     static const uint32_t yes[] = {0xD503201Fu, 0xD503233Fu, 0xD503241Fu, 0xF94003E0u, 0xF90007E0u, 0xF81F0FE0u, 0xB90007E0u, 0x390007E0u, 0x790007E0u, 0xFD000FE0u,
@@ -510,9 +537,6 @@ static int testExecution(void) {
     int images = 0;
     char path[1100];
     FILE *f;
-    gCapMaps = "/proc/self/maps";
-    gCapBase = BASE;
-    gCapEnd = gEnd;
     r = fa();
     check(r == 0x5A, "called through the record and the stub, the plain native returns its own value");
     r = callChecking(fa);
@@ -613,6 +637,8 @@ int main(int argc, char **argv) {
     a = testImage(engine);
     if (a) gFailed++;
     testMovable();
+    a = testThread();
+    if (a) gFailed++;
 #ifdef __aarch64__
     a = testExecution();
     if (a) gFailed++;

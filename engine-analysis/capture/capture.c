@@ -27,6 +27,12 @@
 #define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the Java memory */
 #define CAP_HEAP_LIMIT (768UL * 1024 * 1024)         /* at most this much Java memory per dump */
 #define CAP_MAPS_MAX 24000                 /* a big process has some 7000 mappings; a thread's stack can come late in the list */
+#ifndef CAP_WATCH_QUICK                    /* how long the branches are looked after: every 50 ms this many times, ... */
+#define CAP_WATCH_QUICK 1200
+#endif
+#ifndef CAP_WATCH_SLOW                     /* ... then every second this many (the tests shorten both) */
+#define CAP_WATCH_SLOW 300
+#endif
 #define NOP_WORD 0xD503201Fu
 
 static const char *const CAP_NAMES[CAP_N] = {
@@ -613,9 +619,8 @@ static void *captureThread(void *unused) {
     capThunkWritable(0);
     capArmAll(maps, &n, &hooked, lo);                      /* the natives first: the sign-in must not slip by */
     logf("capture: armed; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
-    for (tries = 0; tries < 1200 + 300; tries++) {         /* every 50 ms for a minute, then every second for five: code
-                                                              that comes late, or a branch the engine wrote over */
-        if (tries == 1200) logf("capture: still watching; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
+    for (tries = 0; tries < CAP_WATCH_QUICK + CAP_WATCH_SLOW; tries++) {   /* code that comes late, or a branch the engine wrote over */
+        if (tries == CAP_WATCH_QUICK) logf("capture: still watching; %d of %d natives are caught", __builtin_popcount((unsigned) hooked), CAP_N);
         usleep(tries < 1200 ? 50000 : 1000000);
         capArmAll(maps, &n, &hooked, lo);
     }
