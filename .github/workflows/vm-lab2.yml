@@ -127,12 +127,13 @@ jobs:
           mkdir -p work
           python3 vm-lab/vmlab.py gen --n "$COUNT" --seed "$SEED" --out work/samples --answers work/answers | tail -n 1
           ls shards/obj-x86_64 | wc -l
-          cat shards/index_*.tsv | grep -v "^id" | sort > work/index-all.tsv
+          cat shards/work/gen/index_*.tsv | grep -v "^id" | sort > work/index-all.tsv
       - name: The tools
         run: |
           set -euo pipefail
           mkdir -p dist/bin
           python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out shards/vm2shards.h
+          ls shards/work/gen | head -n 5
           gcc $CFLAGS -static -s -Ivm-lab2 -Ishards -o dist/bin/vm2-x86_64 vm-lab2/vm2main.c shards/obj-x86_64/*.o
           aarch64-linux-gnu-gcc $CFLAGS -static -s -DVM_ANTITRACE -Ivm-lab2 -Ishards -o dist/bin/vm2-aarch64 vm-lab2/vm2main.c shards/obj-aarch64/*.o
           ls -la dist/bin | awk '{print $5, $9}'
@@ -155,7 +156,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           for i in $(seq -f "%04g" 0 $((EMBED - 1))); do
-            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC $CFLAGS -DVM_ANTITRACE -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/$i.c"
+            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC $CFLAGS -DVM_ANTITRACE -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/work/gen/$i.c"
           done
           ls -la dist/android | awk '{print $5, $9}' | tail -n +4
       - name: Packages
@@ -167,7 +168,7 @@ jobs:
           cp -r dist work/samples pkg/challenge/
           cp vm-lab2/CHALLENGE.md pkg/challenge/README.md
           cp -r work/answers pkg/answers/answers
-          mkdir -p pkg/answers/lowering && cp shards/ir_*.txt pkg/answers/lowering/
+          mkdir -p pkg/answers/lowering && cp shards/work/gen/ir_*.txt pkg/answers/lowering/
           cp work/index-all.tsv pkg/answers/index.tsv
           mkdir -p pkg/answers/src && cp -r vm-lab2 vm-lab/vmlab.py vm-lab/vm.c pkg/answers/src/
           rm -rf pkg/answers/src/vm-lab2/__pycache__
