@@ -109,6 +109,17 @@ jobs:
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
             ./mini/build.sh "$NDK" mini/minihook.so
+            echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
+            rm -rf /tmp/captest && mkdir -p /tmp/captest/lib /tmp/captest/out-x86 /tmp/captest/out-arm
+            if [ "$VERSION" = "1.9.1" ]; then BASEAPK=base.apk; else BASEAPK=base_new.apk; fi
+            python3 -c "import zipfile,sys; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/storage/emulated/0/apks/'+sys.argv[1]).read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))" "$BASEAPK"
+            cc -O1 -o /tmp/captest/captest-x86 mini/test/capture_test.c || exit 1
+            /tmp/captest/captest-x86 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-x86 || { echo "the capture's code fails its test on x86-64"; exit 1; }
+            /tmp/opencode/venv/bin/pip install -q ziglang || exit 1
+            /tmp/opencode/venv/bin/python -m ziglang cc -target aarch64-linux-musl -static -O1 -o /tmp/captest/captest-arm64 mini/test/capture_test.c || exit 1
+            (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static) > /tmp/captest/apt.log 2>&1 || { tail -n 5 /tmp/captest/apt.log; exit 1; }
+            qemu-aarch64-static /tmp/captest/captest-arm64 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-arm || { echo "the capture's code fails its test on aarch64"; exit 1; }
+            du -sh /tmp/captest/out-x86/engine /tmp/captest/out-arm/engine 2>/dev/null
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
             rm -rf /tmp/wireproxy-src
             git clone -q --depth 1 --branch v1.0.7 https://github.com/pufferffish/wireproxy /tmp/wireproxy-src

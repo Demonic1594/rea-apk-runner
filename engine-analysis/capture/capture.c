@@ -19,8 +19,9 @@
 #include <errno.h>
 #include <stdlib.h>
 
-#define CAPTURE_FLAG "/storage/emulated/0/KawaiiDebug/capture"
+#ifndef CAPTURE_DIR
 #define CAPTURE_DIR "/storage/emulated/0/KawaiiDebug/capture-out"
+#endif
 #define CAP_CALLS 6                                  /* how many calls of each native save their state */
 #define CAP_N 7
 #define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the Java memory */
@@ -54,6 +55,7 @@ static pthread_mutex_t gCapMutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int captureNative(uint64_t *info, uint64_t *regs);
 
+#ifdef __aarch64__
 __asm__(
     ".text\n"
     ".balign 16\n"
@@ -116,6 +118,10 @@ __asm__(
     ".size minihook_capstub, .-minihook_capstub\n"
 );
 extern const uint32_t minihook_capstub[];
+#else
+static uint32_t minihook_capstub[1];               /* another processor (test/capture_test.c on the host): the parsers are tested, nothing is hooked */
+#endif
+static const char *gCapMaps = "/proc/self/maps";   /* what lists the mappings (the tests pass a file instead) */
 
 struct MapLine {
     unsigned long start, end, offset;
@@ -125,7 +131,7 @@ struct MapLine {
 
 /* every mapping of the process: start, end, permissions, file offset, name (the rest of the line) */
 static int capReadMaps(struct MapLine *out, int max) {
-    FILE *f = fopen("/proc/self/maps", "r");
+    FILE *f = fopen(gCapMaps, "r");
     char line[2048];
     int n = 0;
     if (!f) return 0;
@@ -134,15 +140,14 @@ static int capReadMaps(struct MapLine *out, int max) {
         unsigned int maj, min;
         unsigned long long ino;
         char *p;
+        int k;
         m->name[0] = 0;
         if (sscanf(line, "%lx-%lx %7s %lx %x:%x %llu", &m->start, &m->end, m->perms, &m->offset, &maj, &min, &ino) != 7) continue;
         p = line;
-        for (maj = 0; maj < 5 && *p; maj++) {                  /* the name follows the sixth field */
+        for (k = 0; k < 5 && *p; k++) {                        /* start-end, permissions, offset, device, inode: then the name, if there is one */
             while (*p && *p != ' ') p++;
             while (*p == ' ') p++;
         }
-        while (*p && *p != ' ') p++;
-        while (*p == ' ') p++;
         strncpy(m->name, p, sizeof m->name - 1);
         m->name[sizeof m->name - 1] = 0;
         for (p = m->name; *p; p++) if (*p == '\n') { *p = 0; break; }
@@ -220,39 +225,45 @@ static int capInEngine(const struct MapLine *maps, int n, uintptr_t a) {
 /* the engine's load address, the end of its memory, and its natives by name.  The file can be mapped more
    than once (what the linker mapped, and what the engine mapped when it unpacked itself): the image that
    runs is the one in which the symbol table is where the file's dynamic section says it is */
-static int capFindNatives(struct MapLine *maps, int n, unsigned long *base, unsigned long *end, uintptr_t *out) {
+static int capFindNatives(struct MapLine *maps, int n, unsigned long *base, unsigned long *end, uintptr_t *out, int say) {
     uintptr_t symtab = 0, strtab = 0, gnuhash = 0, nbuckets, bloom_size, nsym, i;
     const uint32_t *buckets;
     const Elf64_Sym *syms;
     const char *path = NULL;
-    int c, found = 0;
-    unsigned long b;
-    for (c = 0; c < n; c++) if (strstr(maps[c].name, "/" ENGINE)) { path = maps[c].name; break; }
-    if (!path || capDynInfo(path, &symtab, &strtab, &gnuhash) != 0) return -1;
+    int c, found = 0, named = 0;
+    unsigned long b, lowest = 0;
+    for (c = 0; c < n; c++) if (strstr(maps[c].name, "/" ENGINE)) { named++; if (!path) path = maps[c].name; }
+    if (!path) { if (say) logf("capture: no mapping of %s among the %d line(s) of %s - the capture needs the engine's library", ENGINE, n, gCapMaps); return -1; }
+    if (capDynInfo(path, &symtab, &strtab, &gnuhash) != 0) { if (say) logf("capture: the dynamic section of %s cannot be read", path); return -1; }
     *base = 0;
     *end = 0;
     for (c = 0; c < n && !*base; c++)
         if (maps[c].offset == 0 && strstr(maps[c].name, "/" ENGINE)) {
             b = maps[c].start;
+            if (!lowest) lowest = b;
             if (!capInEngine(maps, n, (uintptr_t) b + gnuhash) || !capInEngine(maps, n, (uintptr_t) b + symtab) || !capInEngine(maps, n, (uintptr_t) b + strtab)) continue;
             *base = b;                                            /* its mappings: from the load address on, up to 256 MiB */
             for (i = 0; i < (uintptr_t) n; i++)
                 if (strstr(maps[i].name, "/" ENGINE) && maps[i].start >= b && maps[i].start < b + 0x10000000UL && maps[i].end > *end) *end = maps[i].end;
         }
-    if (!*base) return -1;
+    if (!*base) {
+        if (say) logf("capture: %s is mapped %d time(s) (the lowest at 0x%lx), but in none of them are the tables at +0x%lx, +0x%lx and +0x%lx inside its own mappings",
+                      ENGINE, named, lowest, (unsigned long) gnuhash, (unsigned long) symtab, (unsigned long) strtab);
+        return -1;
+    }
     for (i = 0; i < (uintptr_t) n; i++) {                         /* what follows directly: the engine's bss */
         const struct MapLine *m = &maps[i];
         if (m->start == *end && m->perms[0] == 'r' && (m->name[0] == 0 || strcmp(m->name, "[anon:.bss]") == 0)) *end = m->end;
     }
     nbuckets = ((const uint32_t *) (*base + gnuhash))[0];
     bloom_size = ((const uint32_t *) (*base + gnuhash))[2];
-    if (!nbuckets || nbuckets > 65536 || !bloom_size || (bloom_size & (bloom_size - 1))) return -1;
+    if (!nbuckets || nbuckets > 65536 || !bloom_size || (bloom_size & (bloom_size - 1))) { if (say) logf("capture: the hash table at engine+0x%lx is not one (%u bucket(s), bloom %u)", (unsigned long) gnuhash, nbuckets, bloom_size); return -1; }
     buckets = (const uint32_t *) (*base + gnuhash + 16 + 8 * bloom_size);
     syms = (const Elf64_Sym *) (*base + symtab);
     for (nsym = 0, i = 0; i < nbuckets; i++) if (buckets[i] > nsym) nsym = buckets[i];
-    if (!nsym || nsym > 0x100000) return -1;
+    if (!nsym || nsym > 0x100000) { if (say) logf("capture: the symbol table at engine+0x%lx does not end where its hash says", (unsigned long) symtab); return -1; }
     while (!(syms[nsym].st_name & 1)) {                           /* the chain of the last bucket ends the table */
-        if (++nsym > 0x100000 || !capInEngine(maps, n, (uintptr_t) (syms + nsym))) return -1;
+        if (++nsym > 0x100000 || !capInEngine(maps, n, (uintptr_t) (syms + nsym))) { if (say) logf("capture: the symbol table at engine+0x%lx runs out of the engine", (unsigned long) symtab); return -1; }
     }
     for (i = 0; i <= nsym; i++) {
         const char *name;
@@ -297,7 +308,7 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
     mkdir(path, 0755);
     snprintf(path, sizeof path, "%s/maps.txt", CAPTURE_DIR);
     {
-        FILE *in = fopen("/proc/self/maps", "r"), *out = fopen(path, "w");
+        FILE *in = fopen(gCapMaps, "r"), *out = fopen(path, "w");
         int c;
         if (in && out) while ((c = fgetc(in)) != EOF) fputc(c, out);
         if (in) fclose(in);
@@ -383,16 +394,17 @@ static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, 
 /* can this instruction be executed at another address? (everything here is: it does not use the program
    counter) */
 static int capMovable(uint32_t w) {
-    uint32_t top = w >> 24, t = w >> 22;
+    uint32_t top = w >> 24, t = w >> 22, rn = (w >> 5) & 31;
     if ((w & 0xFFFFF01Fu) == 0xD503201Fu || (w & 0xFFFFF01Fu) == 0xD503241Fu || (w & 0xFFFFF01Fu) == 0xD503249Fu
         || (w & 0xFFFFF01Fu) == 0xD503251Fu) return 1;                      /* nop, yield, paciasp, bti */
-    if (((w >> 5) & 31) == 31 && (top == 0xF8 || top == 0xF9 || top == 0xB8 || top == 0xB9 || top == 0x38 || top == 0x39 || top == 0x78 || top == 0x79))
+    if (rn == 31 && (top == 0xF8 || top == 0xF9 || top == 0xB8 || top == 0xB9 || top == 0x38 || top == 0x39 || top == 0x78 || top == 0x79
+                     || top == 0xFC || top == 0xFD || top == 0xBC || top == 0xBD || top == 0x3C || top == 0x3D || top == 0x7C || top == 0x7D))
         return 1;                                                          /* one load or store with the stack as base */
-    if ((t == 0x2A4 || t == 0x2A6 || t == 0x2A2 || t == 0x2A1 || t == 0x2A7 || t == 0x2A3) && ((w >> 5) & 31) == 31 && ((w >> 10) & 31) != 31)
+    if (rn == 31 && ((t >= 0x0A0 && t <= 0x0B7) || (t >= 0x1A0 && t <= 0x1B7) || (t >= 0x2A0 && t <= 0x2B7)))
         return 1;                                                          /* a pair, with the stack as base */
     if ((w & 0x1F800000u) == 0x12800000u || (w & 0x1F800000u) == 0x52800000u || (w & 0x1F800000u) == 0x72800000u) return 1;   /* movn, movz, movk */
-    if ((w & 0x1F000000u) == 0x11000000u && (((w >> 5) & 31) == 31 || (w & 31) == 31)) return 1;                              /* add / sub with the stack */
-    if ((w & 0xFFE0FC00u) == 0xAA0003E0u || (w & 0xFFE0FC00u) == 0x2A0003E0u) return 1;                                        /* mov register, register */
+    if ((w & 0x1F000000u) == 0x11000000u && (rn == 31 || (w & 31) == 31)) return 1;                                              /* add / sub with the stack */
+    if ((w & 0xFFE0FFE0u) == 0xAA0003E0u || (w & 0xFFE0FFE0u) == 0x2A0003E0u) return 1;                                              /* mov register, register */
     return 0;
 }
 
@@ -575,11 +587,11 @@ static void *captureThread(void *unused) {
         n = maps ? capReadMaps(maps, CAP_MAPS_MAX) : 0;
         for (i = 0; i < CAP_N; i++) entries[i] = 0;
         lo = hi = 0;
-        i = n ? capFindNatives(maps, n, &lo, &hi, entries) : -1;
+        i = n ? capFindNatives(maps, n, &lo, &hi, entries, tries == 599) : -1;
         if (i >= 0) break;
         usleep(10000);
     }
-    if (i < 0) { logf("capture: the engine's running image is not found - nothing is captured"); free(maps); return NULL; }
+    if (i < 0) { if (n == 0) logf("capture: %s cannot be read - nothing is captured", gCapMaps); else logf("capture: the engine's running image is not found - nothing is captured"); free(maps); return NULL; }
     gCapBase = lo;
     gCapEnd = hi;
     logf("capture: the engine at 0x%lx .. 0x%lx; %d of %d natives found by name", lo, hi, i, CAP_N);
