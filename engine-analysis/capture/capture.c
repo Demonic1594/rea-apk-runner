@@ -522,6 +522,7 @@ static int captureNative(uint64_t *info, uint64_t *regs) {
     logf("capture: %s, call %d: entered (sp 0x%lx, lr 0x%lx); the registers are saved next", CAP_SHORT[which], call, sp, (unsigned long) regs[30]);
     snprintf(stem, sizeof stem, "%s/cap-%d-%d-%s", CAPTURE_DIR, (int) getpid(), call, CAP_SHORT[which]);
     snprintf(path, sizeof path, "%s.ctx.json", stem);
+    mkdir(CAPTURE_DIR, 0755);
     f = fopen(path, "w");
     if (!f) {
         logf("capture: %s cannot be written (%s)", path, strerror(errno));
@@ -612,6 +613,8 @@ static void *captureThread(void *unused) {
     gCapBase = lo;
     gCapEnd = hi;
     logf("capture: the engine at 0x%lx .. 0x%lx; %d of %d natives found by name", lo, hi, i, CAP_N);
+    if (mkdir(CAPTURE_DIR, 0755) != 0 && errno != EEXIST)     /* before the first native comes: everything is written below it */
+        logf("capture: %s cannot be made (%s) - nothing can be saved", CAPTURE_DIR, strerror(errno));
     gCapThunkPage = capAllocPage(lo, hi);
     if (!gCapThunkPage) { logf("capture: no page for the records next to the engine - nothing is captured"); free(maps); return NULL; }
     for (i = 0; i < CAP_N; i++) gCapEntry[i] = entries[i];

@@ -314,7 +314,7 @@ static int testImage(const char *path) {
     addLine("780d600000-780d700000 rw-p 00000000 fe:39 55                              /apex/com.android.art/lib64/libart.so");
     check(loadEngine(path, BASE) == 0, "the library is loaded the way the linker loads it (one mapping per segment part)");
     qsort(gLines, (size_t) gNLines, sizeof gLines[0], byStart);
-    snprintf(mapsfile, sizeof mapsfile, "%s/maps-synthetic.txt", gDir);
+    snprintf(mapsfile, sizeof mapsfile, "%s-maps-synthetic.txt", gDir);   /* next to the capture's directory, not in it */
     mf = fopen(mapsfile, "w");
     for (i = 0; mf && (int) i < gNLines; i++) fprintf(mf, "%s\n", gLines[i].text);
     if (mf) fclose(mf);
@@ -378,6 +378,7 @@ static int testThread(void) {
     captureThread(NULL);
     check(gCapThunkPage != 0 && gCapThunkPage != old, "the thread found the engine in the real maps of this process and made a page of records next to it");
     check(gCapBase == BASE && gCapEnd == gEnd, "it took the image at the load address, to the end of its last mapping");
+    check(access(gDir, W_OK) == 0, "and made the directory the capture writes to (it did not exist)");
     check(*(uint32_t *) gCapEntry[2] == (0x14000000u | (uint32_t) ((((long) (gCapThunkPage + 256) - (long) gCapEntry[2]) >> 2) & 0x03FFFFFF))
           && *(uint32_t *) gCapEntry[1] == (0x14000000u | (uint32_t) ((((long) (gCapThunkPage + 128) - (long) gCapEntry[1]) >> 2) & 0x03FFFFFF)),
           "and caught the two natives that have code");
@@ -621,10 +622,9 @@ int main(int argc, char **argv) {
     if (argc != 4) { printf("usage: capture_test <engine .so> <maps file> <out dir>\n"); return 2; }
     engine = argv[1];
     mapsfile = argv[2];
-    snprintf(gDir, sizeof gDir, "%s", argv[3]);
+    snprintf(gDir, sizeof gDir, "%s", argv[3]);              /* NOT made here: the capture's own code has to make it */
     gPage = (unsigned long) sysconf(_SC_PAGESIZE);
     if (gPage <= 0) gPage = 0x1000;
-    mkdir(gDir, 0755);
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("== the capture's code, %s\n",
 #ifdef __aarch64__

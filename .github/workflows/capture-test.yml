@@ -29,7 +29,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/captest/lib /tmp/captest/out-x86 /tmp/captest/out-arm
+          mkdir -p /tmp/captest/lib
           gh release download targets -p base_new.apk -D /tmp/captest
           python3 -c "import zipfile; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/tmp/captest/base_new.apk').read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))"
           ls -la /tmp/captest/lib
@@ -47,5 +47,5 @@ jobs:
           python -m ziglang cc -target aarch64-linux-musl -static -O1 -o /tmp/captest/captest-arm64 capture_test.c
           (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static) > /tmp/captest/apt.log 2>&1 || { tail -n 5 /tmp/captest/apt.log; exit 1; }
           qemu-aarch64-static /tmp/captest/captest-arm64 /tmp/captest/lib/libzstd-jni-1.5.7-6.so maps-phone.txt /tmp/captest/out-arm
-          ls /tmp/captest/out-arm /tmp/captest/out-arm/engine | head -n 40
-          du -sh /tmp/captest/out-arm/engine
+          ls /tmp/captest/out-arm | head -n 40 || true
+          du -sh /tmp/captest/out-arm/engine || true
