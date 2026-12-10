@@ -65,7 +65,7 @@ def run(work, d, apk, args, py, budget, stem=STEM, regs=False):
     t0 = time.time()
     cmd = [py, os.path.join(work, "emu", "ctx.py"), os.path.join(d, stem), "--apk", apk, "--brief", "--quiet", "--allreads", "--max-instructions", "80000000"] + args
     if regs:
-        cmd += ["--regs", os.path.join(d, stem + ".regs"), "--taint", os.path.join(d, stem + ".taint"), "--keys", os.path.join(d, stem + ".keys"), "--slice", os.path.join(d, stem + ".slice"), "--addr-taint"]
+        cmd += ["--regs", os.path.join(d, stem + ".regs"), "--taint", os.path.join(d, stem + ".taint"), "--keys", os.path.join(d, stem + ".keys"), "--slice", os.path.join(d, stem + ".slice"), "--addr-taint", "--live", os.path.join(d, stem + ".live.trace")]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=budget)
     except subprocess.TimeoutExpired:
@@ -165,6 +165,14 @@ def main():
         if name in results and os.path.exists(os.path.join(results[name]["dir"], results[name]["stem"] + ".regs")):
             vmtrace.lift(os.path.join(results[name]["dir"], results[name]["stem"] + ".reads.txt"),
                          os.path.join(results[name]["dir"], results[name]["stem"] + ".regs"), os.path.join(a.out, "%s.lift.txt" % name), count=0)
+            trace = os.path.join(results[name]["dir"], results[name]["stem"] + ".live.trace")
+            if os.path.exists(trace):                      # the path without its noise (engine-analysis/lively.py)
+                here = os.path.dirname(os.path.abspath(__file__))
+                subprocess.run([sys.executable, os.path.join(here, "lively.py"), trace,
+                                "--keys", os.path.join(results[name]["dir"], results[name]["stem"] + ".keys"),
+                                "-o", os.path.join(a.out, "%s.live.txt" % name),
+                                "--program", os.path.join(a.out, "%s.program.txt" % name)], check=True)
+                os.remove(trace)
     reads = lambda n: os.path.join(results[n]["dir"], results[n]["stem"] + ".reads.txt")
     lines = ["| run | blocks | fetches | ended by | message | same as `base` for | same as `auth` for | first difference (handler, operand) vs `auth` |",
              "|---|---|---|---|---|---|---|---|"]
