@@ -402,7 +402,13 @@ __asm__(
     ".balign 16\n"
     ".globl callChecking\n"
     "callChecking:\n"
-    "    stp x29, x30, [sp, #-16]!\n"
+    "    stp x29, x30, [sp, #-96]!\n"           /* its own x19 .. x28 are saved: the caller counts on them too */
+    "    mov x29, sp\n"
+    "    stp x19, x20, [sp, #16]\n"
+    "    stp x21, x22, [sp, #32]\n"
+    "    stp x23, x24, [sp, #48]\n"
+    "    stp x25, x26, [sp, #64]\n"
+    "    stp x27, x28, [sp, #80]\n"
     "    mov x19, #-1\n"
     "    mov x20, #-2\n"
     "    mov x21, #-3\n"
@@ -436,7 +442,12 @@ __asm__(
     "    cmn x28, #10\n"
     "    cinc x10, x10, eq\n"
     "    mov x0, x10\n"
-    "    ldp x29, x30, [sp], #16\n"
+    "    ldp x19, x20, [sp, #16]\n"
+    "    ldp x21, x22, [sp, #32]\n"
+    "    ldp x23, x24, [sp, #48]\n"
+    "    ldp x25, x26, [sp, #64]\n"
+    "    ldp x27, x28, [sp, #80]\n"
+    "    ldp x29, x30, [sp], #96\n"
     "    ret\n");
 
 /* where it dies, if it dies: the faulting instruction and the registers (musl's layout of the context) */
