@@ -1,0 +1,81 @@
+# What every handler of the engine's machine does in a replay, and the machine's program as a listing:
+# works on the output of authz-192.yml (fetchlog + firstsight) without running the emulator again.
+name: vm192-post
+on:
+  workflow_dispatch:
+    inputs:
+      zip:
+        description: 'the asset of the release kawaii-vm to work on (from authz-192.yml with fetchlog and firstsight)'
+        required: true
+        default: 'kawaii-192-all-1.zip'
+      natives:
+        description: 'the natives to work on, comma separated'
+        default: 'beginauthorization,authorize,authorizationvalid'
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The replay's output
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ inputs.zip }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/out
+          gh release download kawaii-vm --pattern "$ZIP" -D work/dl
+          unzip -q -o "work/dl/$ZIP" -d work/out
+          cd work/out
+          gunzip -kf ./*.fetch.txt.gz ./*.pieces.txt.gz || true
+          ls -la | awk '{print $5, $9}'
+
+      - name: What every handler does, and the program
+        env:
+          NATIVES: ${{ inputs.natives }}
+        run: |
+          set -uo pipefail
+          for n in ${NATIVES//,/ }; do
+            echo "######## $n"
+            [ -f work/out/$n.pieces.txt ] || { echo "no pieces for $n"; continue; }
+            /usr/bin/time -v python3 engine-analysis/pieces.py work/out/$n.pieces.txt --keys work/out/$n.fetch.txt --templates work/out/$n.templates.txt -o work/out/$n.pieces.lift.txt > work/out/$n.pieces.out 2> work/out/$n.pieces.time || echo "pieces rc=$?"
+            cut -c1-700 work/out/$n.pieces.out
+            grep -a "Maximum resident\|Elapsed" work/out/$n.pieces.time
+            /usr/bin/time -v python3 engine-analysis/vmprogram.py work/out/$n.fetch.txt work/out/$n.templates.txt -o work/out/$n.program.txt > work/out/$n.program.out 2> work/out/$n.program.time || echo "program rc=$?"
+            cat work/out/$n.program.out | cut -c1-300
+            grep -a "Maximum resident\|Elapsed" work/out/$n.program.time
+            head -n 3 work/out/$n.program.txt | cut -c1-200
+            wc -l work/out/$n.fetch.txt work/out/$n.pieces.txt work/out/$n.templates.txt work/out/$n.program.txt
+          done
+          cd work/out
+          gzip -9 -f ./*.fetch.txt ./*.pieces.txt ./*.program.txt ./*.templates.txt ./*.pieces.lift.txt
+          ls -la | awk '{print $5, $9}'
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd work/out && zip -qr ../../vm192-post.zip . && cd ../..
+          ls -la vm192-post.zip | awk '{print $5, $9}'
+
+      - name: Publish
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload kawaii-vm vm192-post.zip --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm192-post
+          path: work/out
+          if-no-files-found: error
