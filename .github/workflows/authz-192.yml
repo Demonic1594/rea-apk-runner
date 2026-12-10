@@ -32,6 +32,9 @@ on:
       limit:
         description: 'the instruction limit of a replay'
         default: '400000000'
+      tail:
+        description: 'how many of the last blocks of a replay are kept, disassembled (STEM.tail.txt)'
+        default: '4000'
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -81,6 +84,7 @@ jobs:
           UID_: ${{ inputs.uid }}
           ANDROID_ID: ${{ inputs.android_id }}
           BOOT: ${{ inputs.boot_epoch }}
+          TAIL: ${{ inputs.tail }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -101,11 +105,12 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" $extra > work/out/$n.result 2> work/out/$n.log
+            $PY $C/emu/ctx.py $stem --profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --max-instructions "$LIMIT" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" --tail "$TAIL" $extra > work/out/$n.result 2> work/out/$n.log
             echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
             tail -n 4 work/out/$n.log | cut -c1-400
             r=$(cut -c1-200 work/out/$n.result)
-            for ext in jni imports reads data; do [ -f $stem.$ext.txt ] && mv -f $stem.$ext.txt work/out/$n.$ext.txt; done
+            for ext in jni imports reads data tail; do [ -f $stem.$ext.txt ] && mv -f $stem.$ext.txt work/out/$n.$ext.txt; done
+            [ -f $stem.tail.txt ] && cp $stem.tail.txt work/out/$n.tail.txt
             blocks=$(echo "$r" | sed -n 's/.*blocks=\([0-9]*\).*/\1/p'); ret=$(echo "$r" | sed -n 's/.*stopped=\([^ ]*\).*/\1/p')
             msg=$(echo "$r" | sed -n 's/.*message=\([^ ]*\).*/\1/p'); jni=$( [ -f work/out/$n.jni.txt ] && wc -l < work/out/$n.jni.txt || echo 0 )
             x0=$(grep -o 'registers: x0=0x[0-9a-f]*' work/out/$n.log | tail -n 1 | sed 's/registers: //')
