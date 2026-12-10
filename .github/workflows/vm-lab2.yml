@@ -40,7 +40,6 @@ env:
 
 jobs:
   shard:
-    if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -49,25 +48,31 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v5
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
       - uses: actions/setup-python@v5
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         with:
           python-version: '3.12'
       - name: Tools
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
           sudo apt-get update -q
           sudo apt-get install -y -q gcc-aarch64-linux-gnu
       - name: The functions (trees, vectors, answers)
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
           mkdir -p work
           python3 vm-lab/vmlab.py gen --n "$COUNT" --seed "$SEED" --out work/samples --answers work/answers | tail -n 1
       - name: Protect this shard
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
           python3 vm-lab2/vmlab2.py gen --trees work --out work/gen --shard ${{ matrix.shard }} --shards "$SHARDS" --seed "$SEED" | tail -n 2
           cut -f1,2,3,4,5,6,7,8,9 work/gen/index_${{ matrix.shard }}.tsv
       - name: Compile (x86-64 and AArch64)
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
           mkdir -p obj-x86_64 obj-aarch64
@@ -79,6 +84,7 @@ jobs:
           ls obj-x86_64 | wc -l
           du -sh obj-x86_64 obj-aarch64 | tr '\n' ' '; echo
       - name: This shard runs (native)
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         run: |
           set -euo pipefail
           python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out work/gen/vm2shards.h
@@ -86,6 +92,7 @@ jobs:
           ids=$(cut -f1 work/gen/index_${{ matrix.shard }}.tsv | tail -n +2 | paste -sd,)
           python3 vm-lab2/check2.py work/samples --tool work/vm2-shard --ids "$ids"
       - uses: actions/upload-artifact@v4
+        if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         with:
           name: vm2-shard-${{ matrix.shard }}
           path: |
