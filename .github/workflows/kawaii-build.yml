@@ -1,9 +1,11 @@
 name: kawaii-build
 
-# Builds the Kawaii 1.9.1 instrumented APKs on the runner instead of on the phone.
+# Builds the Kawaii instrumented APKs on the runner instead of on the phone (1.9.1 and 1.9.2).
 #
 # Inputs come from the "targets" release of this repo:
-#   base.apk                   the original APK (sha256 pinned in build_nokey.py)
+#   base.apk                   the original APK of 1.9.1; base_new.apk for 1.9.2
+#                              (path and sha256 pinned per version in build_nokey.py; the smali tree in the
+#                              inputs tarball must be the one of that version)
 #   kawaii-build-inputs.tar.gz the smali tree, the Java sources, the tools jars, the build scripts
 #   apkpatch.tar.gz            the alignment-preserving repacker and its tools
 # The scripts keep their on-device paths (/workspace/apkpatch, /workspace/rea-apk-runner/work/kawaii-nokey,
@@ -32,6 +34,10 @@ on:
         description: 'Signing key: debug, debug2, debug3, debug4 (keys/<name>.keystore; another key is another device to Android)'
         required: false
         default: 'debug'
+      version:
+        description: 'The vendor version of the inputs: 1.9.1 (base.apk) or 1.9.2 (base_new.apk)'
+        required: false
+        default: '1.9.2'
 
 permissions:
   contents: read
@@ -70,11 +76,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUTS: ${{ inputs.inputs_asset }}
+          VERSION: ${{ inputs.version }}
         run: |
           mkdir -p /tmp/dl
-          gh release download targets -p base.apk -p "$INPUTS" -p apkpatch.tar.gz -D /tmp/dl
-          mv /tmp/dl/base.apk /storage/emulated/0/apks/base.apk
-          sha256sum /storage/emulated/0/apks/base.apk
+          if [ "$VERSION" = "1.9.1" ]; then ASSET=base.apk; DEST=base.apk; else ASSET="base_new.apk"; DEST="base_new.apk"; fi   # 1.9.2: the file the user dropped in
+          gh release download targets -p "$ASSET" -p "$INPUTS" -p apkpatch.tar.gz -D /tmp/dl
+          mv "/tmp/dl/$ASSET" "/storage/emulated/0/apks/$DEST"
+          sha256sum "/storage/emulated/0/apks/$DEST"
           tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace/apkpatch
           tar xzf "/tmp/dl/$INPUTS" -C /workspace/rea-apk-runner/work/kawaii-nokey
           ls /workspace/rea-apk-runner/work/kawaii-nokey | head -n 40
@@ -89,8 +97,10 @@ jobs:
           SKIP_TEST: ${{ inputs.skip_test }}
           PATCH_SETS: ${{ inputs.patch_sets }}
           KEY: ${{ inputs.key }}
+          VERSION: ${{ inputs.version }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
+          export KAWAII_VERSION="$VERSION"
           export KAWAII_KEY="$KEY"
           export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass android -alias androiddebugkey 2>/dev/null | sha256sum | cut -d' ' -f1)"
           echo "signing key: $KEY (certificate sha256 $KAWAII_KEY_SHA256)"
@@ -144,7 +154,7 @@ jobs:
             for v in $(echo "$VARIANT" | tr 'A-Z' 'a-z' | sed 's/both/plain gadget/'); do
               "$PY" build_nokey.py "$v" > "out/build-$set-$v.log" 2>&1 || { tail -n 20 "out/build-$set-$v.log"; exit 1; }
               tail -n 2 "out/build-$set-$v.log"
-              case "$v" in plain) names="$names kawaii-1.9.1-$set$SFX.apk" ;; gadget) names="$names kawaii-1.9.1-$set-gadget$SFX.apk" ;; mini) names="$names kawaii-1.9.1-$set-mini$SFX.apk" ;; minilate) names="$names kawaii-1.9.1-$set-minilate$SFX.apk" ;; esac
+              case "$v" in plain) names="$names kawaii-$VERSION-$set$SFX.apk" ;; gadget) names="$names kawaii-$VERSION-$set-gadget$SFX.apk" ;; mini) names="$names kawaii-$VERSION-$set-mini$SFX.apk" ;; minilate) names="$names kawaii-$VERSION-$set-minilate$SFX.apk" ;; esac
             done
             echo "######## 7. [$set] independent verification of the APKs"
             "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
