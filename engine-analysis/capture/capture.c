@@ -2,8 +2,10 @@
 /* =====================================================================================================================
    The capture. Only when the file KawaiiDebug/capture exists while this library is loaded; otherwise none of
    this runs. It saves, for the emulator, the state of the thread that enters one of the licence natives of the
-   engine: the registers (cap-<pid>-<n>-<name>.ctx.json), its stack, the engine's writable data, and - once at
-   the first sign-in and once at the first authorize - the Java memory the natives read through the Context.
+   engine: the registers (cap-<pid>-<n>-<name>.ctx.json), its whole stack, the engine's writable data, and - once
+   at the first sign-in, at the first authorize and at the first check - the rest of the memory of the process that
+   can be read and is not code (-heapNNN pieces with heapmaps.txt, the list of the mappings looked at: a page of
+   them that was not written was not in memory, which is zero).
    Before any native is touched, the engine's whole memory is written out as the emulator's code image
    (capture-out/engine/zstd.<offset>.<perms>.<size>.bin).
 
@@ -24,8 +26,8 @@
 #endif
 #define CAP_CALLS 6                                  /* how many calls of each native save their state */
 #define CAP_N 7
-#define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the Java memory */
-#define CAP_HEAP_LIMIT (768UL * 1024 * 1024)         /* at most this much Java memory per dump */
+#define CAP_HEAP_NATIVES 3                           /* the first call of each of these many natives also saves the rest of the memory */
+#define CAP_HEAP_LIMIT (3UL << 30)                  /* at most this much memory per dump */
 #define CAP_MAPS_MAX 24000                 /* a big process has some 7000 mappings; a thread's stack can come late in the list */
 #ifndef CAP_WATCH_QUICK                    /* how long the branches are looked after: every 50 ms this many times, ... */
 #define CAP_WATCH_QUICK 1200
@@ -355,28 +357,39 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
     return count;
 }
 
-/* the Java memory: what ART owns that can be read and is not code; only pages that are in memory are written */
-static int capIsJava(const struct MapLine *m) {
-    size_t n = strlen(m->name);
+/* what the natives may read outside the engine: everything that can be read and is not code and is not the
+   engine's own - the Java memory, the native heaps (the system's and the engine's own arena), the data of the
+   libraries, the threads' stacks, and the smaller read-only data of the libraries.  Only pages that are in
+   memory are written */
+static int capIsMemory(const struct MapLine *m) {
     if (m->perms[0] != 'r' || m->perms[2] == 'x') return 0;      /* rwxps: the third letter says whether it is code */
-    if (strstr(m->name, "dalvik")) return 1;
-    return n > 4 && strcmp(m->name + n - 4, ".art") == 0;
+    if (m->start >= gCapBase && m->end <= gCapEnd) return 0;    /* the engine: its memory is the image */
+    if (m->name[0] == 0 || m->name[0] == '[') return 1;         /* anonymous, with or without a name */
+    if (strncmp(m->name, "/dev/", 5) == 0) return 0;            /* a device is not memory to read */
+    if (m->perms[1] == 'w') return 1;                           /* a file's writable data */
+    return m->end - m->start <= (16UL << 20);                   /* a file's smaller read-only data: tables, strings */
 }
 
 static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, int *pieces) {
     long pagesz = sysconf(_SC_PAGESIZE);
     unsigned long total = 0, chunkmax;
     unsigned char *vec;
+    char path[1400];
+    FILE *list;
     int i, idx = 0;
     *pieces = 0;
     if (pagesz <= 0) return 0;
+    snprintf(path, sizeof path, "%s-heapmaps.txt", stem);      /* the mappings this looked at: what was not written is zero */
+    list = fopen(path, "w");
     chunkmax = (unsigned long) pagesz * 65536;
     vec = (unsigned char *) malloc(65536);
     if (!vec) return 0;
     for (i = 0; i < n && total < CAP_HEAP_LIMIT; i++) {
         struct MapLine *m = &maps[i];
         unsigned long size = m->end - m->start, off;
-        if (!capIsJava(m) || size > (2048UL << 20)) continue;
+        if (!capIsMemory(m)) continue;
+        if (list) fprintf(list, "%lx-%lx %s %s\n", m->start, m->end, m->perms, m->name);
+        if (size > (2048UL << 20)) continue;
         for (off = 0; off < size && total < CAP_HEAP_LIMIT; off += chunkmax) {
             unsigned long chunk = size - off, np, k;
             if (chunk > chunkmax) chunk = chunkmax;
@@ -401,6 +414,7 @@ static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, 
         }
     }
     free(vec);
+    if (list) fclose(list);
     *pieces = idx;
     return total;
 }

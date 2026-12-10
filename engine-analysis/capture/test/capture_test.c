@@ -189,6 +189,7 @@ static int loadEngine(const char *path, unsigned long base) {
 }
 
 static char gFile[900];
+static unsigned char *gHeap;               /* the mapping that is "the heap" to the capture */
 
 /* the (skip + 1)-th file of the capture directory whose name begins and ends like this: 0 found, -1 not */
 static int findFile(const char *prefix, const char *suffix, int skip) {
@@ -505,7 +506,7 @@ static void dumpWords(const char *what, const void *at, int count) {
 /* 4. the hooked natives, really called */
 static int testExecution(void) {
     struct sigaction sa;
-    int mfd;
+    int mfd, k;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = onFault;
     sa.sa_flags = SA_SIGINFO;
@@ -523,10 +524,11 @@ static int testExecution(void) {
     /* a mapping that looks like the Java memory to the capture (its name says dalvik): three pages, the middle one never touched */
     mfd = memfd_create("dalvik-heap-test", 0);
     if (mfd >= 0 && ftruncate(mfd, (off_t) (3 * gPage)) == 0) {
-        unsigned char *h = (unsigned char *) mmap(NULL, 3 * gPage, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
-        if (h != MAP_FAILED) {
-            h[0] = 0x5A;
-            h[2 * gPage] = 0xA5;
+        gHeap = (unsigned char *) mmap(NULL, 3 * gPage, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+        if (gHeap == MAP_FAILED) gHeap = NULL;
+        if (gHeap) {
+            gHeap[0] = 0x5A;
+            gHeap[2 * gPage] = 0xA5;
         }
     }
     printf("  calling the plain native\n");
@@ -568,29 +570,34 @@ static int testExecution(void) {
     }
     check(ssize > 0, "the stack of the calling thread is saved");
     hsize = 0;
-    if (findFile("cap-", "-authorizationvalid-heap000.idx", 0) == 0) {
-        char *buf = readFile(gFile, NULL);
-        if (buf) {
-            if (sscanf(buf, "address=%*x size=%lx", &hsize) != 1) hsize = 0;
+    if (gHeap)                                        /* among the pieces of the first call: the one that holds that mapping */
+        for (k = 0; findFile("cap-", ".idx", k) == 0; k++) {
+            char *buf = readFile(gFile, NULL);
+            unsigned long a = 0, sz = 0;
+            if (!buf) break;
+            if (strstr(gFile, "-1-authorizationvalid-heap") && sscanf(buf, "address=%lx size=%lx", &a, &sz) == 2 && a && a <= (unsigned long) (uintptr_t) gHeap
+                && (unsigned long) (uintptr_t) gHeap < a + sz) {
+                strcpy(gFile + strlen(gFile) - 4, ".bin");
+                {
+                    FILE *hf = fopen(gFile, "rb");
+                    if (hf) {
+                        unsigned char b0 = 0, b2 = 0;
+                        fseek(hf, (long) ((uintptr_t) gHeap - a), SEEK_SET);
+                        fread(&b0, 1, 1, hf);
+                        fseek(hf, (long) ((uintptr_t) gHeap + 2 * gPage - a), SEEK_SET);
+                        fread(&b2, 1, 1, hf);
+                        fclose(hf);
+                        if (b0 == 0x5A && b2 == 0xA5) hsize = sz;
+                    }
+                }
+                free(buf);
+                break;
+            }
             free(buf);
         }
-    }
-    if (hsize) {
-        strcpy(gFile + strlen(gFile) - 4, ".bin");
-        r = 0;
-        {
-            FILE *hf = fopen(gFile, "rb");
-            if (hf) {
-                unsigned char b0 = 0, b2 = 0;
-                fread(&b0, 1, 1, hf);
-                fseek(hf, (long) (2 * gPage), SEEK_SET);
-                fread(&b2, 1, 1, hf);
-                fclose(hf);
-                r = b0 == 0x5A && b2 == 0xA5;
-            }
-        }
-    }
-    check(hsize == 3 * gPage && r, "the memory that is the Java memory to the capture is saved too (three pages as one piece, the untouched one inside)");
+    check(hsize == 3 * gPage, "the memory that is not code and not the engine's is saved (that mapping: three pages as one piece, the untouched one inside)");
+    snprintf(gFile, sizeof gFile, "%s/cap-%d-1-authorizationvalid-heapmaps.txt", gDir, (int) getpid());
+    check(textHas(gFile, "dalvik-heap-test"), "with the list of the mappings it looked at");
     check(findFile("cap-", "-authorizationvalid-data000.idx", 0) == 0, "and the engine's writable memory");
     snprintf(path, sizeof path, "%s/maps.txt", gDir);
     check(access(path, R_OK) == 0, "and the maps of the process");
