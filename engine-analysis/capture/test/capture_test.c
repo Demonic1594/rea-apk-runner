@@ -344,7 +344,7 @@ static int testImage(const char *path) {
     __builtin___clear_cache((char *) gCapEntry[1], (char *) (gCapEntry[1] + 16));
     n = capReadMaps(gMaps2, CAP_MAPS_MAX);
     capArmAll(gMaps2, &n, &hooked, base);
-    check(hooked == (1 << 1) | (1 << 2), "the two that have code are caught; the five that have none (zero words) are left alone");
+    check(hooked == ((1 << 1) | (1 << 2)), "the two that have code are caught; the five that have none (zero words) are left alone");
     check(*(uint32_t *) gCapEntry[2] == (0x14000000u | (uint32_t) ((((long) (gCapThunkPage + 256) - (long) gCapEntry[2]) >> 2) & 0x03FFFFFF)),
           "the first word of the plain native is now a branch to its record");
     t = (uint32_t *) (gCapThunkPage + 256);
@@ -371,9 +371,8 @@ static void testMovable(void) {
 }
 
 #ifdef __aarch64__
-register unsigned long rx19 asm("x19"), rx20 asm("x20"), rx21 asm("x21"), rx22 asm("x22"), rx23 asm("x23"),
-    rx24 asm("x24"), rx25 asm("x25"), rx26 asm("x26"), rx27 asm("x27"), rx28 asm("x28");
-
+unsigned long callChecking(unsigned long (*fn)(void));    /* x19 .. x28 filled with known values, the native called,
+                                                            back: how many of the ten still hold their value */
 unsigned long callWithX16(unsigned long (*fn)(void), unsigned long m16, unsigned long m17);
 unsigned long callWithFlags(unsigned long (*fn)(void), unsigned long a, unsigned long b);
 __asm__(
@@ -397,6 +396,45 @@ __asm__(
     "    cmp x1, x2\n"
     "    blr x0\n"
     "    cset x0, eq\n"
+    "    ret\n"
+    ".balign 16\n"
+    ".globl callChecking\n"
+    "callChecking:\n"
+    "    stp x29, x30, [sp, #-16]!\n"
+    "    mov x19, #-1\n"
+    "    mov x20, #-2\n"
+    "    mov x21, #-3\n"
+    "    mov x22, #-4\n"
+    "    mov x23, #-5\n"
+    "    mov x24, #-6\n"
+    "    mov x25, #-7\n"
+    "    mov x26, #-8\n"
+    "    mov x27, #-9\n"
+    "    mov x28, #-10\n"
+    "    blr x0\n"
+    "    mov x10, #0\n"
+    "    cmn x19, #1\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x20, #2\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x21, #3\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x22, #4\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x23, #5\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x24, #6\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x25, #7\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x26, #8\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x27, #9\n"
+    "    cinc x10, x10, eq\n"
+    "    cmn x28, #10\n"
+    "    cinc x10, x10, eq\n"
+    "    mov x0, x10\n"
+    "    ldp x29, x30, [sp], #16\n"
     "    ret\n");
 
 /* 4. the hooked natives, really called */
@@ -412,13 +450,10 @@ static int testExecution(void) {
     gCapMaps = "/proc/self/maps";
     gCapBase = BASE;
     gCapEnd = gEnd;
-    rx19 = 0x1919191919191919UL; rx20 = 0x2020202020202020UL; rx21 = 0x2121212121212121UL; rx22 = 0x2222222222222222UL; rx23 = 0x2323232323232323UL;
-    rx24 = 0x2424242424242424UL; rx25 = 0x2525252525252525UL; rx26 = 0x2626262626262626UL; rx27 = 0x2727272727272727UL; rx28 = 0x2828282828282828UL;
     r = fa();
     check(r == 0x5A, "called through the record and the stub, the plain native returns its own value");
-    check(rx19 == 0x1919191919191919UL && rx20 == 0x2020202020202020UL && rx21 == 0x2121212121212121UL && rx22 == 0x2222222222222222UL && rx23 == 0x2323232323232323UL
-          && rx24 == 0x2424242424242424UL && rx25 == 0x2525252525252525UL && rx26 == 0x2626262626262626UL && rx27 == 0x2727272727272727UL && rx28 == 0x2828282828282828UL,
-          "the callee-saved registers x19 .. x28 are as they were");
+    r = callChecking(fa);
+    check(r == 10, "the callee-saved registers x19 .. x28 are as they were (10 of 10)");
     r = callWithFlags(fa, 7, 7);
     check(r == 1, "the condition flags too (equal stays equal)");
     r = callWithFlags(fa, 7, 9);
@@ -427,11 +462,11 @@ static int testExecution(void) {
     check(r == 0x5A, "called with other values in x16 and x17: still its own value");
     r = fb();
     check(r == 0x5B, "a native that starts with a branch runs on from the branch's target and returns its value");
-    if (findFile("cap-", "-3-valid.ctx.json", 0) == 0)
+    if (findFile("cap-", "-5-valid.ctx.json", 0) == 0)                 /* the fifth call of the plain native is the one with x16 and x17 */
         check(jsonIs(gFile, "pc", gCapEntry[2]) && jsonIs(gFile, "x16", 0xCAFEBABE12345678UL) && jsonIs(gFile, "x17", 0x0123456789ABCDEFUL)
               && jsonIs(gFile, "x1", 0x11) && jsonIs(gFile, "x7", 0x17), "its capture holds the registers as they were at the entry, x16 and x17 included");
     else
-        check(0, "the third capture of the plain native is written");
+        check(0, "the fifth capture of the plain native is written");
     if (findFile("cap-", "-1-authorize.ctx.json", 0) == 0)
         check(jsonIs(gFile, "pc", gCapEntry[1]), "the capture of the other native says where it was entered");
     else
