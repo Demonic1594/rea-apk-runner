@@ -80,6 +80,7 @@ jobs:
             cp work/out/runs/$n/*.taint "work/out/$n.taint"
             python3 engine-analysis/vmtrace.py dispatch "work/out/$n.taint" > "work/out/$n.dispatch.txt"
             cp work/out/runs/$n/*.keys "work/out/$n.keys"
+            if ls work/out/runs/$n/*.slice >/dev/null 2>&1; then cp work/out/runs/$n/*.slice "work/out/$n.slice"; fi
           done
           python3 engine-analysis/vmtrace.py keys work/out/base.keys work/out/auth.keys work/out/authproc.keys > work/out/keys-summary.txt
           cat work/out/keys-summary.txt
