@@ -7,8 +7,8 @@ is protected the way commercial protectors protect code that must not be read.
 
 - `bin/vm2-x86_64`, `bin/vm2-aarch64`: one native program (static, stripped) with 500 protected functions
   built in:
-      ./vm2-x86_64 run 0123 5 7 -9
-  prints one 64-bit integer: the result of function `0123` for those arguments. `./vm2-x86_64 list`
+      ./vm2-x86_64 run 0007 859 855215005 -452 -480
+  prints one 64-bit integer (`-8768061467624722611`): the result of function `0007` for those arguments. `./vm2-x86_64 list`
   gives the name and the number of arguments of every function.
 - `samples/NNNN.io`: for each function a few argument lists and the result it returns
   (`arguments -> result`).
