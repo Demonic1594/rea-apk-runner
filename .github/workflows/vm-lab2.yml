@@ -157,6 +157,7 @@ jobs:
           for i in $(seq -f "%04g" 0 $((EMBED - 1))); do
             "$CLANG" --target=aarch64-linux-android29 -shared -fPIC -O2 -fwrapv -w -DVM_ANTITRACE -g0 -fno-asynchronous-unwind-tables -fno-unwind-tables -Wl,--strip-all -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/work/gen/$i.c"
           done
+          for f in dist/android/*.so; do python3 vm-lab2/stripso.py "$f"; done
           ls -la dist/android | awk '{print $5, $9}' | tail -n +4
       - name: Packages
         env:
