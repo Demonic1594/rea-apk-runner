@@ -1,0 +1,7 @@
+4216 decoded fields in 1706 instructions
+fields per instruction: 1 x462, 2 x413, 3 x484, 4 x261, 5 x84, 6 x2
+field patterns (widths in reading order): 1 x270, 4+1 x164, 4 x140, 1+4 x137, 1+1+4 x98, 1+4+1 x82, 2+4+1 x77, 1+1+4+1 x64, 2+4 x45, 4+1+1 x41, 4+1+1+1 x41, 2 x38
+instruction lengths (bytes the pointer moved down): -21 x1, -20 x2, -15 x1, -14 x4, -13 x1, -12 x7, -10 x2, -9 x3, -8 x13, -7 x14, -6 x59, -5 x6, -4 x12, -1 x1, 4 x52, 5 x68, 6 x247, 7 x226, 8 x118, 9 x65, 10 x21, 11 x4, 12 x26, 13 x25, 14 x14, 15 x2, 16 x1, 18 x2, 20 x3, 21 x1, 22 x1, 1287884 x1
+instructions whose pointer moved oddly (a jump inside the same register): 127
+pointer registers: x? 346, x30 346, x11 342, x20 339, x27 129, x0 106, x28 98
+--- the first instructions

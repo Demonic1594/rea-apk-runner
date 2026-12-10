@@ -106,6 +106,56 @@ So the machine is:
   at 469 distinct decision points (most frequent: `E+0x2cbde94`, `E+0x33f0fc0`, `E+0x3568a30` - all
   `br` through a computed register).
 
+### 1d. The decoded program: 87 % of all fields, and the instructions they form
+
+The decode needs no guessing. A handler loads its field into a register and XORs it with the key
+register (`eor w7, w7, w20`), then folds the result into the key (`eor x20, x20, x7`). Whatever bit
+permutation lies in between, the folded value IS the decoded field - and it is the key register's value
+right before the fold XOR right after it. `emu/ctx.py --keys FILE` follows that in the emulator (the
+first read of the loaded register names the key, the first write of the key register after it is the
+fold); `vmtrace.py keys` classifies the values, `vmtrace.py instr` groups them.
+
+| | no lease (`base`) | lease (`auth` = `authproc`) |
+|---|---|---|
+| fetched fields | 4,819 | 6,228 |
+| decoded | **4,216 (87.5 %)** | **5,530 (88.8 %)** |
+| of 1 byte | 2,077 - 1,985 are a multiple of 8 below 0x2000: an offset in the frame (`sp+0x18`, `sp+0x68`, `sp+0xc8` ...) | 2,717 - 2,608 |
+| of 2 bytes | 600 - 565 offsets (`sp+0x100` .. `sp+0x138`) | 768 - 711 |
+| of 4 bytes | 1,429: 608 in 0x10000..0xfeffffff, 529 negative (sign-extended), 277 zero | 1,890: 819 / 728 / 323 |
+| of 8 bytes | 110: 42 are pointers into the code image (the stream: `E+0x30ec102`), 63 small constants (`8`, `4`, `0x7fffffffffffffff`) | 155: 56 pointers, `0x8000000000000000` 18 x, `0x7fffffffffffffff` 13 x |
+| key registers | x20 1,092, x8 1,008, x27 597, x14 444, x7 420, x19 335, x5 319 | x20 1,092, x8 1,006, x7 967, x5 653, x27 597, x14 444, x19 438, x21 332 |
+| instructions (fields read through one pointer value) | **1,706** | **2,264** |
+| fields per instruction | 1: 462, 2: 413, 3: 484, 4: 261, 5: 84, 6: 2 | 1: 642, 2: 519, 3: 671, 4: 325, 5: 105, 6: 2 |
+| most frequent field patterns (widths in reading order) | 1 | 4+1 | 4 | 1+4 | 1+1+4 | 1+4+1 | 2+4+1 | 1+1+4+1 | 2+4 | 4+1+1 | 4+1+1+1 | 2 | the same, in the same order |
+| instruction length (how far the pointer moves down) | 6 x247, 7 x226, 8 x118, 9, 5 x68, 4 x52, 10 ... | 6 x325, 7 x263, 8 x139, 9 x72, 10 x24, 12 x37, 13 x35 ... |
+| jumps (the pointer moves up in the same register) | 127 | 221 |
+| pointer registers | x11 342, x30 346, x20 339, x27 129, x0 106, x28 98 (+346 through registers the decoder does not read) | x11 342, x30 344, x20 339, x28 222, x9 175, x0 135, x27 129 (+457) |
+
+Read in order, the no-lease path begins (`sp+0x..` = a frame offset, `E+..` = a pointer into the stream;
+full listings `base.instructions.txt`, `auth.instructions.txt`):
+
+```
+x11 len 10   [2B sp+0x138]  [4B 0xbe33c]      [4B 0x0]
+x11 len 22   [2B 0x13c]     [8B E+0x30ec102]  [8B E+0x30ec1cb]  [4B -1863324]
+x11 len 12   [2B 0x3]       [4B 0x0]          [2B sp+0x138]     [4B 0x380900]
+x11 len 6    [4B 0xa0d74]   [2B sp+0x138]
+x11 len 8    [4B 0x1]       [4B 0x3e030]
+x11 len 7    [2B sp+0x128]  [4B 0x23ff58]     [1B sp+0xe8]
+x11 len 8    [1B sp+0x30]   [4B 0xcb404]      [2B sp+0x128]     [1B sp+0xc0]
+x11 len 7    [1B sp+0x78]   [2B sp+0x108]     [4B 0xb2dcf0]
+x11 len 9    [1B sp+0x80]   [2B sp+0x138]     [4B -4829492]     [1B sp+0x48]  [1B sp+0xd8]
+x11 len 13   [1B sp+0x98]   [4B -966328]      [8B E+0x2863d84]
+```
+
+So an instruction of the machine is: the offsets of its operands in the frame (1 or 2 bytes each),
+usually one 32-bit value - a displacement to the next piece of code (negative or positive; 0 in 277
+cases) - and at jumps an 8-byte pointer to the next piece of the stream. What each instruction does with
+its operands is the one thing the stream does not say: that is in the code of its handler.
+
+The lease path has the same grammar and 558 more instructions; among its new values `0x8000000000000000`
+(18 x) and `0x7fffffffffffffff` (13 x) stand out - a sign mask and an "infinite" bound, in a
+verification that compares without branching (section 2).
+
 This is why a byte patch of the data does not change the decision: the decision is not a comparison of
 one byte with a constant, it is the result of a few thousand decoded instructions.
 
@@ -197,23 +247,20 @@ Known now:
 - That "A current native authorization capability is required." is written in authorised sessions too and
   is not the verdict.
 
-Not known: the per-handler semantics (which slot is read, which operation is applied, how the next
-handler's address is computed), what the 64 bytes of wrapped data of the capability are bound to, and
-the result of the verification (it falls after a call into memory that was not captured).
-There is no fixed instruction set to recover: what an instruction does is what its few handlers do
-with the slots and immediates its fields name.
-
+Not known: what each handler does with its operands (which operation it applies to the slots, how the
+32-bit value selects the next piece of code), what the 64 bytes of wrapped data of the capability are
+bound to, and the result of the verification (it falls after a call into memory that was not captured).
 Ways forward, in order of promise:
 
-1. **Lifting handler by handler with symbolic execution.** A handler is short (tens of useful
-   instructions) and has one entry (the fetch) and one exit (the `br`). Run it with the registers of
-   the trace and the field bytes symbolic, and the exit gives two formulas: the next handler's address
-   and what was written to which slot. The taint pass already names the inputs that matter (the field,
-   the key register, the pointer) and the outputs (data registers, deciding branches); an SMT-based
-   lifter (angr, Triton or Miasm on GitHub Actions) turns that into expressions for each of the 1,526
-   handlers of a path. With them the path reads as a program: slots, constants, operations, jumps.
-   The raw material is in place: `*.lift.txt` (registers at every fetch), `*.taint` (what each field
-   influences), `first blocks` traces on request.
+1. **Lifting the operations.** The operands are known (section 1d: every instruction's frame offsets,
+its displacement, its jump pointer) - unknown is the operation of each handler. A handler is short
+   (tens of useful instructions) and has one entry (the fetch) and one exit (the `br`): run it with the
+   registers of the trace and the slot contents changed one at a time (which slots it reads, what it
+   writes, how the exit address moves), or symbolically with an SMT lifter (angr, Triton or Miasm on
+   GitHub Actions), and each of the ~1,500 handlers of a path becomes "slot A := slot B OP slot C",
+   "if slot A ... jump". With 1,706 instructions in the no-lease path that is the whole program of the
+   install check. The raw material is in the artifact: `*.keys` (decoded fields), `*.instructions.txt`
+   (instructions), `*.lift.txt` (registers at every fetch), `*.taint` (what each field influences).
 2. **The memory after the message.** To see the verdict, the emulator needs the pages around
    `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
    authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device

@@ -28,3 +28,13 @@ By hand:
     python3 vmtrace.py summary OUTDIR/auth/*.reads.txt
     python3 vmtrace.py fetch  OUTDIR/auth/*.reads.txt --from 2190 --count 60
     python3 vmtrace.py diff   OUTDIR/base/*.reads.txt OUTDIR/auth/*.reads.txt
+
+## Where the decoding stands (Dec 10)
+
+`emu/ctx.py --taint FILE --keys FILE` (in the kawaii-nokey work directory) gives, for every fetched field,
+the register it was loaded into, the key register the handler XORs it with, and the key register's value
+before and after the fold: the two XORed is the decoded field - 87-89 % of all fields of a path.
+`vmtrace.py keys` classifies the values (frame offsets, displacements, stream pointers), `vmtrace.py instr`
+groups them into instructions (the fields read through one pointer value). With that the no-lease path
+reads as 1,706 instructions and the lease path as 2,264; the operands are frame offsets; one open thing
+remains per instruction: the operation of its handler.

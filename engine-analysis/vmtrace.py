@@ -22,6 +22,7 @@ read with the instruction that made it) and turns them into:
   vmtrace.py dispatch RUN.taint                                 how the machine decides where to go (taint table)
   vmtrace.py decode  RUN.reads.txt RUN.regs [--from N --count N]  every fetched field with its decoded value
   vmtrace.py keys    RUN.keys                                  what the decoded fields of a run look like
+  vmtrace.py instr   RUN.keys RUN.regs [--count N]               the fields grouped into instructions
 """
 import argparse
 import os
@@ -383,6 +384,82 @@ def keys_summary(path):
     print("   key registers: %s" % ", ".join("x%d %d" % kv for kv in kregs.most_common(8)))
 
 
+def instructions(keys, regs, image=None):
+    """the fetched fields grouped into instructions.
+
+    A handler reads the fields of its instruction through one pointer register that does not move while
+    it reads, and moves down by the length of the instruction when it is done. So fields read through the
+    same pointer value belong to one instruction; the pointer's move to the next instruction is its length
+    (when the next instruction is read through the same register)."""
+    import collections
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+    img, ibase = load_image(image)
+    md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+    lines = [l.split() for l in open(regs) if l.strip()]
+    rows = []
+    for l in open(keys, encoding="utf-8", errors="replace"):
+        if l.startswith("#") or not l.strip():
+            continue
+        p = l.rstrip("\n").split("\t")
+        rows.append({"seq": int(p[0]), "pc": int(p[1].replace("E+0x", ""), 16), "size": int(p[2]), "kreg": int(p[3][1:]),
+                    "k0": int(p[4], 16), "k1": int(p[5], 16), "d": int(p[6], 16)})
+    groups, cur, prev = [], [], None
+    for r in rows:
+        k = None
+        if img is not None and ibase <= r["pc"] < ibase + len(img):
+            ins = next(md.disasm(img[r["pc"] - ibase:r["pc"] - ibase + 4], r["pc"]), None)
+            if ins is not None and "[" in ins.op_str:
+                mem = ins.op_str[ins.op_str.index("[") + 1:].split(",")[0].strip()
+                k = int(mem[1:]) if mem[:1] == "x" and mem[1:].isdigit() else None
+        r["preg"] = k
+        if r["seq"] - 1 < len(lines) and k is not None and k < 31:
+            r["pval"] = int(lines[r["seq"] - 1][2 + k], 16)
+        else:
+            r["pval"] = None
+        if k is None or r["pval"] is None or prev is None or k != prev[0] or r["pval"] != prev[1]:
+            if cur:
+                groups.append(cur)
+            cur = []
+        cur.append(r)
+        prev = (k, r["pval"]) if k is not None and r["pval"] is not None else None
+    if cur:
+        groups.append(cur)
+    for i, g in enumerate(groups):
+        nxt = groups[i + 1][0] if i + 1 < len(groups) else None
+        ok = nxt is not None and nxt["preg"] == g[0]["preg"] and g[0]["pval"] is not None and nxt["pval"] is not None
+        g[0]["len"] = (g[0]["pval"] - nxt["pval"]) if ok else None
+    return rows, [g for g in groups if g]
+
+
+def print_instructions(keys, regs, count, image=None):
+    import collections
+    rows, groups = instructions(keys, regs, image)
+    print("%d decoded fields in %d instructions" % (len(rows), len(groups)))
+    print("fields per instruction: %s" % ", ".join("%d x%d" % (k, n) for k, n in sorted(collections.Counter(len(g) for g in groups).items())))
+    pat = collections.Counter(tuple(f["size"] for f in g) for g in groups)
+    print("field patterns (widths in reading order): %s" % ", ".join("%s x%d" % ("+".join(str(x) for x in k), n) for k, n in pat.most_common(12)))
+    lens = collections.Counter(g[0]["len"] for g in groups if g[0]["len"] is not None)
+    print("instruction lengths (bytes the pointer moved down): %s" % ", ".join("%d x%d" % kv for kv in sorted(lens.items())))
+    bad = sum(1 for g in groups if g[0]["len"] is not None and (g[0]["len"] <= 0 or g[0]["len"] > 64))
+    print("instructions whose pointer moved oddly (a jump inside the same register): %d" % bad)
+    print("pointer registers: %s" % ", ".join("x%s %d" % (kv[0] if kv[0] is not None else "?", kv[1]) for kv in collections.Counter(g[0]["preg"] for g in groups).most_common(8)))
+    print("--- the first instructions")
+    for g in groups[:count]:
+        cells = []
+        for f in g:
+            d = f["d"]
+            if f["size"] <= 2 and d % 8 == 0 and 0 < d < 0x2000:
+                t = "sp+%#x" % d
+            elif f["size"] == 8 and 0x2451000 <= d < 0x3820000:
+                t = "E+%#x" % d
+            elif f["size"] == 4 and d >= 0x80000000:
+                t = "%d" % (d - (1 << 32))
+            else:
+                t = "%#x" % d
+            cells.append("[%dB %s]" % (f["size"], t))
+        print("  x%-2s len %3s  %s" % (g[0]["preg"] if g[0]["preg"] is not None else "?", g[0]["len"] if g[0]["len"] is not None else "jump", "  ".join(cells)))
+
+
 def tsv(path, out):
     rows = load(path)
     with open(out, "w") as f:
@@ -412,6 +489,11 @@ def main():
     li.add_argument("--count", type=int, default=40)
     di = sub.add_parser("dispatch")
     di.add_argument("files", nargs="+")
+    ins_ = sub.add_parser("instr")
+    ins_.add_argument("keys")
+    ins_.add_argument("regs")
+    ins_.add_argument("--image", default=None)
+    ins_.add_argument("--count", type=int, default=30)
     ke = sub.add_parser("keys")
     ke.add_argument("files", nargs="+")
     de = sub.add_parser("decode")
@@ -436,6 +518,8 @@ def main():
     elif a.cmd == "dispatch":
         for f in a.files:
             dispatch(f)
+    elif a.cmd == "instr":
+        print_instructions(a.keys, a.regs, a.count, a.image)
     elif a.cmd == "keys":
         for f in a.files:
             keys_summary(f)

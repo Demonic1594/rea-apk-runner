@@ -1,0 +1,30 @@
+== work/out/base.keys: 4216 decoded fields
+   1 byte(s): 2077 fields: multiple of 8 below 0x2000 (an offset in the frame) 1985, zero 72, below 0x100 20
+      most frequent values: 0x68 x85, 0x18 x79, 0x0 x72, 0xc8 x71, 0x70 x71, 0xa0 x69
+   2 byte(s): 600 fields: multiple of 8 below 0x2000 (an offset in the frame) 565, other 16, below 0x100 14, zero 5
+      most frequent values: 0x130 x91, 0x120 x83, 0x128 x68, 0x138 x65, 0x118 x65, 0x100 x62
+   4 byte(s): 1429 fields: 0x10000 .. 0xfeffffff 608, negative (>= 0xff000000) 529, zero 277, below 0x10000 15
+      most frequent values: 0x0 x277, 0xfffec628 x16, 0xffec9868 x14, 0x2e38478 x13, 0xfff7acc4 x12, 0xfd1c7b88 x12
+   8 byte(s): 110 fields: other 63, a pointer into the code image (the stream, a handler) 42, negative 5
+      most frequent values: 0x8 x13, 0x4 x6, 0x10 x5, 0x7fffffffffffffff x4, 0x1 x3, 0x180 x3
+   key registers: x20 1092, x8 1008, x27 597, x14 444, x7 420, x19 335, x5 319, x30 1
+== work/out/auth.keys: 5530 decoded fields
+   1 byte(s): 2717 fields: multiple of 8 below 0x2000 (an offset in the frame) 2608, zero 88, below 0x100 21
+      most frequent values: 0x68 x110, 0x18 x106, 0x70 x103, 0x8 x96, 0xa0 x93, 0x30 x92
+   2 byte(s): 768 fields: multiple of 8 below 0x2000 (an offset in the frame) 711, below 0x100 36, other 16, zero 5
+      most frequent values: 0x130 x109, 0x120 x98, 0x128 x88, 0x138 x85, 0x118 x81, 0x108 x77
+   4 byte(s): 1890 fields: 0x10000 .. 0xfeffffff 819, negative (>= 0xff000000) 728, zero 323, below 0x10000 20
+      most frequent values: 0x0 x323, 0xfffec628 x16, 0xffec9868 x15, 0xfff7acc4 x13, 0xffc564d0 x13, 0xb2dcf0 x11
+   8 byte(s): 155 fields: other 77, a pointer into the code image (the stream, a handler) 56, negative 22
+      most frequent values: 0x8000000000000000 x18, 0x8 x15, 0x7fffffffffffffff x13, 0x4 x6, 0x1 x5, 0x10 x5
+   key registers: x20 1092, x8 1006, x7 967, x5 653, x27 597, x14 444, x19 438, x21 332
+== work/out/authproc.keys: 5530 decoded fields
+   1 byte(s): 2717 fields: multiple of 8 below 0x2000 (an offset in the frame) 2608, zero 88, below 0x100 21
+      most frequent values: 0x68 x110, 0x18 x106, 0x70 x103, 0x8 x96, 0xa0 x93, 0x30 x92
+   2 byte(s): 768 fields: multiple of 8 below 0x2000 (an offset in the frame) 711, below 0x100 36, other 16, zero 5
+      most frequent values: 0x130 x109, 0x120 x98, 0x128 x88, 0x138 x85, 0x118 x81, 0x108 x77
+   4 byte(s): 1890 fields: 0x10000 .. 0xfeffffff 819, negative (>= 0xff000000) 728, zero 323, below 0x10000 20
+      most frequent values: 0x0 x323, 0xfffec628 x16, 0xffec9868 x15, 0xfff7acc4 x13, 0xffc564d0 x13, 0xb2dcf0 x11
+   8 byte(s): 155 fields: other 77, a pointer into the code image (the stream, a handler) 56, negative 22
+      most frequent values: 0x8000000000000000 x18, 0x8 x15, 0x7fffffffffffffff x13, 0x4 x6, 0x1 x5, 0x10 x5
+   key registers: x20 1092, x8 1006, x7 967, x5 653, x27 597, x14 444, x19 438, x21 332
