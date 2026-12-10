@@ -114,7 +114,7 @@ jobs:
           pattern: vm2-shard-*
           path: shards
           merge-multiple: true
-      - name: The functions again (deterministic: vectors and answers)
+      - name: The functions again (deterministic, vectors and answers)
         run: |
           set -euo pipefail
           mkdir -p work
