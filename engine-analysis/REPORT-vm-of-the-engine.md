@@ -159,6 +159,54 @@ verification that compares without branching (section 2).
 This is why a byte patch of the data does not change the decision: the decision is not a comparison of
 one byte with a constant, it is the result of a few thousand decoded instructions.
 
+### 1e. What each field is for (`--slice`, `fieldroles.py`)
+
+Between two fetches the engine runs 24 to 493 instructions, and most of them do nothing. `emu/ctx.py
+--slice FILE` keeps, for every fetched field, only the instructions that ran until the next fetch and
+touch field-derived data or decide control flow: the decode, the fold into the key, and whatever the
+decoded value is used for. That is 7 to 118 instructions per field (mostly 10 to 18). Files:
+`base.slice` (98,297 lines), `auth.slice` (128,103 lines; `authproc` gives the same file).
+
+The beginning of the no-lease path, its first six fields with what their slices keep (decode and junk
+branches left out):
+
+```
+ 1 [2B] ... | eor x20,x20,w7  | add x7,sp,x7  | str w2,[x7,x29]
+       the decoded value is an offset in the frame (sp+0x138): w2 is stored at sp+0x138 + x29
+ 2 [4B] ... | eor x20,x20,w6  | add x23,x23,w6,sxtw
+       the decoded value is added to the jump register: the next piece lies at this distance
+ 3 [4B] ... | rev w0,w0 | eor x20,x20,x0 | str w0,[x25,x29] | br x23
+       the decoded value (0) is stored as a 32-bit word, then the jump
+ 4 [2B] ... | eor x20,x20,w24 | add x24,sp,x24 | str w7,[x24,w2,uxtw]
+       an offset again (sp+0x13c): w7 is stored at sp+0x13c + w2
+ 5 [8B] ... | ror x12,x12,#7 ... | eor x20,x20,x12 | stur x12,[x25,#-4]
+       the decoded value (a pointer into the stream) is stored as a 64-bit word
+ 6 [8B] ... | ror x2,x2,#5 ... | eor x20,x20,x2 | stur x2,[x25,#-0xc]
+       the same, the second stream pointer of this instruction
+```
+
+`fieldroles.py` classifies every field by the first use of its decoded register (the slice up to the
+first computed jump). No-lease and lease path together, 11,047 fields:
+
+| size | fields | offset of a slot, loaded through | offset of a slot, stored through | distance to the next piece | immediate | other |
+|---|---|---|---|---|---|---|
+| 1 byte | 5,423 | 2,742 (50.6 %) | 2,451 (45.2 %) | - | 2 | 228 (4.2 %) |
+| 2 bytes | 1,549 | 703 (45.4 %) | 615 (39.7 %) | - | 125 (8.1 %) | 106 (6.8 %) |
+| 4 bytes | 3,762 | - | - | **3,637 (96.7 %)** | 83 (2.2 %) | 42 (1.1 %) |
+| 8 bytes | 313 | - | - | - | **257 (82.1 %)** | 56 (17.9 %) |
+
+The accesses made through the slot addresses: `ldr` 64-bit 3,237 and `str` 64-bit 2,914 (95 %),
+32-bit 152 and 136, halfwords 52 and 16, bytes 4 - the machine moves 64-bit words between the slots of
+its frame.
+
+So an operand is addressed as `sp + offset` (sometimes plus a second register), a 4-byte field is the
+signed distance from one piece of code to the next (`next = piece + value`), and the rare 8-byte fields
+are 64-bit constants or, at jumps, the pointer of the next piece of the stream.
+
+What the slices cannot show: the pieces that fetch no field. The step between "load through slot A" and
+"store through slot C" - the operation itself - has no field, so it has no slice; those pieces are only
+in `*.lift.txt` (every piece that ran, in order, with the registers).
+
 ## 2. What the capability does to the machine
 
 `experiments.py` replays the same saved state 34 times with the capability changed (GitHub Actions, run of
@@ -246,21 +294,28 @@ Known now:
 - That single bits of the capability never change one fetch: the verification does not branch on data.
 - That "A current native authorization capability is required." is written in authorised sessions too and
   is not the verdict.
+- What every field is for (section 1e): a 1- or 2-byte field is the offset of a slot of the frame, read
+  or written with a plain `ldr`/`str`; a 4-byte field is the distance to the next piece of code; the
+  8-byte fields are constants and stream pointers.
 
-Not known: what each handler does with its operands (which operation it applies to the slots, how the
-32-bit value selects the next piece of code), what the 64 bytes of wrapped data of the capability are
-bound to, and the result of the verification (it falls after a call into memory that was not captured).
+Not known: the operation of the pieces that have no field (the step between a load through one slot and
+a store through another), what the 64 bytes of wrapped data of the capability are bound to, and the
+result of the verification (it falls after a call into memory that was not captured).
 Ways forward, in order of promise:
 
 1. **Lifting the operations.** The operands are known (section 1d: every instruction's frame offsets,
-its displacement, its jump pointer) - unknown is the operation of each handler. A handler is short
-   (tens of useful instructions) and has one entry (the fetch) and one exit (the `br`): run it with the
-   registers of the trace and the slot contents changed one at a time (which slots it reads, what it
-   writes, how the exit address moves), or symbolically with an SMT lifter (angr, Triton or Miasm on
-   GitHub Actions), and each of the ~1,500 handlers of a path becomes "slot A := slot B OP slot C",
-   "if slot A ... jump". With 1,706 instructions in the no-lease path that is the whole program of the
-   install check. The raw material is in the artifact: `*.keys` (decoded fields), `*.instructions.txt`
-   (instructions), `*.lift.txt` (registers at every fetch), `*.taint` (what each field influences).
+   its displacement, its jump pointer) and every piece with a field is reduced to its slice (section
+   1e: 10 to 18 useful instructions). Missing is the piece in between, the one that fetches nothing: it
+   has to be sliced the same way, with as "tainted" everything the preceding pieces wrote (registers
+   and slots), so that an instruction reads "load slot A, load slot B, OP, store slot C". Then each of
+   the ~1,500 pieces of a path becomes "slot A := slot B OP slot C" or "if slot A ... jump", and with
+   1,706 instructions in the no-lease path that is the whole program of the install check. Where a
+   slice is not enough, a piece is short and has one entry (the fetch) and one exit (the `br`): run it
+   with the registers of the trace and the slot contents changed one at a time, or symbolically with an
+   SMT lifter (angr, Triton or Miasm on GitHub Actions). The raw material is in the artifact:
+   `*.keys` (decoded fields), `*.instructions.txt` (instructions), `*.lift.txt` (every piece that ran,
+   with the registers), `*.taint` (what each field influences), `*.slice` (the useful instructions of
+   every piece with a field).
 2. **The memory after the message.** To see the verdict, the emulator needs the pages around
    `0xb40000792eb91e70` (and the Roblox library) of an authorised process: a `memdump` in the next
    authorised session of a capture build (the gadget variant), plus `libroblox.so` mapped at its device
