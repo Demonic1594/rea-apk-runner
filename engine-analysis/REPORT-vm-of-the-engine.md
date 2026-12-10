@@ -577,3 +577,89 @@ Ways forward, in order of promise:
 What is meanwhile not needed for use: the signed-in build (see kawaii-nokey/README.md) obtains real
 leases with the vendor's own flow; and the vendor has announced a global free trial, during which the
 account's time limit is not applied.
+
+## 7. The 1.9.2 engine: the state of the licence natives, captured on the phone and replayed
+
+The vendor's 1.9.2 (Roblox 2.749.1427) has a rebuilt engine: every offset of sections 1 to 5 is stale
+for it. Its natives, from the dynamic section of its library (which is intact on disk while the header
+in memory is scrambled): `nativeInstall` `E+0x122f7dc`, `nativeBeginExecution` `E+0x1230398`,
+`nativeBeginAuthorization` `E+0x1231924`, `nativeAuthorize` `E+0x12329dc`,
+`nativeAuthorizationValid` `E+0x1233a90` (24 bytes), `nativeSuspendExpiredAuthorization`
+`E+0x1233aa8`, `nativeRevokeAuthorization` `E+0x1233b44`, `nativeUnload` `E+0x1233fa8`,
+`nativeBootstrap` `E+0x123420c`. Six of them begin with `str xN, [sp, #-0x10]!` (the register
+that receives the token: x11, x4, x15, x26, x2, x29), `nativeAuthorizationValid` with a branch
+(`E+0x2ad696c`).
+
+**The capture** (`capture/`: `minihook.c`, `capture.c`). The capture build, while the file
+`KawaiiDebug/capture` exists, replaces the first instruction of each licence native with a branch to
+a record next to the engine; a stub saves every register and the state is written for the emulator:
+the registers, the thread's whole stack, the engine's writable data, and - at the first sign-in, the
+first authorize, the first check - the rest of the process's readable memory (the Java memory, both
+native heaps, the data of the libraries, the thread stacks), only pages that are in memory, with the
+list of the mappings looked at (a page of them that was not written was not in memory, which is
+zero). The engine's whole memory is written once as the code image. Its code is compiled and tested
+on the runner (`capture-test.yml`: the parsers against the phone's maps, the hooks placed on x86-64,
+and on aarch64 under qemu a hooked native really called through the stub); the first two builds
+failed on two errors that only a phone could have shown before: the stub called itself, and the maps
+parser lost every name.
+
+**The capture of the 10th of December** (work directory `cap192/2778`, 3.1 GB, process 2778, a
+sign-in under the vendor's global trial): the image (11 mappings, to `E+0x61bd000`) and 21 states.
+
+**The replays** (`emu/`, workflow `authz-192.yml` on the runner - the replays of the long paths are
+too heavy for the phone):
+
+| native | blocks | returned | on the phone |
+|---|---|---|---|
+| `nativeAuthorize` (the first call, real lease and signature) | 48,456,193 | `true` | `true` |
+| `nativeAuthorizationValid` (the first call) | 69,007 | `true` | `true` |
+| `nativeBeginAuthorization` (the first call) | runs to its end | `null` so far | two strings |
+
+What the replays needed, each found by the replay stopping: the *running* image of the engine
+(its file is mapped twice in a process: the image that runs is the one whose symbol table is where
+the file's dynamic section says); the native heap (the natives walk the runtime's own structures:
+`JavaVMExt`, `Thread`, in `[anon:scudo:primary]`), hence the full snapshot; the real JNIEnv and the
+thread's registers (the stack guard and x18 live in the saved stack); the imports' slots put back
+over the captured data (the engine reads its GOT itself); real objects of the saved memory for the
+Java calls (`GetArrayLength`, `GetByteArrayRegion`: a `jobject` is the address of the slot that
+holds the object's 32-bit reference; an array has its length at +8 and its elements at +12; a String
+its length doubled at +8 and its characters at +16); and **a fault of the emulator that had been
+there since the 1.9.1 work**: when `svc` raises its interrupt the program counter is already past
+the `svc`, and the handler moved it on once more, so the instruction after *every* system call was
+skipped. The engine reads the time with a raw `clock_gettime(CLOCK_BOOTTIME)` (syscall 113, clock 7;
+a wrapper at `E+0x1357550`), and the skipped instruction there turned the result into the error
+value: with the fault, `nativeAuthorize` failed after 2,339 blocks ("Authorization lease does not
+match the pending request") and the validity check after 31,286; without it both answer as on the
+phone. The boot-time clock is computed from the capture's time and the phone's boot time.
+
+**The lease protocol, as the sign-in shows it.** `nativeBeginAuthorization(Context, account)`
+returns two strings: the device nonce and a per-request challenge digest. The server answers seven
+lines - `KAWAII-AUTH-LEASE-V2`, sha256(account), the nonce, the server time, the expiry (+120 s),
+the challenge digest, a session hash - and a 64-byte signature. `nativeAuthorize(lease, signature)`
+locks `E+0x2442068`, reads the state (`E+0x2444afc`, the 88-byte capability at `E+0x2444c30`, the
+byte `E+0x2444af8`), checks that a request is pending (`E+0x24427f0`), copies the lease into a
+malloc'd buffer and parses its seven line ends with `memchr`, and then verifies. What the sign-in
+leaves in the engine's data between its entry and the entry of authorize is exactly the pending
+request, at `E+0x2442718`: three 64-character strings (sha256(account), the nonce, the digest) and
+two flags at `E+0x24427e0` and `E+0x24427f0` flipped to 1.
+
+**What the sign-in asks Java** (through JNI): that its Context is an `android.app.Application`;
+`getPackageName()`, `getPackageManager()`, `Build.VERSION.SDK_INT`, `getPackageInfo(name, flags)`,
+`applicationInfo.uid` (compared with libc's `getuid()`, and `dladdr` on the libc function),
+`signingInfo.hasMultipleSigners()`, `getSigningCertificateHistory()` and `Signature.toByteArray()`
+(the 1,359-byte certificate), then `getContentResolver()` (the android id), and
+`MessageDigest.getInstance("SHA-256")`. In the emulator the answers are modelled (package
+`com.roblox.client`, uid 10301, SDK 37, the original certificate); the replay returns `null` where
+Java supplies something not yet modelled.
+
+**What the install call does first** (239,000 blocks so far): `dl_iterate_phdr` to find
+`libroblox.so` among the loaded modules (every other name compared with it), `sysconf` for the page
+size, then one page of `libroblox.so`'s code made writable and patched - the executor's hook into
+Roblox - and a trampoline written into an executable area of the engine's own, which the capture
+of the 10th left out (it skipped executable mappings): the next capture build saves it.
+
+**Not done:** the decode of the long paths (the verification inside `nativeAuthorize` is about
+100 times the 3.48 million instructions that `lively.py` can lift in one go: the decompiled
+false path of the 10th is `kawaii-192-authorize-1.zip` on the release `kawaii-vm`, 47,348 fields);
+a light logger of the fetched fields (`emu/fetchlog.py`) is begun and not reliable yet; the sign-in's
+further Java answers; the install path beyond its hook; a capture with the executable memory.
