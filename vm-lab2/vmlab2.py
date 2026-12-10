@@ -822,6 +822,8 @@ def main():
                 f.write("\t".join(str(row[k]) for k in keys) + "\n")
         with open(os.path.join(a.out, "table_%d.c" % a.shard), "w") as f:
             f.write('#include "vm2.h"\n#include "vm2main.h"\n')
+            for row in index:
+                f.write("int64_t vm2_%s(const int64_t *args, int n);\n" % row["id"])
             f.write("static const struct vm2_sample SHARD[] = {\n")
             f.write("\n".join(table))
             f.write("\n};\n")
