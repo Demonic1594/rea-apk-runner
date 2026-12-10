@@ -1,0 +1,202 @@
+name: vm-lab2
+
+# The hard sample pack: functions protected the way the Kawaii engine protects its licence logic
+# (vm-lab2/README.md). The 500 functions are generated once (seed), protected and compiled in 20
+# parallel shards, then linked, checked and packed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'how many functions'
+        default: '500'
+      seed:
+        description: 'seed of the functions and of their protection'
+        default: '20261210'
+      shards:
+        description: 'how many of the 20 parallel jobs to use'
+        default: '20'
+      embed:
+        description: 'how many functions are also built into Android shared libraries'
+        default: '12'
+      publish:
+        description: 'attach the zips to the release "vm-lab2" (true/false)'
+        default: 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vm-lab2-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  COUNT: ${{ github.event.inputs.count || '500' }}
+  SEED: ${{ github.event.inputs.seed || '20261210' }}
+  SHARDS: ${{ github.event.inputs.shards || '20' }}
+  EMBED: ${{ github.event.inputs.embed || '12' }}
+  PUBLISH: ${{ github.event.inputs.publish || 'true' }}
+  CFLAGS: -O2 -fwrapv -w -fno-ipa-icf
+
+jobs:
+  shard:
+    if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu
+      - name: The functions (trees, vectors, answers)
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          python3 vm-lab/vmlab.py gen --n "$COUNT" --seed "$SEED" --out work/samples --answers work/answers | tail -n 1
+      - name: Protect this shard
+        run: |
+          set -euo pipefail
+          python3 vm-lab2/vmlab2.py gen --trees work --out work/gen --shard ${{ matrix.shard }} --shards "$SHARDS" --seed "$SEED" | tail -n 2
+          cut -f1,2,3,4,5,6,7,8,9 work/gen/index_${{ matrix.shard }}.tsv
+      - name: Compile (x86-64 and AArch64)
+        run: |
+          set -euo pipefail
+          mkdir -p obj-x86_64 obj-aarch64
+          for f in work/gen/*.c; do
+            n=$(basename "$f" .c)
+            gcc $CFLAGS -Ivm-lab2 -c -o "obj-x86_64/$n.o" "$f"
+            aarch64-linux-gnu-gcc $CFLAGS -DVM_ANTITRACE -Ivm-lab2 -c -o "obj-aarch64/$n.o" "$f"
+          done
+          ls obj-x86_64 | wc -l
+          du -sh obj-x86_64 obj-aarch64 | tr '\n' ' '; echo
+      - name: This shard runs (native)
+        run: |
+          set -euo pipefail
+          python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out work/gen/vm2shards.h
+          gcc $CFLAGS -static -Ivm-lab2 -Iwork/gen -o work/vm2-shard vm-lab2/vm2main.c obj-x86_64/*.o
+          ids=$(cut -f1 work/gen/index_${{ matrix.shard }}.tsv | tail -n +2 | paste -sd,)
+          python3 vm-lab2/check2.py work/samples --tool work/vm2-shard --ids "$ids"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vm2-shard-${{ matrix.shard }}
+          path: |
+            obj-x86_64
+            obj-aarch64
+            work/gen
+          if-no-files-found: error
+
+  pack:
+    needs: shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu qemu-user-static
+      - name: The shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vm2-shard-*
+          path: shards
+          merge-multiple: true
+      - name: The functions again (deterministic: vectors and answers)
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          python3 vm-lab/vmlab.py gen --n "$COUNT" --seed "$SEED" --out work/samples --answers work/answers | tail -n 1
+          ls shards/obj-x86_64 | wc -l
+          cat shards/index_*.tsv | grep -v "^id" | sort > work/index-all.tsv
+      - name: The tools
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bin
+          python3 vm-lab2/vmlab2.py header --shards "$SHARDS" --out shards/vm2shards.h
+          gcc $CFLAGS -static -s -Ivm-lab2 -Ishards -o dist/bin/vm2-x86_64 vm-lab2/vm2main.c shards/obj-x86_64/*.o
+          aarch64-linux-gnu-gcc $CFLAGS -static -s -DVM_ANTITRACE -Ivm-lab2 -Ishards -o dist/bin/vm2-aarch64 vm-lab2/vm2main.c shards/obj-aarch64/*.o
+          ls -la dist/bin | awk '{print $5, $9}'
+          file dist/bin/* | cut -c1-150
+      - name: All vectors through the tool
+        run: |
+          set -euo pipefail
+          python3 vm-lab2/check2.py work/samples --tool dist/bin/vm2-x86_64
+          python3 vm-lab2/check2.py work/samples --tool dist/bin/vm2-aarch64 --qemu qemu-aarch64-static --limit 60
+      - name: The C of the answers against the vectors
+        run: |
+          set -euo pipefail
+          python3 vm-lab/vmlab.py driver work/answers work/driver.c
+          gcc -O2 -fwrapv -w -o work/driver vm-lab2/../vm-lab/vm.c work/driver.c
+          python3 vm-lab2/check2.py work/samples --driver work/driver
+      - name: Shared libraries for Android
+        run: |
+          set -euo pipefail
+          mkdir -p dist/android
+          NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          for i in $(seq -f "%04g" 0 $((EMBED - 1))); do
+            "$CLANG" --target=aarch64-linux-android29 -shared -fPIC $CFLAGS -DVM_ANTITRACE -fvisibility=hidden -Ivm-lab2 -o "dist/android/libvm2_$i.so" "shards/$i.c"
+          done
+          ls -la dist/android | awk '{print $5, $9}' | tail -n +4
+      - name: Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg/challenge pkg/answers pkg/with-source
+          cp -r dist work/samples pkg/challenge/
+          cp vm-lab2/CHALLENGE.md pkg/challenge/README.md
+          cp -r work/answers pkg/answers/answers
+          mkdir -p pkg/answers/lowering && cp shards/ir_*.txt pkg/answers/lowering/
+          cp work/index-all.tsv pkg/answers/index.tsv
+          mkdir -p pkg/answers/src && cp -r vm-lab2 vm-lab/vmlab.py vm-lab/vm.c pkg/answers/src/
+          rm -rf pkg/answers/src/vm-lab2/__pycache__
+          cp vm-lab2/CHALLENGE.md pkg/answers/README-challenge.md
+          cp -r dist work/samples vm-lab2 vm-lab/vmlab.py pkg/with-source/
+          rm -rf pkg/with-source/vm-lab2/__pycache__
+          cp vm-lab2/CHALLENGE.md pkg/with-source/README.md
+          cat > pkg/answers/README.md <<'TXT'
+          vm-lab2 answers
+          ================
+          answers/NNNN.c        the function (64-bit signed arithmetic with wraparound; compile with -fwrapv,
+                                division truncates toward zero, shift counts mod 64)
+          lowering/ir_NNNN.txt  the function before protection: blocks and the slot-machine instructions
+                                (mov / li / un / bin / bini / brz / jmp / ret), with the piece, offset and key
+                                of every block
+          index.tsv             handlers, blocks, pieces, fields and stream bytes per function
+          src/                  vm2.h, vmlab2.py (the protector), check2.py, and vm-lab/vmlab.py (the generator
+                                of the functions)
+          TXT
+          (cd pkg/challenge && zip -qr "$GITHUB_WORKSPACE/work/vm-lab2-challenge.zip" .)
+          (cd pkg/answers && zip -qr "$GITHUB_WORKSPACE/work/vm-lab2-answers.zip" .)
+          (cd pkg/with-source && zip -qr "$GITHUB_WORKSPACE/work/vm-lab2-with-source.zip" .)
+          ls -la work/*.zip | awk '{print $5, $9}'
+      - name: Publish
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        if: ${{ env.PUBLISH == 'true' }}
+        run: |
+          set -euo pipefail
+          gh release view vm-lab2 >/dev/null 2>&1 || gh release create vm-lab2 --title "vm-lab2" --notes "The hard sample pack: functions protected the way the Kawaii engine protects its licence logic (see vm-lab2/README.md). Built by the workflow vm-lab2; count, seed and the checks are in the workflow run."
+          gh release upload vm-lab2 work/vm-lab2-challenge.zip work/vm-lab2-answers.zip work/vm-lab2-with-source.zip --clobber
+          gh release view vm-lab2 --json assets --jq '.assets[] | "\(.name) \(.size)"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-lab2
+          path: work/*.zip
+          if-no-files-found: error
