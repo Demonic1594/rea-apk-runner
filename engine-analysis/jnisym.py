@@ -2,8 +2,9 @@
 """The vendor's JNI natives with their addresses, from the runtime image of the engine.
 
 The engine scrambles its ELF header in memory (the program headers carry impossible offsets) and is
-packed on disk, so neither can be read the usual way. One program header stays sane - PT_DYNAMIC - and
-the dynamic section it points to names the symbol and string tables; from those the natives are listed.
+packed on disk, so neither can be read the usual way. One program header is still usable - PT_DYNAMIC, with
+its size in the place of p_memsz - and the dynamic section it points to names the symbol and string
+tables; from those the natives are listed.
 
 Needs the runtime dumps of the engine (dump-b4/ in the kawaii-nokey work directory, not in the
 repository). KAWAII_WORK names that directory (default: ../work/kawaii-nokey next to this one).
@@ -42,9 +43,9 @@ def main():
     phentsize, phnum = struct.unpack_from("<HH", mem(0x36, 4), 0)
     dyn = None
     for k in range(phnum):
-        p_type, _, _, p_vaddr, p_filesz, _ = struct.unpack("<IIQQQQ", mem(phoff + k * phentsize, 40))
-        if p_type == 2 and 0x1000 < p_vaddr < ENGINE_END and 0 < p_filesz < 0x1000 and mem(p_vaddr, p_filesz):
-            dyn = p_vaddr, p_filesz
+        p_type, _, _, p_vaddr, p_filesz, p_memsz = struct.unpack("<IIQQQQ", mem(phoff + k * phentsize, 40))
+        if p_type == 2 and 0x1000 < p_vaddr < ENGINE_END and 0 < p_memsz < 0x1000 and mem(p_vaddr, p_memsz):
+            dyn = p_vaddr, p_memsz                      # (the scrambled entries carry the size in p_memsz)
     if dyn is None:
         sys.exit("no sane PT_DYNAMIC among the program headers")
     tags = {}
