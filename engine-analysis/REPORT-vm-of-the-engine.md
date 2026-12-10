@@ -285,8 +285,32 @@ loading an address out of a variable, and which of two addresses that variable h
 earlier, without a branch, from the count field of section 2 (the machine compares without branching
 and selects the address).
 
-After the jump both paths move blocks of variables around (`[sp+0x218] = [sp+0x130]`, ...) and go on
-with straight-line code; among the words moved in the no-lease path is the ASCII text `environ1`.
+**The lifted program.** `lively.py --lift FILE` goes one step further: the path as assignments between
+the cells of the frame, with the field's value in place of its decode and a register that is written
+once and read once substituted. Every instruction of it is computed again from the values the trace
+recorded and compared with the recorded result: 54,771 instructions in the no-lease path and 72,360 in
+the lease path, no difference. The result is `base.lift.txt` (12,483 lines: 3,852 stores, 3,969 loads,
+10,276 operations, 175 comparisons, 336 selects) and `auth.lift.txt` (16,566 lines). The beginning, as
+it stands there:
+
+```
+M16[sp+0x2ec] = M8[E+0x243a2dc]      // = 0x1      the flag byte of section 3
+M32[sp+0x138] = M32[sp+0x2ec]        // = 0x1
+...
+M32[sp+0x2ce] = ~(#0x1 & M32[sp+0x2ce])           // = 0xfffffffe
+```
+
+What the no-lease path does with the engine's data, in order: it reads the flag byte `E+0x243a2dc`
+before the first field and the status byte `E+0x243f568` at field 1907; at field 1861 it copies the
+whole capability, `E+0x243f6a0` .. `E+0x243f6f0` (12 words, all zero without a lease), into the
+variables `sp+0x30` .. `sp+0x80`; it reads two words of the engine's data at `E+0x6038300` and
+`E+0x60381d8`; and it stops on a pointer it finds in the variable `sp+0x18` (the access into memory
+that was not captured). It writes nothing outside its own frame before that point.
+
+**Calls.** The machine's program counter is the variable `sp+0x98`: an unconditional jump is
+`sp+0x98 = address; goto [sp+0x98]`, the one conditional jump selects between two addresses, and a
+call saves the working registers and `sp+0x98` into a fresh area of the frame (`sp+0x210` ..), then
+loads its arguments - which is what both paths do right after their jump.
 
 ## 2. What the capability does to the machine
 
@@ -388,15 +412,13 @@ what the 64 bytes of wrapped data of the capability are bound to, and the result
 (it falls after a call into memory that was not captured).
 Ways forward, in order of promise:
 
-1. **Reading the program.** The operands, the decode of every field and now the operation of every
-   piece are known (sections 1d, 1e, 1f); what is left is to read 1,706 instructions. Two ways: by
-   hand and by model from `base.program.txt` (the lines are assignments between named frame offsets),
-   which should take the install check apart function by function - the moves that precede the one
-   conditional jump look like the argument setup of a call; or by lifting the program view mechanically
-   (substitute the registers that are written once and read once, name the variables and the eight
-   registers, group the fields into instructions) into C, and checking that C against the emulator on
-   the saved states and on perturbed ones. Since the path has no loop and one jump, the C would be a
-   straight-line function of a few thousand lines. With the decode formula of every handler it is also
+1. **Reading the program.** The path is lifted and checked (`base.lift.txt`, `auth.lift.txt`, section
+   1f): 12,483 and 16,566 assignments between named cells of the frame, straight-line, no loop, one
+   jump. What is left is to read them - by hand and by model, function by function: what the first
+   1,860 fields compute from the flag byte and whatever else they read, what the callee does with the
+   capability it is handed, and where the result goes that decides. The reading can be checked against
+   the emulator on the saved states and on perturbed ones. With the decode formula of every handler it
+   is also
    possible, in principle, to write fields back into the stream (each formula is a chain of
    invertible operations in the width of its field, and the key is the running XOR of the values) -
    that is the road to changing the program instead of understanding the server's signature.

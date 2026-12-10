@@ -60,4 +60,6 @@ to the next piece of code; 8-byte fields are 64-bit constants and stream pointer
 without its noise (`cloud-run-2026-12-10/base.program.txt`, 35,654 lines, one block per field; the
 lease path `auth.program.txt`, 47,342). What each piece does is an assignment between frame offsets:
 88 variables, eight working registers, `& | ^ + - << >>` and their negations; no loop, one conditional
-jump. Not done: reading the program.
+jump. `--lift FILE` lifts it to assignments between the cells of the frame (`M64[sp+0x138] = ...`),
+checked instruction by instruction against the trace (`base.lift.txt`, 12,483 lines; `auth.lift.txt`,
+16,566). Not done: reading the program.
