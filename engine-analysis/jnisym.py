@@ -38,8 +38,8 @@ def main():
                 return b[a - off:a - off + n]
         return None
 
-    phoff = struct.unpack("<Q", mem(0, 0x40), 0x20)[0]
-    phentsize, phnum = struct.unpack("<HH", mem(0x36, 4), 0)
+    phoff = struct.unpack_from("<Q", mem(0, 0x40), 0x20)[0]
+    phentsize, phnum = struct.unpack_from("<HH", mem(0x36, 4), 0)
     dyn = None
     for k in range(phnum):
         p_type, _, _, p_vaddr, p_filesz, _ = struct.unpack("<IIQQQQ", mem(phoff + k * phentsize, 40))
