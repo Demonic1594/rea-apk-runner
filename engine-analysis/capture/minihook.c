@@ -267,8 +267,8 @@ static void *waitForEngine(void *unused) {
       of two stream addresses; with `mov x10, xzr` the first entry, the valid one, is always taken.
    2. Three stubs (STUB_PATCHES below): at the instruction where the machine copies the stream address a conditional
       jump chose, this branch's refused address is replaced by its accepted one: the signature of the lease and the
-      installation of the capability in nativeAuthorize (three gates), the server's permit in nativeQueue. So the
-      licence passes
+      installation of the capability in nativeAuthorize (three gates), the server's permit in nativeQueue (three
+      gates). So the licence passes
       whatever the vendor's server says. (engine-analysis/patchkit-stubgen.py writes the same words for the emulator,
       and section 9 of engine-analysis/REPORT-vm-of-the-engine.md says how each was found.)                        */
 #define PATCH_FLAG "/storage/emulated/0/KawaiiDebug/patch-engine"
@@ -287,6 +287,7 @@ static const struct StubPatch STUB_PATCHES[] = {
     {0x360fec0, 0x2459200, 4, 0x2802c33, 0x2802b6c, {0xf800e364, 0x1a1403b8}, "the lease's signature, gate 3 (nativeAuthorize)"},
     {0x2ed742c, 0x2459180, 23, 0x28900bf, 0x288fff6, {0xaa0f02f4, 0x9a8dd5b9}, "the server's permit, gate 1 (nativeQueue)"},
     {0x2619858, 0x24591c0, 5, 0x2c28fe7, 0x2c28f29, {0xf800a365, 0x8b54677b}, "the server's permit, gate 2 (nativeQueue)"},
+    {0x2f787b4, 0x2459240, 24, 0x2a84058, 0x2a83f8e, {0xaa158306, 0x1a809402}, "the server's permit, gate 3 (nativeQueue)"},
 };
 static unsigned gStubDone = 0;
 static int gPatchLeft = (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]) + (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
