@@ -475,11 +475,16 @@ def main():
     e.stopped = None
     t0 = time.time()
     try:
-        e.uc.emu_start(pc, 0, timeout=3600 * 1000000, count=o.max_instructions)
+        e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
     except UcError as ex:
         e.stopped = e.stopped or ("error %s at E+0x%x" % (ex, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if e.stopped is None:
-        e.stopped = "instruction limit" if e.icount >= o.max_instructions else "stopped at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
+        if e.icount >= o.max_instructions:
+            e.stopped = "instruction limit"
+        elif time.time() - t0 >= 4 * 3600 - 30:
+            e.stopped = "timed out after 4 h at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
+        else:
+            e.stopped = "stopped at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
     log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, state["n"], time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if o.taint:
         taint_file.write(tracker.trailer())

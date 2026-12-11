@@ -162,7 +162,7 @@ class FetchLog:
 
     def fold(self, uc, a, start):
         """the instruction at a writes the key register: its value before and after it, worked back from the block's entry"""
-        ev = armeval.Eval(uc, emu.BASE, self.entry, start)
+        ev = armeval.Eval(uc, emu.BASE, self.entry, start, shared=True)
         i = ev.instruction(a)
         if i is None:
             self.give_up()

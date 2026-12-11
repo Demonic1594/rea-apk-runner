@@ -22,6 +22,8 @@ LOADLIKE = ("cas", "casal", "casl", "casa", "caslh", "casulh", "swp", "swpal", "
             "ldsmin", "ldumax", "ldumin", "ldp", "ldnp", "ldxr", "ldaxr", "ldlr")
 STXR = ("stxr", "stlxr", "stxp", "stlxp")
 CRC = {}
+INS = {}                                   # instruction address -> decoded, for the blocks that fold a key (shared: they run again and again)
+CLS = {}                                   # instruction address -> (mnemonic, operands, reads, writes)
 SIGNED_LOADS = re.compile(r"^ld(r|ur|tr|apr|apu)s[bhw]$|^ldr(srh|srb)$")     # ldrsb, ldursh, ldrsw ...: the loads that sign-extend
 
 
@@ -50,31 +52,33 @@ def crc32c(v, data):
 
 
 class Eval:
-    def __init__(self, uc, base, entry, start, strict=True, reader=None):
+    def __init__(self, uc, base, entry, start, strict=True, reader=None, shared=False):
         """entry: the registers x0..x30, sp and nzcv (index 32) at the block's entry; start: the block's first address;
         reader(address, size) -> bytes: how loads read memory (default: unicorn)"""
         self.uc, self.base, self.entry, self.start, self.strict, self.reader = uc, base, entry, start, strict, reader
+        self.shared = shared                 # decode and classify through the module's caches
         self.tpidr = 0                                  # TPIDR_EL0, for `mrs x, tpidr_el0`
         self.cache = {}
         self.ins = {}
         self.cls = {}                     # per address: (mnemonic, operands, reads, writes) as lively classifies them
 
     def instruction(self, a):
-        i = self.ins.get(a)
+        i = (INS if self.shared else self.ins).get(a)
         if i is None:
             try:
                 i = next(lively.md().disasm(bytes(self.uc.mem_read(a, 4)), a - self.base))
             except StopIteration:
                 i = None
-            self.ins[a] = i
+            (INS if self.shared else self.ins)[a] = i
         return i
 
     def classify(self, a):
-        c = self.cls.get(a)
+        d = CLS if self.shared else self.cls
+        c = d.get(a)
         if c is None:
             i = self.instruction(a)
             c = ("?", "?", (), ()) if i is None else lively.classify(i)
-            self.cls[a] = c
+            d[a] = c
         return c
 
     def writes(self, a):
