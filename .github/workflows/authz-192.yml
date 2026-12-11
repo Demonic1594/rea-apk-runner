@@ -116,12 +116,12 @@ jobs:
             common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT"
             if [ "$FETCHLOG" = "true" ] && [ "$FIRSTSIGHT" = "true" ]; then
               echo "######## $n: pass 1 - the path of every run of every handler"
-              $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log
+              $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log || true
               echo "rc=$? $(cut -c1-200 work/out/$n.pass1)"; grep -a "pass 1\|fetch(es)" work/out/$n.pass1.log | cut -c1-300; rm -f work/out/$n.fetch1.txt
             fi
             [ "$FETCHLOG" = "true" ] && extra="$extra --fetchlog work/out/$n.fetch.txt"
             [ "$FIRSTSIGHT" = "true" ] && extra="$extra --firstsight work/out/$n.pieces.txt --paths-in work/out/$n.paths.txt"
-            $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --tail "$TAIL" $extra > work/out/$n.result 2> work/out/$n.log
+            $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --tail "$TAIL" $extra > work/out/$n.result 2> work/out/$n.log || true
             echo "rc=$? $(cat work/out/$n.result | cut -c1-300)"
             tail -n 4 work/out/$n.log | cut -c1-400
             r=$(cut -c1-200 work/out/$n.result)
@@ -135,18 +135,18 @@ jobs:
               echo "######## $n: the lifted handlers checked against a per-instruction trace of the first 400000 instructions"
               mkdir -p work/check && ln -sfn "$PWD/$stem"* work/check/
               t=work/check/cap-$PID-$CALL-$n
-              $PY $C/emu/ctx.py $t $common --max-instructions 400000 --fetchlog $t.fetch.txt --firstsight $t.pieces.txt --paths-in work/out/$n.paths.txt --live $t.live.txt > $t.result 2> $t.log
-              $PY $C/emu/checkpieces.py $t.pieces.txt $t.live.txt > work/out/$n.check.txt 2>&1; echo "check rc=$?"
+              $PY $C/emu/ctx.py $t $common --max-instructions 400000 --fetchlog $t.fetch.txt --firstsight $t.pieces.txt --paths-in work/out/$n.paths.txt --live $t.live.txt > $t.result 2> $t.log || mv -f $t.log work/out/$n.check.log
+              $PY $C/emu/checkpieces.py $t.pieces.txt $t.live.txt > work/out/$n.check.txt 2>&1 || true
               head -n 12 work/out/$n.check.txt | cut -c1-300
               rm -f $t.fetch.txt $t.pieces.txt $t.live.txt $t.jni.txt $t.reads.txt $t.data.txt $t.result $t.log
               echo "######## $n: what every handler does, and the program"
-              $PY engine-analysis/pieces.py work/out/$n.pieces.txt --keys work/out/$n.fetch.txt --templates work/out/$n.templates.txt -o work/out/$n.pieces.lift.txt > work/out/$n.pieces.out 2>&1; echo "pieces rc=$?"
+              $PY engine-analysis/pieces.py work/out/$n.pieces.txt --keys work/out/$n.fetch.txt --templates work/out/$n.templates.txt -o work/out/$n.pieces.lift.txt > work/out/$n.pieces.out 2>&1 || true
               cut -c1-700 work/out/$n.pieces.out
-              $PY engine-analysis/vmprogram.py work/out/$n.fetch.txt work/out/$n.templates.txt -o work/out/$n.program.txt > work/out/$n.program.out 2>&1; echo "program rc=$?"
+              $PY engine-analysis/vmprogram.py work/out/$n.fetch.txt work/out/$n.templates.txt -o work/out/$n.program.txt > work/out/$n.program.out 2>&1 || true
               cut -c1-300 work/out/$n.program.out; head -n 4 work/out/$n.program.txt | cut -c1-300
-              wc -l work/out/$n.fetch.txt work/out/$n.pieces.txt work/out/$n.paths.txt work/out/$n.templates.txt work/out/$n.program.txt
-              gzip -1 -f work/out/$n.fetch.txt work/out/$n.pieces.txt work/out/$n.paths.txt      # hundreds of megabytes as text
-              ls -la work/out | awk '{print $5, $9}' | grep "$n"
+              wc -c work/out/$n.* | sort -rn | head -n 16
+              gzip -1 -f work/out/$n.fetch.txt work/out/$n.pieces.txt work/out/$n.paths.txt || true   # hundreds of megabytes as text
+              ls -la work/out | awk '{print $5, $9}' | grep "$n" || true
             fi
             if [ "$LIFTER" = "true" ] && [ -s work/out/$n.trace ]; then
               echo "######## $n: the path without its noise"
