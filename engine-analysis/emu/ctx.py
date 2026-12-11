@@ -522,6 +522,13 @@ def main():
         log("ctx: memory at x1 (0x%x), 8 words: %s" % (x1, " ".join(e.rd((x1 & 0xffffffffffffffff) + 8 * k, 8).hex() for k in range(8))))
     except Exception as ex:
         log("ctx: x1 not readable: %s" % ex)
+    if not o.no_io:                                    # what the engine asked of the world: every import, Java call and system call, counted
+        import collections
+        cnt = collections.Counter(c[0] for c in e.calls)
+        with open(o.stem + ".calls.txt", "w") as fh:
+            for k, v in cnt.most_common():
+                fh.write("%8d  %s\n" % (v, k))
+        log("ctx: %d call(s) of %d kind(s) listed in %s.calls.txt" % (sum(cnt.values()), len(cnt), os.path.basename(o.stem)))
     if fetchlog:
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
