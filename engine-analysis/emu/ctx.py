@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--cert", default="kawaii")
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
+    ap.add_argument("--peek", action="append", default=[], help="LO:HI (from the engine's load address): at the end the bytes in that range are printed in the log, as hex (what a native left in the engine's data)")
     ap.add_argument("--patch", default="", help="OFF:HEXBYTES,...: bytes written into the engine's code before the run, at OFF from its load address (an experiment on one instruction; HEXBYTES little-endian)")
     ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte (an experiment on a decision that depends on the lease or on its signature)")
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
@@ -577,6 +578,10 @@ def main():
     if fetchlog:
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
+    for part in o.peek or []:
+        lo_, hi_ = (int(x, 0) for x in part.split(":"))
+        hi_ = min(hi_, lo_ + 1024)
+        log("ctx: peek E+0x%x..0x%x: %s" % (lo_, hi_, bytes(e.uc.mem_read(base + lo_, hi_ - lo_)).hex()))
         if fetchlog.pieces or fetchlog.paths_out:
             if fetchlog.pieces:
                 log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out" % (
