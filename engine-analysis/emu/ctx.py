@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--cert", default="kawaii")
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
+    ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte (an experiment on a decision that depends on the lease or on its signature)")
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
@@ -129,6 +130,7 @@ def main():
         o.clock += int(o.time_shift)
     if o.profile != "1.9.1" or captured:
         emu.use_profile(o.profile)
+        emu.use_tamper(o.tamper)
         emu.OLD["b4"] = base                           # the image came from this very run: its pointers are at this base
         extent = emu.image_extent(o.dumps)
         if extent:
@@ -564,6 +566,8 @@ def main():
             for nm, ar, lrr in e.jnicalls:
                 jf.write("%s(%s) from E+0x%x\n" % (nm, ", ".join("0x%x" % v for v in ar), lrr - base))
         log("ctx: %d call(s) into Java, listed in %s.jni.txt; the last: %s" % (len(e.jnicalls), os.path.basename(o.stem), e.jnicalls[-1][0]))
+        for t in (emu.TAMPER.done if emu.TAMPER is not None else []):
+            log("ctx: " + t)
     if tailblocks is not None:
         with open(o.stem + ".tail.txt", "w") as tf:
             tf.write("# the last %d block(s) of %d, then the last reads outside the thread's stack\n" % (len(tailblocks), state["n"]))

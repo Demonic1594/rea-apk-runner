@@ -108,6 +108,34 @@ PROFILE = {
 P = PROFILE["1.9.1"]
 
 
+class Tamper:
+    """--tamper N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native (counted in the order the native
+    asks for them, from 1), flip that bit of that byte. An experiment on a decision that depends on those bytes:
+    the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
+
+    def __init__(self, spec):
+        self.spec, self.n, self.done = {}, 0, []
+        for part in spec.split(","):
+            if part.strip():
+                a, b, c = part.split(":")
+                self.spec.setdefault(int(a), []).append((int(b, 0), int(c, 0)))
+
+    def apply(self, data):
+        self.n += 1
+        for off, bit in self.spec.get(self.n, []):
+            data[off % len(data)] ^= 1 << bit
+            self.done.append("tamper: byte-array region %d (%d byte(s)): byte %d, bit %d flipped" % (self.n, len(data), off, bit))
+
+
+TAMPER = None
+
+
+def use_tamper(spec):
+    """--tamper: the byte-array regions Java hands the native are changed on the way"""
+    global TAMPER
+    TAMPER = Tamper(spec) if spec else None
+
+
 def use_profile(name):
     """the constants of one engine version: NATIVES, ENGINE_SIZE and P (the callers read them as this module's globals)"""
     global NATIVES, ENGINE_SIZE, P
@@ -772,7 +800,10 @@ class Emu:
                     "GetLongArrayRegion", "GetFloatArrayRegion", "GetDoubleArrayRegion"):
             o = self.ph_oop(x1)
             if o and x4:
-                self.wr(x4, bytes(self.uc.mem_read(o + 12 + x2, x3)))
+                data = bytearray(bytes(self.uc.mem_read(o + 12 + x2, x3)))
+                if TAMPER is not None:                  # an experiment on a decision that depends on these bytes
+                    TAMPER.apply(data)
+                self.wr(x4, bytes(data))
             return 0
         if name == "GetObjectArrayElement":
             o = self.ph_oop(x1)
