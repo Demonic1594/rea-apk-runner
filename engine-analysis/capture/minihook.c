@@ -258,6 +258,55 @@ static void *waitForEngine(void *unused) {
     return NULL;
 }
 
+/* =====================================================================================================================
+   Code patches of the engine, for the vendor build at hand (1.9.3): where (from the load address), the word that has
+   to be there, the word put in its place. Only with the file KawaiiDebug/patch-engine, and each one only where its
+   word is found (the protected segment is encrypted until the engine starts, so this is tried again and again).
+   The expiry of the authorisation capability in nativeAuthorizationValid: the handler that starts at +0x2fa6304
+   reads the result of the comparison from the cell [sp+0x320] (`ldr x10, [x9, x8]`) and adds the base of a table
+   of two stream addresses; with `mov x10, xzr` the first entry, the valid one, is always taken (the emulator:
+   valid answers true with every clock tried).                                                              */
+#define PATCH_FLAG "/storage/emulated/0/KawaiiDebug/patch-engine"
+struct EnginePatch { unsigned long off; uint32_t expect, repl; const char *what; };
+static const struct EnginePatch ENGINE_PATCHES[] = {
+    {0x316c7e4, 0xf868692au, 0xaa1f03eau, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
+};
+
+static int patchEngine(void) {
+    uintptr_t base = engineBase(), page;
+    long pagesz = sysconf(_SC_PAGESIZE);
+    int i, n = 0;
+    if (!base || pagesz <= 0) return 0;
+    for (i = 0; i < (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]); i++) {
+        uint32_t *w = (uint32_t *) (base + ENGINE_PATCHES[i].off);
+        uint32_t have;
+        memcpy(&have, (const void *) w, 4);
+        if (have != ENGINE_PATCHES[i].expect) continue;
+        page = (uintptr_t) w & ~((uintptr_t) pagesz - 1);
+        if (mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+            logf("patch: engine+0x%lx: the page could not be made writable (%s)", ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].what);
+            continue;
+        }
+        *w = ENGINE_PATCHES[i].repl;
+        __builtin___clear_cache((char *) w, (char *) (w + 1));
+        mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_EXEC);
+        n++;
+        logf("patch: pid %d, engine+0x%lx: %08x -> %08x (%s)", (int) getpid(), ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].expect, ENGINE_PATCHES[i].repl, ENGINE_PATCHES[i].what);
+    }
+    return n;
+}
+
+static void *patchThread(void *unused) {
+    struct timespec ts = {0, 50000000};          /* 50 ms */
+    int i;
+    for (i = 0; i < 2400; i++) {                 /* up to 2 minutes */
+        if (patchEngine() > 0) return NULL;
+        nanosleep(&ts, NULL);
+    }
+    logf("patch: the engine's code never showed the words these patches are written for (pid %d)", (int) getpid());
+    return NULL;
+}
+
 __attribute__((constructor)) static void minihookInit(void) {
     FILE *f;
     pthread_t thread;
@@ -274,6 +323,10 @@ __attribute__((constructor)) static void minihookInit(void) {
     gCapExecOnly = access("/storage/emulated/0/KawaiiDebug/capture-exec", F_OK) == 0;
     gCapOn = access("/storage/emulated/0/KawaiiDebug/capture", F_OK) == 0 || gCapExecOnly;
 
+    if (access(PATCH_FLAG, F_OK) == 0) {
+        logf("patch: the file %s is there: the engine's code patches of this build are put in as soon as it is decrypted", PATCH_FLAG);
+        if (pthread_create(&thread, NULL, patchThread, NULL) == 0) pthread_detach(thread);
+    }
     if (tryPatch(0, 1) > 0) { signalReady("patched"); return; }
     logf("init: the engine's library is not mapped yet (pid %d) - watching for it", (int) getpid());
     writeFile("/storage/emulated/0/KawaiiDebug/minihook.state", "watching");
