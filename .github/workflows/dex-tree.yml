@@ -1,0 +1,62 @@
+name: dex-tree
+
+# The smali tree of one dex file of a sealed APK. The tree is the vendor's code in another form, so it is
+# sealed as well: it goes to the release `targets` as NAME.tar.gz.enc, and what is written against it (the
+# patch scripts, when the vendor re-obfuscates) is read from that copy.
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: 'The sealed APK in the release targets'
+        required: true
+        default: 'base_newest.apk'
+      dex:
+        description: 'The dex file inside the APK'
+        required: false
+        default: 'classes4.dex'
+      name:
+        description: 'Name of the tree in the release targets (kept as NAME.tar.gz.enc)'
+        required: true
+        default: 'smali-1.9.3'
+
+permissions:
+  contents: read
+
+jobs:
+  tree:
+    runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The tree, sealed into the release targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          DEX: ${{ inputs.dex }}
+          NAME: ${{ inputs.name }}
+        run: |
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets /tmp/tree "$ASSET" apkpatch.tar.gz
+          mkdir -p /tmp/tree/apkpatch && tar xzf /tmp/tree/apkpatch.tar.gz -C /tmp/tree/apkpatch
+          python3 -c "import zipfile,sys; open('/tmp/tree/classes.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/tmp/tree/$ASSET" "$DEX"
+          ls -la /tmp/tree/classes.dex | awk '{print $5, $9}'
+          java -Xmx1500m -cp "/tmp/tree/apkpatch/tools/apktool.jar:/tmp/tree/apkpatch/tools" BaksmaliDex /tmp/tree/classes.dex "/tmp/tree/$NAME"
+          echo "smali files: $(find "/tmp/tree/$NAME" -name '*.smali' | wc -l)"
+          tar -C /tmp/tree -czf "/tmp/tree/$NAME.tar.gz" "$NAME"
+          seal "/tmp/tree/$NAME.tar.gz"
+          gh release upload targets "/tmp/tree/$NAME.tar.gz.enc" --clobber
+          ls -la /tmp/tree/*.enc | awk '{print $5, $9}'
