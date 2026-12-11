@@ -1,6 +1,7 @@
 
 /* =====================================================================================================================
-   The capture. Only when the file KawaiiDebug/capture exists while this library is loaded; otherwise none of
+   The capture. Only when the file KawaiiDebug/capture exists while this library is loaded (or KawaiiDebug/capture-exec,
+   which catches only the two natives of a script execution); otherwise none of
    this runs. It saves, for the emulator, the state of the thread that enters one of the licence natives of the
    engine: the registers (cap-<pid>-<n>-<name>.ctx.json), its whole stack, the engine's writable data, and - once
    at the first sign-in, at the first authorize and at the first check - the rest of the memory of the process that
@@ -27,8 +28,10 @@
 #define CAPTURE_DIR "/storage/emulated/0/KawaiiDebug/capture-out"
 #endif
 #define CAP_CALLS 6                                  /* how many calls of each native save their state */
-#define CAP_N 7
-#define CAP_HEAP_NATIVES 4                           /* the first call of each of these many natives also saves the rest of the memory */
+#define CAP_N 9
+#define CAP_HEAP_NATIVES 6                           /* the first call of each of these many natives also saves the rest of the memory */
+#define CAP_BEGIN 4                                  /* where the two natives of a script execution are in the lists below */
+#define CAP_QUEUE 5
 #define CAP_QUEUE_LIMIT (512UL << 20)                /* at most this much copied memory waits to be written */
 #define CAP_HEAP_LIMIT (3UL << 30)                  /* at most this much memory per dump */
 #define CAP_MAPS_MAX 24000                 /* a big process has some 7000 mappings; a thread's stack can come late in the list */
@@ -45,11 +48,16 @@ static const char *const CAP_NAMES[CAP_N] = {
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeAuthorize",
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeAuthorizationValid",
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeInstall",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeBeginExecution",
+    "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeQueue",
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeBootstrap",
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeSuspendExpiredAuthorization",
     "Java_su_paramore_kawaiilua_ui_KawaiiLuaRuntimeBridge_nativeRevokeAuthorization",
 };
-static const char *const CAP_SHORT[CAP_N] = {"beginauthorization", "authorize", "authorizationvalid", "install", "bootstrap", "suspendexpired", "revoke"};
+static const char *const CAP_SHORT[CAP_N] = {"beginauthorization", "authorize", "authorizationvalid", "install", "begin", "queue", "bootstrap", "suspendexpired", "revoke"};
+
+static int gCapExecOnly = 0;                       /* the file KawaiiDebug/capture-exec instead of KawaiiDebug/capture: only the two natives of a
+                                                    script execution (nativeBeginExecution, nativeQueue) are caught, each with the memory at its first call */
 
 static int gCapCount[CAP_N];
 static int gCapHeapDone[CAP_N];
@@ -290,7 +298,7 @@ static int capFindNatives(struct MapLine *maps, int n, unsigned long *base, unsi
         if (!syms[i].st_name || !syms[i].st_value) continue;
         name = (const char *) (*base + strtab + syms[i].st_name);
         for (j = 0; j < CAP_N; j++)
-            if (!out[j] && strcmp(name, CAP_NAMES[j]) == 0) { out[j] = *base + (uintptr_t) syms[i].st_value; found++; }
+            if (!out[j] && !(gCapExecOnly && j != CAP_BEGIN && j != CAP_QUEUE) && strcmp(name, CAP_NAMES[j]) == 0) { out[j] = *base + (uintptr_t) syms[i].st_value; found++; }
     }
     return found;
 }

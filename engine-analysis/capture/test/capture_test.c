@@ -322,7 +322,7 @@ static int testImage(const char *path) {
     gCapMaps = mapsfile;
     n = capReadMaps(gMaps2, CAP_MAPS_MAX);
     r = capFindNatives(gMaps2, n, &base, &end, entries, 1);
-    check(r == CAP_N, "the seven natives are found by name in the image that runs");
+    check(r == CAP_N, "the natives are found by name in the image that runs");
     check(base == BASE, "the image at its load address is the one that runs, not the read-only copy below it");
     check(end == gEnd, "and its memory ends where its last mapping does");
     r = 1;

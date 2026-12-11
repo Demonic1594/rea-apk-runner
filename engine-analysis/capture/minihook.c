@@ -270,7 +270,8 @@ __attribute__((constructor)) static void minihookInit(void) {
         if (gRedirect[0] != '/' || stat(gRedirect, &st) != 0 || st.st_size < 1000000) gRedirect[0] = 0;
     }
     if (!gRedirect[0]) strcpy(gRedirect, DEFAULT_REDIRECT);
-    gCapOn = access("/storage/emulated/0/KawaiiDebug/capture", F_OK) == 0;
+    gCapExecOnly = access("/storage/emulated/0/KawaiiDebug/capture-exec", F_OK) == 0;
+    gCapOn = access("/storage/emulated/0/KawaiiDebug/capture", F_OK) == 0 || gCapExecOnly;
 
     if (tryPatch(0, 1) > 0) { signalReady("patched"); return; }
     logf("init: the engine's library is not mapped yet (pid %d) - watching for it", (int) getpid());
