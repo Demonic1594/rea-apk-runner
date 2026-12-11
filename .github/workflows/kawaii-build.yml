@@ -73,7 +73,7 @@ jobs:
         run: |
           sudo mkdir -p /workspace/apkpatch /workspace/rea-apk-runner/keys /workspace/rea-apk-runner/work/kawaii-nokey /storage/emulated/0/apks /tmp/opencode /usr/lib/jvm
           sudo chown -R "$USER" /workspace /storage /tmp/opencode
-          for k in DEBUG DEBUG2 DEBUG3 DEBUG4; do printf '%s' "${!k}" | base64 -d > "/workspace/rea-apk-runner/keys/${k,,}.keystore"; done   # the signing keys are secrets of the repository
+          for n in KEYSTORE_DEBUG KEYSTORE_DEBUG2 KEYSTORE_DEBUG3 KEYSTORE_DEBUG4; do k="${n#KEYSTORE_}"; printf '%s' "${!n}" | base64 -d > "/workspace/rea-apk-runner/keys/${k,,}.keystore"; done   # the signing keys are secrets of the repository
           ls -la /workspace/rea-apk-runner/keys | awk '{print $5, $9}'
           sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
           python3 -m venv /tmp/opencode/venv
