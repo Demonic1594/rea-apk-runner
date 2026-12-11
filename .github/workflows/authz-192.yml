@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       natives:
-        description: 'the captured calls to replay, comma separated (beginauthorization, authorize, authorizationvalid) or all'
+        description: 'the captured calls to replay, comma separated (beginauthorization, authorize, authorizationvalid, install, begin, queue, bootstrap) or all'
         default: 'all'
       call:
         description: 'the number of the call (1 = the first one, the one with the saved memory)'
@@ -142,6 +142,7 @@ jobs:
               1.9.2.beginauthorization) off=0x1231924 ;; 1.9.2.authorize) off=0x12329dc ;; 1.9.2.authorizationvalid) off=0x1233a90 ;; 1.9.2.install) off=0x122f7dc ;;
               1.9.3.beginauthorization) off=0x1231964 ;; 1.9.3.authorize) off=0x1232a1c ;; 1.9.3.authorizationvalid) off=0x1233ad0 ;; 1.9.3.install) off=0x122f81c ;;
               1.9.2.begin) off=0x1230398 ;; 1.9.2.queue) off=0x1230b60 ;; 1.9.3.begin) off=0x12303d8 ;; 1.9.3.queue) off=0x1230ba0 ;;
+              1.9.2.bootstrap) off=0x123420c ;; 1.9.3.bootstrap) off=0x123424c ;;
               *) echo "unknown native $n for version $VERSION"; exit 1 ;;
             esac
             stem=$P/cap-$PID-$CALL-$n
