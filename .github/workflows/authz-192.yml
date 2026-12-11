@@ -192,6 +192,7 @@ jobs:
           gh release upload kawaii-vm kawaii-192-*.zip --clobber
 
       - uses: actions/upload-artifact@v4
+        retention-days: 2
         if: always()
         with:
           name: authz-192

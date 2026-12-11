@@ -109,6 +109,7 @@ jobs:
           gh release upload kawaii-vm work/kawaii-vm-traces.zip --clobber
 
       - uses: actions/upload-artifact@v4
+        retention-days: 2
         if: always()
         with:
           name: kawaii-vm-traces

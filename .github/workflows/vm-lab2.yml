@@ -92,6 +92,7 @@ jobs:
           ids=$(cut -f1 work/gen/index_${{ matrix.shard }}.tsv | tail -n +2 | paste -sd,)
           python3 vm-lab2/check2.py work/samples --tool work/vm2-shard --ids "$ids"
       - uses: actions/upload-artifact@v4
+        retention-days: 2
         if: ${{ matrix.shard < fromJson(github.event.inputs.shards || '20') }}
         with:
           name: vm2-shard-${{ matrix.shard }}
@@ -203,6 +204,7 @@ jobs:
           gh release upload vm-lab2 work/vm-lab2-challenge.zip work/vm-lab2-answers.zip work/vm-lab2-with-source.zip --clobber
           gh release view vm-lab2 --json assets --jq '.assets[] | "\(.name) \(.size)"'
       - uses: actions/upload-artifact@v4
+        retention-days: 2
         if: always()
         with:
           name: vm-lab2
