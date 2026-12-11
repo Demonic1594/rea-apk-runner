@@ -139,7 +139,10 @@ def main():
     t.maps = o.maps                                     # the phone's maps: the loaded modules as they were
     t.pid, t.tid = ctx.get("pid"), ctx.get("tid")       # the process and the thread of the capture
     t.clock_f = float(ctx.get("time", o.clock)) + o.time_shift  # the capture's time, to the fraction of a second
-    t.boot_epoch = o.boot_epoch if o.boot_epoch is not None else ctx.get("boot_epoch")     # None when neither says it: the wall clock is answered for every clock
+    boot_epoch = o.boot_epoch if o.boot_epoch is not None else ctx.get("boot_epoch")
+    if boot_epoch is None and ctx.get("boottime_ns"):       # the capture builds since the fifth say what the boottime clock read
+        boot_epoch = float(ctx["time"]) - int(ctx["boottime_ns"]) / 1e9
+    t.boot_epoch = boot_epoch                               # None when nothing says it: the wall clock is answered for every clock
     t.dumps = o.dumps; t.cert = o.cert; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
