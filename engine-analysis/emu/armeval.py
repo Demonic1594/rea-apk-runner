@@ -248,6 +248,8 @@ class Eval:
             c = self.cond(i, a)
         vals = [self.operand(i, a, o) for o in ops[1:] if o.type in (AC.ARM64_OP_IMM, AC.ARM64_OP_REG)]
         old = lambda: self.operand(i, a, ops[0])          # the value of the destination register before the instruction
+        if base in ("paciasp", "pacibsp", "autiasp", "autibsp", "pacia", "pacib", "autia", "autib", "xpaci", "xpacd"):
+            return self.value(a, lively.ridx(i.reg_name(dst.reg))) & M64, None     # no pointer authentication: the register as it was
         if base == "mov":
             return vals[0] & mask, None
         if base == "movz":
