@@ -35,7 +35,7 @@ on:
         required: false
         default: 'debug'
       version:
-        description: 'The vendor version of the inputs: 1.9.1 (base.apk) or 1.9.2 (base_new.apk)'
+        description: 'The vendor version: 1.9.1 (base.apk), 1.9.2 (base_new.apk) or 1.9.3 (base_newest.apk)'
         required: false
         default: '1.9.2'
 
@@ -87,15 +87,22 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           mkdir -p /tmp/dl
-          if [ "$VERSION" = "1.9.1" ]; then ASSET=base.apk; DEST=base.apk; else ASSET="base_new.apk"; DEST="base_new.apk"; fi   # 1.9.2: the file the user dropped in
+          case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
           assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
-          mv "/tmp/dl/$ASSET" "/storage/emulated/0/apks/$DEST"
-          sha256sum "/storage/emulated/0/apks/$DEST"
+          mv "/tmp/dl/$ASSET" "/storage/emulated/0/apks/$ASSET"
+          sha256sum "/storage/emulated/0/apks/$ASSET"
           tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace/apkpatch
           tar xzf "/tmp/dl/$INPUTS" -C /workspace/rea-apk-runner/work/kawaii-nokey
           ls /workspace/rea-apk-runner/work/kawaii-nokey | head -n 40
+          # the tree the patch is written against is made from this version's APK: the vendor re-obfuscates from one build to the next
+          # (patch_nokey.py has the renames it found; 1.9.2's tree comes out identical to the one that travelled in the inputs)
+          python3 -c "import zipfile,sys; open('/tmp/dl/classes4.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$ASSET" classes4.dex
+          W=/workspace/rea-apk-runner/work/kawaii-nokey
+          rm -rf "$W/smali.orig"
+          java -Xmx1500m -cp "/workspace/apkpatch/tools/apktool.jar:/workspace/apkpatch/tools" BaksmaliDex /tmp/dl/classes4.dex "$W/smali.orig"
+          echo "smali files: $(find "$W/smali.orig" -name '*.smali' | wc -l)"
 
       - uses: actions/setup-go@v5
         with:
@@ -123,7 +130,7 @@ jobs:
             ./mini/build.sh "$NDK" mini/minihook.so
             echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
             rm -rf /tmp/captest && mkdir -p /tmp/captest/lib
-            if [ "$VERSION" = "1.9.1" ]; then BASEAPK=base.apk; else BASEAPK=base_new.apk; fi
+            case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; *) BASEAPK=base_newest.apk;; esac
             python3 -c "import zipfile,sys; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/storage/emulated/0/apks/'+sys.argv[1]).read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))" "$BASEAPK"
             cc -O1 -o /tmp/captest/captest-x86 mini/test/capture_test.c || exit 1
             /tmp/captest/captest-x86 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-x86 || { echo "the capture's code fails its test on x86-64"; exit 1; }
