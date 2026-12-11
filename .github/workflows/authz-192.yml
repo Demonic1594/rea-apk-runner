@@ -103,7 +103,7 @@ jobs:
           ln -sfn "$PWD/work/cap192/${{ inputs.pid }}/engine" work/cap192/${{ inputs.pid }}/dumps/dump-b4
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
           python3 -c "import unicorn, capstone; print('unicorn', unicorn.__version__, 'capstone', capstone.__version__)"
-          ls work/cap192 work/cap192/${{ inputs.pid }} | head -n 70
+          (ls work/cap192 work/cap192/${{ inputs.pid }} | head -n 70) || true
 
       - name: Replay and lift
         env:
