@@ -786,7 +786,7 @@ decided twice in one place: the signature of the lease is tested at three separa
 true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
 shows the load (`engine-analysis/patchkit-findsite.py`).
 
-**The patch.** Ten stubs and one word, all in the engine's own code, all put in by the native library of the
+**The patch.** Twelve stubs and one word, all in the engine's own code, all put in by the native library of the
 build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits at the instruction
 after a select's load: if the register holds that jump's refused address, it is replaced by the accepted one;
 the flags, the register the stub uses and the two displaced instructions are kept.
@@ -800,6 +800,8 @@ the flags, the register the stub uses and the two displaced instructions are kep
 | `E+0x332565c` | x24 | `2a50869` -> `2b9e8cc` | permit: the challenge's echo |
 | `E+0x34891a8` | x0 | `29ce1e5` -> `29ce2a8` | permit: the script's line |
 | `E+0x3104d04` | x21 | `272edd1` -> `272ee8e` | permit: the expiry |
+| `E+0x34349c4` | x30 | `2e1cae8` -> `2e1cba4` | permit: the challenge's echo, tested again |
+| `E+0x304bf28` | x10 | `32aa046` -> `32aa116` | permit: the expiry, tested again |
 | `E+0x2ed742c` | x23 | `28900bf` -> `288fff6` | permit: the header |
 | `E+0x2619858` | x5 | `2c28fe7` -> `2c28f29` | permit: a late check, 1 |
 | `E+0x2f787b4` | x24 | `2a84058` -> `2a83f8e` | permit: a late check, 2 |
@@ -811,9 +813,11 @@ them in the application.)
 **In the emulator.**
 - `nativeAuthorize` with one bit of the lease's signature flipped: answers true, 49,878,701 blocks, and the
   capability is installed exactly as on the phone. Without the patch it answers false at 41,499,522.
-- `nativeQueue` with one bit of the permit's header, session line or script line flipped: the script runs to
-  the end as in the true run (27.49 million blocks). With the echo of the challenge or the expiry flipped, a
-  second check of each still refuses: not patched yet, and not needed when they are what they should be.
+- `nativeQueue` with one bit of the permit's header, session line, script line or the echo of the challenge
+  flipped: the script runs to the end as in the true run (27.49 million blocks). With the expiry flipped, a
+  third test of the time near the end still refuses; and a permit that is not well-formed text is refused
+  before any of this, so the permit made at home has to be well-formed, with the real echo of the challenge
+  and fresh times.
 - `nativeAuthorizationValid` with every clock a day ahead: true.
 
 **In the application.** Two files turn it on, both in `KawaiiDebug`:
@@ -825,6 +829,6 @@ them in the application.)
 - `patch-engine`: the engine is patched as above, the native revoke is never called, and a script runs through
   `NoKey.execute`: the challenge is asked for, a permit is written around it, `nativeQueue` is called.
 
-**Not done:** the application has not run with these files yet (the phone was off); the two second checks of the
-permit's echo and expiry; the rest of the runtime's own re-checks while a script runs.
+**Not done:** the application has not run with these files yet (the phone was off); the third test of the
+permit's time; the rest of the runtime's own re-checks while a script runs.
 
