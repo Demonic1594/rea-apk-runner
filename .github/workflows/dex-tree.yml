@@ -21,7 +21,7 @@ on:
         default: 'smali-1.9.3'
 
 permissions:
-  contents: read
+  contents: write       # the sealed tree is uploaded to the release targets
 
 jobs:
   tree:
