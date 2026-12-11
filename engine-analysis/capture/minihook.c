@@ -259,51 +259,109 @@ static void *waitForEngine(void *unused) {
 }
 
 /* =====================================================================================================================
-   Code patches of the engine, for the vendor build at hand (1.9.3): where (from the load address), the word that has
-   to be there, the word put in its place. Only with the file KawaiiDebug/patch-engine, and each one only where its
-   word is found (the protected segment is encrypted until the engine starts, so this is tried again and again).
-   The expiry of the authorisation capability in nativeAuthorizationValid: the handler that starts at +0x2fa6304
-   reads the result of the comparison from the cell [sp+0x320] (`ldr x10, [x9, x8]`) and adds the base of a table
-   of two stream addresses; with `mov x10, xzr` the first entry, the valid one, is always taken (the emulator:
-   valid answers true with every clock tried).                                                              */
+   Code patches of the engine, for the vendor build at hand (1.9.3). Only with the file KawaiiDebug/patch-engine,
+   and each one only where its expected words are found (the protected segment is encrypted until the engine starts,
+   so this is tried again and again). Found with the emulator: engine-analysis/REPORT-vm-of-the-engine.md, section 9.
+   1. The expiry of the authorisation capability in nativeAuthorizationValid: the handler that starts at +0x2fa6304
+      reads the result of the comparison from the cell [sp+0x320] (`ldr x10, [x9, x8]`) and adds the base of a table
+      of two stream addresses; with `mov x10, xzr` the first entry, the valid one, is always taken.
+   2. The signature of the lease in nativeAuthorize: the machine's select op copies the stream address it chose
+      (`orr x21, x2, x13, lsr #32` at +0x33ca940); for this one branch the fall-through is 0x2ee5a79 (refused) and
+      the jump target 0x2ee5b42 (accepted). The six words from there are replaced by a branch to a stub written
+      into the zeroed cave at the start of the protected segment; the stub turns the fall-through into the jump
+      target, runs the six words, and returns. (engine-analysis/patchkit-sigsite.py writes the same words for the
+      emulator.)                                                                                                */
 #define PATCH_FLAG "/storage/emulated/0/KawaiiDebug/patch-engine"
 struct EnginePatch { unsigned long off; uint32_t expect, repl; const char *what; };
 static const struct EnginePatch ENGINE_PATCHES[] = {
     {0x316c7e4, 0xf868692au, 0xaa1f03eau, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
 };
+#define SIG_SITE 0x33ca940
+#define SIG_CAVE 0x2459100
+#define SIG_FALLTHROUGH 0x2ee5a79
+#define SIG_TARGET 0x2ee5b42
+static const uint32_t SIG_SITE_WORDS[6] = {0xaa4d8055u, 0xd3407c1cu, 0x53003ccdu, 0x386d6824u, 0xda9f83e3u, 0xeb0302dbu};
+static int gPatchLeft = (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]) + 1;   /* the word patches and the stub */
+
+static int unprotect(uintptr_t page, long pagesz) {
+    return mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE | PROT_EXEC);
+}
+
+static int patchSignatureDecision(unsigned long base) {
+    long pagesz = sysconf(_SC_PAGESIZE);
+    uint32_t stub[14], site[5];
+    volatile uint32_t *s = (volatile uint32_t *) (base + SIG_SITE), *c = (volatile uint32_t *) (base + SIG_CAVE);
+    uintptr_t ps = (uintptr_t) s & ~((uintptr_t) pagesz - 1), pc = (uintptr_t) c & ~((uintptr_t) pagesz - 1);
+    int i;
+    if (pagesz <= 0) return -1;
+    for (i = 0; i < 6; i++) if (s[i] != SIG_SITE_WORDS[i]) return 0;
+    for (i = 0; i < 16; i++) if (c[i] != 0) {
+        logf("patch: engine+0x%x is not the zeroed cave the stub was written for - the signature decision is left alone", SIG_CAVE);
+        return -1;
+    }
+    stub[0] = 0xd2800000u | ((SIG_FALLTHROUGH & 0xffffu) << 5) | 16u;   /* movz x16, #lo */
+    stub[1] = 0xf2a00000u | ((SIG_FALLTHROUGH >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
+    stub[2] = 0xeb00001fu | (16u << 16) | (2u << 5);                   /* cmp x2, x16 */
+    stub[3] = 0x54000001u | (3u << 5);                                 /* b.ne +3 */
+    stub[4] = 0xd2800000u | ((SIG_TARGET & 0xffffu) << 5) | 2u;        /* movz x2, #lo */
+    stub[5] = 0xf2a00000u | ((SIG_TARGET >> 16) << 5) | 2u;            /* movk x2, #hi, lsl #16 */
+    for (i = 0; i < 6; i++) stub[6 + i] = SIG_SITE_WORDS[i];           /* the six displaced words */
+    stub[12] = 0xf84107f0u;                                            /* ldr x16, [sp], #16 */
+    stub[13] = 0x14000000u | ((((SIG_SITE + 24) - (SIG_CAVE + 0x34)) >> 2) & 0x3ffffffu);   /* b back */
+    site[0] = 0xf81f0ff0u;                                             /* str x16, [sp, #-16]! */
+    site[1] = 0x58000050u;                                             /* ldr x16, +8 */
+    site[2] = 0xd61f0200u;                                             /* br x16 */
+    memcpy(&site[3], (const void *) &c, 8);                            /* the literal: the stub's address */
+    if (unprotect(pc, pagesz) != 0) { logf("patch: the cave's page could not be made writable"); return -1; }
+    if (unprotect(ps, pagesz) != 0) {
+        mprotect((void *) pc, (size_t) pagesz, PROT_READ | PROT_EXEC);
+        logf("patch: the page of engine+0x%x could not be made writable", SIG_SITE);
+        return -1;
+    }
+    for (i = 0; i < 14; i++) c[i] = stub[i];
+    __builtin___clear_cache((char *) c, (char *) (c + 14));
+    for (i = 0; i < 5; i++) s[i] = site[i];
+    __builtin___clear_cache((char *) s, (char *) (s + 5));
+    mprotect((void *) ps, (size_t) pagesz, PROT_READ | PROT_EXEC);
+    mprotect((void *) pc, (size_t) pagesz, PROT_READ | PROT_EXEC);
+    logf("patch: pid %d, the signature decision of nativeAuthorize takes its accepted path (stub at engine+0x%x, branch at engine+0x%x)",
+         (int) getpid(), SIG_CAVE, SIG_SITE);
+    return 1;
+}
 
 static int patchEngine(void) {
     uintptr_t base = engineBase(), page;
     long pagesz = sysconf(_SC_PAGESIZE);
-    int i, n = 0;
-    if (!base || pagesz <= 0) return 0;
+    int i, r;
+    if (!base || pagesz <= 0) return gPatchLeft;
     for (i = 0; i < (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]); i++) {
-        uint32_t *w = (uint32_t *) (base + ENGINE_PATCHES[i].off);
-        uint32_t have;
+        uint32_t *w = (uint32_t *) (base + ENGINE_PATCHES[i].off), have;
         memcpy(&have, (const void *) w, 4);
+        if (have == ENGINE_PATCHES[i].repl) continue;
         if (have != ENGINE_PATCHES[i].expect) continue;
         page = (uintptr_t) w & ~((uintptr_t) pagesz - 1);
-        if (mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        if (unprotect(page, pagesz) != 0) {
             logf("patch: engine+0x%lx: the page could not be made writable (%s)", ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].what);
+            gPatchLeft--;
             continue;
         }
         *w = ENGINE_PATCHES[i].repl;
         __builtin___clear_cache((char *) w, (char *) (w + 1));
         mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_EXEC);
-        n++;
+        gPatchLeft--;
         logf("patch: pid %d, engine+0x%lx: %08x -> %08x (%s)", (int) getpid(), ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].expect, ENGINE_PATCHES[i].repl, ENGINE_PATCHES[i].what);
     }
-    return n;
+    r = patchSignatureDecision(base);
+    if (r > 0) gPatchLeft--;
+    else if (r < 0) gPatchLeft--;
+    return gPatchLeft;
 }
 
 static void *patchThread(void *unused) {
     struct timespec ts = {0, 50000000};          /* 50 ms */
     int i;
-    for (i = 0; i < 2400; i++) {                 /* up to 2 minutes */
-        if (patchEngine() > 0) return NULL;
-        nanosleep(&ts, NULL);
-    }
-    logf("patch: the engine's code never showed the words these patches are written for (pid %d)", (int) getpid());
+    for (i = 0; i < 2400 && patchEngine() > 0; i++) nanosleep(&ts, NULL);   /* up to 2 minutes */
+    if (gPatchLeft > 0) logf("patch: %d of the engine's code patches were never placed (pid %d)", gPatchLeft, (int) getpid());
     return NULL;
 }
 
