@@ -44,6 +44,15 @@ on:
       time_shift:
         description: 'seconds added to every clock the engine reads (an experiment on a decision that depends on the time)'
         default: '0'
+      cert:
+        description: 'kawaii | debug: the signing certificate the Java side answers (an experiment on a decision that depends on it)'
+        default: 'kawaii'
+      sdk:
+        description: 'what Build.VERSION.SDK_INT answers (empty: the emulator''s 37)'
+        default: ''
+      extra:
+        description: 'more options of ctx.py, verbatim'
+        default: ''
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -97,6 +106,9 @@ jobs:
           FETCHLOG: ${{ inputs.fetchlog }}
           FIRSTSIGHT: ${{ inputs.firstsight }}
           SHIFT: ${{ inputs.time_shift }}
+          CERT: ${{ inputs.cert }}
+          SDK: ${{ inputs.sdk }}
+          EXTRA: ${{ inputs.extra }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -117,7 +129,7 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT"
+            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT --cert $CERT $([ -n "$SDK" ] && echo --sdk $SDK) $EXTRA"
             if [ "$FETCHLOG" = "true" ] && [ "$FIRSTSIGHT" = "true" ]; then
               echo "######## $n: pass 1 - the path of every run of every handler"
               $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log || true
