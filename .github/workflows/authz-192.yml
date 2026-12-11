@@ -53,6 +53,12 @@ on:
       extra:
         description: 'more options of ctx.py, verbatim'
         default: ''
+      inputs_asset:
+        description: 'the sealed tarball of the release targets with the capture to replay (cap192/<pid>/...): for pid 2778 cap192-replay-inputs.tar.gz, for pid 24085 cap24085-install-inputs.tar.gz'
+        default: 'cap192-replay-inputs.tar.gz'
+      assets:
+        description: 'other sealed files of the release targets to take into work/dl (space separated)'
+        default: ''
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -87,8 +93,9 @@ jobs:
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
-          assets work/dl cap192-replay-inputs.tar.gz cap192-emu.tar.gz base_new.apk
-          tar xzf work/dl/cap192-replay-inputs.tar.gz -C work
+          # shellcheck disable=SC2086
+          assets work/dl "$INPUTS_ASSET" cap192-emu.tar.gz base_new.apk $ASSETS
+          tar xzf "work/dl/$INPUTS_ASSET" -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192          # the emulator as it is now (it changes more often than the capture)
           mkdir -p work/cap192/${{ inputs.pid }}/dumps
           ln -sfn "$PWD/work/cap192/${{ inputs.pid }}/engine" work/cap192/${{ inputs.pid }}/dumps/dump-b4
@@ -113,6 +120,8 @@ jobs:
           CERT: ${{ inputs.cert }}
           SDK: ${{ inputs.sdk }}
           EXTRA: ${{ inputs.extra }}
+          INPUTS_ASSET: ${{ inputs.inputs_asset }}
+          ASSETS: ${{ inputs.assets }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -125,6 +134,7 @@ jobs:
               beginauthorization) off=0x1231924 ;;
               authorize) off=0x12329dc ;;
               authorizationvalid) off=0x1233a90 ;;
+              install) off=0x122f7dc ;;
               *) echo "unknown native $n"; exit 1 ;;
             esac
             stem=$P/cap-$PID-$CALL-$n
@@ -133,7 +143,7 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT --cert $CERT ${SDK:+--sdk $SDK} $EXTRA"
+            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID ${BOOT:+--boot-epoch $BOOT} --time-shift $SHIFT --cert $CERT ${SDK:+--sdk $SDK} $EXTRA"
             if [ "$FETCHLOG" = "true" ] && [ "$FIRSTSIGHT" = "true" ]; then
               echo "######## $n: pass 1 - the path of every run of every handler"
               $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log || true
