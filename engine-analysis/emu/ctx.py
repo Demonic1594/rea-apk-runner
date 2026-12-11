@@ -524,7 +524,7 @@ def main():
                     fetchlog.npieces, len(fetchlog.pid), fetchlog.pidx, fetchlog.perr))
             if fetchlog.table:
                 log("ctx: first sight, pass 2: %d run(s) did not take the path pass 1 saw; %d path(s) known, %d lifted" % (
-                    fetchlog.mismatch, sum(len(t[0]) for t in fetchlog.table.values()), len(fetchlog.paths)))
+                    fetchlog.mismatch, sum(len(t[0]) for t in fetchlog.table.values()), sum(len(v) for v in fetchlog.paths.values())))
             elif fetchlog.paths_out:
                 log("ctx: pass 1: %d path(s) over %d handler(s), %d run(s)" % (
                     sum(len(d) for d in fetchlog.pid.values()), len(fetchlog.pid), sum(len(v) for v in fetchlog.occ.values())))

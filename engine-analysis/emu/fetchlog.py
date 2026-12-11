@@ -224,7 +224,7 @@ class FetchLog:
             return
         if self.piece is not None:                     # the run being recorded ends before this fetch
             self.close_piece(uc, pc)
-        elif self.pieces and self.prev is not None:    # the path of the run that ends here is now complete
+        elif (self.pieces or self.paths_out) and self.prev is not None:   # the path of the run that ends here is now complete
             self.note_path(self.prev[0], tuple(self.seq))
         self.seq = []
         self.n += 1
@@ -250,7 +250,7 @@ class FetchLog:
         self.bstart, self.bsize = address, size
         if self.piece is not None:
             self.record_block(uc, address, size)
-        if self.f is not None or self.pieces:
+        if self.f is not None or self.pieces or self.paths_out:
             self.seq.append(address)
         if self.f is None or not inside(address):
             return
