@@ -694,12 +694,14 @@ into a key register which is the running XOR of every value decoded so far.
 | `nativeBeginAuthorization` | 7,839,717 | 891,147 | 13,409 | 26,418 |
 | `nativeAuthorizationValid` | 69,007 | 7,870 | 1,989 | 2,850 |
 
-**What `nativeAuthorize` verifies with.** Two things stand out of the lifted pieces: the engine holds the
-initial values and the round constants of SHA-512 at `E+0x4db788` and `E+0x4db7b8`, with a native SHA-512
-at about `E+0x137b000` that writes its digest into the engine's data at `E+0x2444d10`; and the low word of
-the prime of NIST P-256 (`0xffffffff00000001`) is moved through the frame in the arithmetic of the machine.
-With a 64-byte signature, this is an ECDSA verification over P-256 of a SHA-512 digest, done in the machine's
-own code, which is what costs 48 million blocks. The public key has not been located.
+**What `nativeAuthorize` computes.** The engine holds the initial values and the round constants of SHA-512 at
+`E+0x4db788` and `E+0x4db7b8`, with a native SHA-512 at about `E+0x137b000` that writes its digest into the
+engine's data at `E+0x2444d10`. The application hands the native a second part of 64 bytes. What checks those
+64 bytes is not identified. None of the parameters of NIST P-256, nor any point of that curve, is in the
+engine's image (in plain form or in the 2^62 radix form OpenSSL keeps them in), in the lifted pieces, or in
+the memory the machine read during the replay. The constant `0xffffffff00000001`, 3,048 times in the machine's
+cells, is the low 64 bits of the prime of P-256 and equally the 64-bit prime 2^64 - 2^32 + 1; by itself it
+decides nothing.
 
 **What `nativeInstall` does.** With a capture that has a memory snapshot at the install call (capture
 24085), the replay passes the capability check and runs 720,979 blocks: it resolves the Roblox runtime
@@ -721,6 +723,6 @@ runs 42 million blocks and stops where the machine asks Java for the account str
 the account at the entry then holds bytes of the APK's directory. On the runner only seven of the
 snapshot's heap pieces are present, so the account string's pages are not there either.
 
-**Not done:** the public key of the lease's signature; the rest of the install path (threads); the
+**Not done:** the scheme that checks the lease's signature; the rest of the install path (threads); the
 overwrite of the account slot in the emulator; the emulator's missing Java answers after the account.
 
