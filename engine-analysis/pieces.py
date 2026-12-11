@@ -136,13 +136,15 @@ CALL = __import__("re").compile(r"\s+E\+([0-9a-f]+)\s+call (.*)$")
 
 def flatten(T, lines, starts):
     """drop the `bl` instructions the flattening of the handler's code uses as jumps to its next block; a call
-    anywhere else is a call and stays (the lines carry the address of their instruction)"""
+    anywhere else is a call and stays, with where it goes"""
     import re
-    blk, k = {}, 0                         # instruction address -> the number of its block in the run
+    blk, k, target = {}, 0, {}            # instruction address -> its block in the run, -> where a call goes
     for e in T:
         if k + 1 < len(starts) and e.pc == starts[k + 1]:
             k += 1
         blk[e.pc] = k
+        if e.kind == "call" and e.target is not None:
+            target[e.pc] = e.target
     out = []
     for l in lines:
         m = CALL.match(l)
@@ -154,7 +156,10 @@ def flatten(T, lines, starts):
         k = blk.get(a)
         if mt and k is not None and k + 1 < len(starts) and starts[k + 1] == int(mt.group(1), 16):
             continue                                   # the next block of the piece: a jump
-        out.append("   call E+0x%s" % mt.group(1) if mt else l)
+        if a in target:
+            out.append("   call E+0x%x" % target[a])   # a call into the engine's own code
+        else:
+            out.append("   call (outside the engine)")
     return out
 
 
