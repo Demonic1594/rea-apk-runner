@@ -11,6 +11,8 @@ jump chose is copied: there, if that address is this branch's refused address, i
     2f787b4 x24   2a84058 ->  2a83f8e    nativeQueue: the permit's late gate 2 (fetch 2,802,069)
     324b064 x29   2ebbee7 ->  2ebbe1d    nativeQueue: the permit's line 2, the session line (fetch 108,222)
     332565c x24   2a50869 ->  2b9e8cc    nativeQueue: the permit's line 4, the challenge's echo (fetch 230,757)
+    34891a8 x0    29ce1e5 ->  29ce2a8    nativeQueue: the permit's line 3 (fetch 185,017)
+    3104d04 x21   272edd1 ->  272ee8e    nativeQueue: the permit's expiry (fetch 314,486)
 
 The site's two words are replaced by `str x16, [sp, #-16]!` and a branch to a stub in the zeroed cave at the start
 of the protected segment; the stub keeps the flags (under the stack pointer, next to x16) and the two words.
@@ -24,7 +26,9 @@ STUBS = [(0x33CA940, 2, 0x2EE5A79, 0x2EE5B42, 0xAA4D8055, 0xD3407C1C),
          (0x360FEC0, 4, 0x2802C33, 0x2802B6C, 0xF800E364, 0x1A1403B8),
          (0x2F787B4, 24, 0x2A84058, 0x2A83F8E, 0xAA158306, 0x1A809402),
          (0x324B064, 29, 0x2EBBEE7, 0x2EBBE1D, 0x1AD924B9, 0x5AC00A67),
-         (0x332565C, 24, 0x2A50869, 0x2B9E8CC, 0x9A130375, 0xF90004D8)]
+         (0x332565C, 24, 0x2A50869, 0x2B9E8CC, 0x9A130375, 0xF90004D8),
+         (0x34891A8, 0, 0x29CE1E5, 0x29CE2A8, 0x1A9BB177, 0xEA2C0182),
+         (0x3104D04, 21, 0x272EDD1, 0x272EE8E, 0xF8387AF5, 0xAA1D03E4)]
 CAVE0 = 0x2459100
 w = lambda x: x.to_bytes(4, "little")
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
