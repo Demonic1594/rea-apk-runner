@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--cert", default="kawaii")
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
+    ap.add_argument("--patch", default="", help="OFF:HEXBYTES,...: bytes written into the engine's code before the run, at OFF from its load address (an experiment on one instruction; HEXBYTES little-endian)")
     ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte (an experiment on a decision that depends on the lease or on its signature)")
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
@@ -490,6 +491,12 @@ def main():
             except Exception:
                 pass
     log("ctx: %d object(s) the native was given, written down before the run" % len(e.entry_oops))
+    for part in [p for p in (o.patch or "").split(",") if p.strip()]:
+        off_, hex_ = part.split(":")
+        off_, new_ = int(off_, 0), bytes.fromhex(hex_)
+        old_ = bytes(e.uc.mem_read(base + off_, len(new_)))
+        e.wr(base + off_, new_)
+        log("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()))
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
     except UcError as ex:
