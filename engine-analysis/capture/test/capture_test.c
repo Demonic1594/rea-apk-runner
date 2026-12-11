@@ -389,12 +389,17 @@ static int testThread(void) {
 /* 2c. the memory is read with a syscall: what is there is read as it is, and on a real kernel a page that is
       no longer there is counted and nothing crashes (qemu-user, which runs this test, dies on that call itself:
       under it only the copy of what is there is tried) */
+static char gSelfMaps[400000];
 static int testUnderQemu(void) {
-    char p[600];
-    ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n <= 0) return 0;
-    p[n] = 0;
-    return strstr(p, "qemu") != NULL;
+    FILE *f;
+    size_t n;
+    if (getenv("CAPTEST_UNDER_QEMU")) return 1;
+    f = fopen("/proc/self/maps", "r");                  /* under qemu-user these are the maps of the emulator itself */
+    if (!f) return 0;
+    n = fread(gSelfMaps, 1, sizeof gSelfMaps - 1, f);
+    fclose(f);
+    gSelfMaps[n] = 0;
+    return strstr(gSelfMaps, "qemu") != NULL;
 }
 
 static void testReadMemory(void) {
