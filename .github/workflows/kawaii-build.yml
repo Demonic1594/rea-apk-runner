@@ -177,6 +177,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 2
           name: kawaii-build-logs
           path: |
             /workspace/rea-apk-runner/work/kawaii-nokey/out/*.log
@@ -187,6 +188,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 2
           name: kawaii-apks
           path: /storage/emulated/0/apks/kawaii-*.apk
           if-no-files-found: error

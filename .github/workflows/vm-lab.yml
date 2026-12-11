@@ -124,8 +124,8 @@ jobs:
           gh release view vm-lab --json assets --jq '.assets[] | "\(.name) \(.size)"'
 
       - uses: actions/upload-artifact@v4
-        retention-days: 2
         with:
+          retention-days: 2
           name: vm-lab
           path: work/*.zip
           if-no-files-found: error

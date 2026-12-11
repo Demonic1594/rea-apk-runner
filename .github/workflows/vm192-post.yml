@@ -74,9 +74,9 @@ jobs:
           gh release upload kawaii-vm vm192-post.zip --clobber
 
       - uses: actions/upload-artifact@v4
-        retention-days: 2
         if: always()
         with:
+          retention-days: 2
           name: vm192-post
           path: work/out
           if-no-files-found: error

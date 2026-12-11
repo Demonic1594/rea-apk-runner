@@ -192,9 +192,9 @@ jobs:
           gh release upload kawaii-vm kawaii-192-*.zip --clobber
 
       - uses: actions/upload-artifact@v4
-        retention-days: 2
         if: always()
         with:
+          retention-days: 2
           name: authz-192
           path: work/out
           if-no-files-found: error
