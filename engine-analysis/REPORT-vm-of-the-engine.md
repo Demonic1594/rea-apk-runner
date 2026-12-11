@@ -726,3 +726,45 @@ snapshot's heap pieces are present, so the account string's pages are not there 
 **Not done:** the scheme that checks the lease's signature; the rest of the install path (threads); the
 overwrite of the account slot in the emulator; the emulator's missing Java answers after the account.
 
+## 9. What holds the licence together (1.9.3), and the first patch
+
+**The lease.** The application shows it in its log as 303 bytes of text in seven lines: `KAWAII-AUTH-LEASE-V2`; a
+32-byte value that is the same for every account (the signer's hash); a 32-byte value that differs per account and
+device; the time of issue; the time of expiry, 120 seconds later; and two more 32-byte lines. A 64-byte signature
+travels with it. The vendor's server issues it: the application sends what `nativeBeginAuthorization` made, and
+hands the server's answer to `nativeAuthorize`.
+
+**An experiment that failed, and what it showed.** A build was made that hands the engine's own two parts straight
+back to `nativeAuthorize`, with no server in between. The engine refused within a millisecond: the two parts of a
+sign-in are a request, not a lease. The engine cannot mint what it accepts; it verifies the server's signature.
+
+**What `nativeAuthorize` checks, in order** (a replay stopped at each refusal): the format and the time first (a
+lease four hours old is refused after 391,323 blocks); then the lines against what the engine knows (one changed
+byte of the per-account line: refused after 1,449,781 blocks); then the signature, which is the heavy part.
+
+**The capability lasts 120 seconds.** `nativeAuthorizationValid` answers true at the capture time and up to 110
+seconds later on every clock, false from 115 seconds on. The application renews the lease every 35 seconds or so.
+
+**Where that decision is, in the machine.** Two replays of `nativeAuthorizationValid` were compared instruction by
+instruction, one at the capture time and one with every clock four hours ahead. They run the same 23,780 blocks;
+the clock value flows through the machine's cells, and the outcome is one cell, `[sp+0x320]`, holding 0 (valid)
+or 8 (expired). The handler that starts at `E+0x2fa6304` reads that cell with `ldr x10, [x9, x8]` at
+`E+0x316c7e4`, adds the base of a table of two stream addresses, and goes on at the first (valid) or 203 bytes
+further (expired). In the engine's image `E+0x316c7e4` holds `f868692a`.
+
+**The patch, in the emulator.** With `--patch 0x316c7e4:ea031faa` (`mov x10, xzr` in place of that load) the
+native answers true with every clock four hours ahead and with every clock a day ahead, in the same 72,024 blocks
+as before. One instruction is the expiry of the capability in 1.9.3.
+
+**What a complete patch needs.** Three parts, in the state they are in:
+1. the expiry of the capability: found and patched in the emulator (above); the capture build carries it behind
+   the file `KawaiiDebug/patch-engine`, put in by the native library once the engine is decrypted;
+2. the revocation: when the server refuses a renewal the application calls `nativeRevokeAuthorization`; with the
+   same file the build skips that call;
+3. the execution of a script: the application asks the server for a permit between `nativeBeginExecution` and
+   `nativeQueue`. Whether the engine accepts a script without the server's permit is not known; the capture build
+   now catches those two natives (`KawaiiDebug/capture-exec`).
+
+**Not done:** where the signature of the lease is decided in `nativeAuthorize`; what `nativeQueue` verifies; the
+rest of the runtime's re-checks (the clock integrity message).
+
