@@ -129,7 +129,7 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT --cert $CERT $([ -n "$SDK" ] && echo --sdk $SDK) $EXTRA"
+            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT --cert $CERT ${SDK:+--sdk $SDK} $EXTRA"
             if [ "$FETCHLOG" = "true" ] && [ "$FIRSTSIGHT" = "true" ]; then
               echo "######## $n: pass 1 - the path of every run of every handler"
               $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log || true
