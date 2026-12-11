@@ -1057,6 +1057,11 @@ class Emu:
     def vfs_open(self, path, flags):
         path = self.cstr(path).decode()
         real = None
+        if path in ("/dev/urandom", "/dev/random", "/dev/arandom"):   # the engine draws its nonces from here: an endless
+            fd = self.next_fd                                 # stream (seeded, so that a replay repeats itself)
+            self.next_fd += 1
+            self.fds[fd] = {"path": path, "real": None, "pos": 0, "data": b"", "size": -1, "random": True}
+            return fd
         if path.endswith("/base.apk"):
             real = self.o.apk
         elif path.endswith(".so"):
@@ -1075,6 +1080,13 @@ class Emu:
         f = self.fds.get(fd)
         if f is None:
             return None
+        if f.get("random"):
+            if not hasattr(self, "rng"):
+                import random
+                self.rng = random.Random(0x5EED ^ getattr(self.o, "pid", 0))
+            d = self.rng.getrandbits(8 * count).to_bytes(count, "little")
+            self.calls.append(("read %d bytes of %s" % (count, f["path"]), "given"))
+            return d
         if f["data"] is None:
             f["data"] = open(f["real"], "rb").read()
         pos = f["pos"] if offset is None else offset
