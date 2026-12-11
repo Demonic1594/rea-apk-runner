@@ -289,25 +289,32 @@ static int unprotect(uintptr_t page, long pagesz) {
 
 static int patchSignatureDecision(unsigned long base) {
     long pagesz = sysconf(_SC_PAGESIZE);
-    uint32_t stub[14], site[5];
+    uint32_t stub[18], site[5];
     volatile uint32_t *s = (volatile uint32_t *) (base + SIG_SITE), *c = (volatile uint32_t *) (base + SIG_CAVE);
     uintptr_t ps = (uintptr_t) s & ~((uintptr_t) pagesz - 1), pc = (uintptr_t) c & ~((uintptr_t) pagesz - 1);
     int i;
     if (pagesz <= 0) return -1;
     for (i = 0; i < 6; i++) if (s[i] != SIG_SITE_WORDS[i]) return 0;
-    for (i = 0; i < 16; i++) if (c[i] != 0) {
+    for (i = 0; i < 24; i++) if (c[i] != 0) {
         logf("patch: engine+0x%x is not the zeroed cave the stub was written for - the signature decision is left alone", SIG_CAVE);
         return -1;
     }
-    stub[0] = 0xd2800000u | ((SIG_FALLTHROUGH & 0xffffu) << 5) | 16u;   /* movz x16, #lo */
-    stub[1] = 0xf2a00000u | ((SIG_FALLTHROUGH >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
-    stub[2] = 0xeb00001fu | (16u << 16) | (2u << 5);                   /* cmp x2, x16 */
-    stub[3] = 0x54000001u | (3u << 5);                                 /* b.ne +3 */
-    stub[4] = 0xd2800000u | ((SIG_TARGET & 0xffffu) << 5) | 2u;        /* movz x2, #lo */
-    stub[5] = 0xf2a00000u | ((SIG_TARGET >> 16) << 5) | 2u;            /* movk x2, #hi, lsl #16 */
-    for (i = 0; i < 6; i++) stub[6 + i] = SIG_SITE_WORDS[i];           /* the six displaced words */
-    stub[12] = 0xf84107f0u;                                            /* ldr x16, [sp], #16 */
-    stub[13] = 0x14000000u | ((((SIG_SITE + 24) - (SIG_CAVE + 0x34)) >> 2) & 0x3ffffffu);   /* b back */
+    /* the site saved x16 below the stack pointer and left 8 bytes there: the flags go next to it, because the
+       comparison of this stub must not be the one the sixth displaced word sees */
+    stub[0] = 0xd53b4210u;                                            /* mrs x16, nzcv */
+    stub[1] = 0xf90007f0u;                                            /* str x16, [sp, #8] */
+    stub[2] = 0xd2800000u | ((SIG_FALLTHROUGH & 0xffffu) << 5) | 16u;   /* movz x16, #lo */
+    stub[3] = 0xf2a00000u | ((SIG_FALLTHROUGH >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
+    stub[4] = 0xeb00001fu | (16u << 16) | (2u << 5);                   /* cmp x2, x16 */
+    stub[5] = 0x54000001u | (3u << 5);                                 /* b.ne +3 */
+    stub[6] = 0xd2800000u | ((SIG_TARGET & 0xffffu) << 5) | 2u;        /* movz x2, #lo */
+    stub[7] = 0xf2a00000u | ((SIG_TARGET >> 16) << 5) | 2u;            /* movk x2, #hi, lsl #16 */
+    for (i = 0; i < 4; i++) stub[8 + i] = SIG_SITE_WORDS[i];           /* the first four displaced words */
+    stub[12] = 0xf94007f0u;                                            /* ldr x16, [sp, #8] */
+    stub[13] = 0xd51b4210u;                                            /* msr nzcv, x16 */
+    for (i = 0; i < 2; i++) stub[14 + i] = SIG_SITE_WORDS[4 + i];      /* the last two: one reads the flags */
+    stub[16] = 0xf84107f0u;                                            /* ldr x16, [sp], #16 */
+    stub[17] = 0x14000000u | ((((SIG_SITE + 24) - (SIG_CAVE + 4 * 17)) >> 2) & 0x3ffffffu);   /* b back */
     site[0] = 0xf81f0ff0u;                                             /* str x16, [sp, #-16]! */
     site[1] = 0x58000050u;                                             /* ldr x16, +8 */
     site[2] = 0xd61f0200u;                                             /* br x16 */
@@ -318,8 +325,8 @@ static int patchSignatureDecision(unsigned long base) {
         logf("patch: the page of engine+0x%x could not be made writable", SIG_SITE);
         return -1;
     }
-    for (i = 0; i < 14; i++) c[i] = stub[i];
-    __builtin___clear_cache((char *) c, (char *) (c + 14));
+    for (i = 0; i < 18; i++) c[i] = stub[i];
+    __builtin___clear_cache((char *) c, (char *) (c + 18));
     for (i = 0; i < 5; i++) s[i] = site[i];
     __builtin___clear_cache((char *) s, (char *) (s + 5));
     mprotect((void *) ps, (size_t) pagesz, PROT_READ | PROT_EXEC);
