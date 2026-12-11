@@ -90,6 +90,7 @@ def main():
     ap.add_argument("--allreads", action="store_true", help="the reads file lists the thread's stack too")
     ap.add_argument("--slice", default=None, help="with --taint: per fetch, the instructions of its handler that touch field-derived data or decide where to go, to this file")
     ap.add_argument("--live", default=None, help="record every instruction the engine executes with its register values and memory accesses, to this file (for engine-analysis/lively.py)")
+    ap.add_argument("--live-at", default=None, help="N:L with --live: the instructions are recorded from the N-th fetch of the program stream on, L of them (a window around a place of the field log)")
     ap.add_argument("--addr-taint", action="store_true", help="with --taint: a value loaded through an address a field gave counts as field-derived, so the operation made with a slot's content shows in the slice")
     ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
     ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
@@ -373,9 +374,30 @@ def main():
         lmd = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
         lmd.detail = True
         live = lively.Live(lmd, base, open(o.live, "w"), base + P["vmcode"][0], base + P["vmcode"][1])
-        e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
-        e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff)
-        e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)
+        hooks_ = (live.on_code, live.on_read, live.on_write)
+        if o.live_at:                                        # a window: from the N-th fetch of the stream on, L instructions
+            n0_, gate_ = int(o.live_at.split(":")[0]), {"on": False, "left": int(o.live_at.split(":")[1])}
+
+            def gated_code(uc, address, size, ud, code_=hooks_[0]):
+                if not gate_["on"]:
+                    if fetchlog.n < n0_:
+                        return
+                    gate_["on"] = True
+                if gate_["left"] <= 0:
+                    return
+                gate_["left"] -= 1
+                code_(uc, address, size, ud)
+
+            def gated_mem(uc, access, address, size, value, ud, fn_=None):
+                if gate_["on"] and gate_["left"] > 0:
+                    fn_(uc, access, address, size, value, ud)
+            e.uc.hook_add(emu.UC_HOOK_CODE, gated_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
+            e.uc.hook_add(UC_HOOK_MEM_READ, lambda uc, access, address, size, value, ud: gated_mem(uc, access, address, size, value, ud, hooks_[1]), begin=0, end=0xffffffffffffffff)
+            e.uc.hook_add(UC_HOOK_MEM_WRITE, lambda uc, access, address, size, value, ud: gated_mem(uc, access, address, size, value, ud, hooks_[2]), begin=0, end=0xffffffffffffffff)
+        else:
+            e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
+            e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff)
+            e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)
     # what the engine reads in its own data (outside the code), and every call through its table of imports
     data = open(os.devnull, "w") if o.no_io else open(o.stem + ".data.txt", "w")
 
