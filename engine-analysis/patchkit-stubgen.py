@@ -4,7 +4,8 @@ jump chose is copied: there, if that address is this branch's refused address, i
 
     site    reg   refused     accepted    what
     33ca940 x2    2ee5a79 ->  2ee5b42    nativeAuthorize: the signature of the lease (gate 1)
-    31204fc x10   31bd644 ->  31bd57d    nativeAuthorize: the installation of the capability (gate 2)
+    31204fc x10   31bd644 ->  31bd57d    nativeAuthorize: gate 2 (fetch 2,879,868)
+    360fec0 x4    2802c33 ->  2802b6c    nativeAuthorize: gate 3 (fetch 2,880,408)
     2ed742c x23   28900bf ->  288fff6    nativeQueue: the server's permit (gate 1)
     2619858 x5    2c28fe7 ->  2c28f29    nativeQueue: the permit's second gate (fetch 2,802,069)
 
@@ -16,7 +17,8 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 STUBS = [(0x33CA940, 2, 0x2EE5A79, 0x2EE5B42, 0xAA4D8055, 0xD3407C1C),
          (0x31204FC, 10, 0x31BD644, 0x31BD57D, 0x8B0A0021, 0xAB1301BF),
          (0x2ED742C, 23, 0x28900BF, 0x288FFF6, 0xAA0F02F4, 0x9A8DD5B9),
-         (0x2619858, 5, 0x2C28FE7, 0x2C28F29, 0xF800A365, 0x8B54677B)]
+         (0x2619858, 5, 0x2C28FE7, 0x2C28F29, 0xF800A365, 0x8B54677B),
+         (0x360FEC0, 4, 0x2802C33, 0x2802B6C, 0xF800E364, 0x1A1403B8)]
 CAVE0 = 0x2459100
 w = lambda x: x.to_bytes(4, "little")
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
