@@ -83,7 +83,7 @@ def main():
     ap.add_argument("--dump-data", default=None, help="PREFIX: at the end the engine's data pieces of this state (the ranges of the capture's STEM-dataNNN.idx) are written to PREFIX-dataNNN.bin, to compare with what the phone had")
     ap.add_argument("--peek", action="append", default=[], help="LO:HI (from the engine's load address): at the end the bytes in that range are printed in the log, as hex (what a native left in the engine's data)")
     ap.add_argument("--patch", default="", help="OFF:HEXBYTES,...: bytes written into the engine's code before the run, at OFF from its load address (an experiment on one instruction; HEXBYTES little-endian)")
-    ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte (an experiment on a decision that depends on the lease or on its signature)")
+    ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte; N:fill:BYTE: the whole region made of that byte (experiments on decisions that depend on the lease, its signature or a permit)")
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")

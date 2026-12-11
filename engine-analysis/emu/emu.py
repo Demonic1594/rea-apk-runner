@@ -114,14 +114,21 @@ class Tamper:
     the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
 
     def __init__(self, spec):
-        self.spec, self.n, self.done = {}, 0, []
+        self.spec, self.fill, self.n, self.done = {}, {}, 0, []
         for part in spec.split(","):
             if part.strip():
                 a, b, c = part.split(":")
-                self.spec.setdefault(int(a), []).append((int(b, 0), int(c, 0)))
+                if b == "fill":                               # N:fill:BYTE - the whole region made of that byte
+                    self.fill[int(a)] = int(c, 0)
+                else:
+                    self.spec.setdefault(int(a), []).append((int(b, 0), int(c, 0)))
 
     def apply(self, data):
         self.n += 1
+        if self.n in self.fill:
+            data[:] = bytes([self.fill[self.n]]) * len(data)
+            self.done.append("tamper: byte-array region %d (%d byte(s)) filled with 0x%02x" % (self.n, len(data), self.fill[self.n]))
+            return
         for off, bit in self.spec.get(self.n, []):
             data[off % len(data)] ^= 1 << bit
             self.done.append("tamper: byte-array region %d (%d byte(s)): byte %d, bit %d flipped" % (self.n, len(data), off, bit))
