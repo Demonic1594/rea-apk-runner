@@ -382,7 +382,7 @@ static int patchEngine(void) {
         bit = 1u << i;
         if (gStubDone & bit) continue;
         r = patchStub(base, &STUB_PATCHES[i]);
-        if (r != 0) gStubLeft--;
+        if (r != 0) gPatchLeft--;
         if (r > 0) gStubDone |= bit;
     }
     return gPatchLeft;
