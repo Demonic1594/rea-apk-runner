@@ -663,3 +663,64 @@ of the 10th left out (it skipped executable mappings): the next capture build sa
 false path of the 10th is `kawaii-192-authorize-1.zip` on the release `kawaii-vm`, 47,348 fields);
 a light logger of the fetched fields (`emu/fetchlog.py`) is begun and not reliable yet; the sign-in's
 further Java answers; the install path beyond its hook; a capture with the executable memory.
+
+## 8. The 1.9.2 machine lifted whole: threaded code, every handler's effect, the three long paths
+
+**What the machine is.** It is threaded code: the piece of native code that fetches a field of the
+program stream (the "handler") is the operation, and the field is its operand. A handler that stores a
+scratch register reads the recipient from its byte field (a register number times 8); the handler before
+it loads the scratch register from a cell of the frame, the cell's offset being part of the handler's own
+code. The frame holds the machine's registers at `[sp+0x00..0x1ff]` (r0..r63) and the native caller's
+arguments at `[sp+0x230..]`. Fields are read as records, mostly of eight bytes; the 4-byte fields only
+feed the key. Every field is decoded by a chain of rotates, adds and XORs with mask registers, then folded
+into a key register which is the running XOR of every value decoded so far.
+
+**The tools** (`emu/`, `engine-analysis/`; all heavy steps on the runner):
+
+| tool | what it does |
+|---|---|
+| `ctx.py --fetchlog OUT` | every field the machine fetches, with its decoded value, without tracing per instruction: 33 registers are read once per field, where the key is folded |
+| `--paths-out`, `--paths-in`, `--firstsight` | pass 1 notes the path through the blocks of every run of every handler; pass 2 lifts every path at its first occurrence, each block evaluated as it starts |
+| `emu/checkpieces.py` | the lifted pieces against a per-instruction trace of the same run: 0 different |
+| `engine-analysis/fetchcmp.py`, `fetchview.py` | the field log against the per-instruction tracker's keys (identical), and as a listing |
+| `engine-analysis/pieces.py` | what every handler does, with a liveness that runs over the whole replay at the level of the pieces; `--templates` writes it once per handler |
+| `engine-analysis/vmprogram.py` | the replay as a listing of blocks with run counts and successors |
+
+**The three replays of capture 2778 with every handler lifted** (check: 0 different):
+
+| native | blocks | fields | handlers | paths |
+|---|---|---|---|---|
+| `nativeAuthorize` | 45,980,328 of 48,456,193 (the limit of 400 million instructions) | 5,304,706 | 21,135 | 67,822 |
+| `nativeBeginAuthorization` | 7,839,717 | 891,147 | 13,409 | 26,418 |
+| `nativeAuthorizationValid` | 69,007 | 7,870 | 1,989 | 2,850 |
+
+**What `nativeAuthorize` verifies with.** Two things stand out of the lifted pieces: the engine holds the
+initial values and the round constants of SHA-512 at `E+0x4db788` and `E+0x4db7b8`, with a native SHA-512
+at about `E+0x137b000` that writes its digest into the engine's data at `E+0x2444d10`; and the low word of
+the prime of NIST P-256 (`0xffffffff00000001`) is moved through the frame in the arithmetic of the machine.
+With a 64-byte signature, this is an ECDSA verification over P-256 of a SHA-512 digest, done in the machine's
+own code, which is what costs 48 million blocks. The public key has not been located.
+
+**What `nativeInstall` does.** With a capture that has a memory snapshot at the install call (capture
+24085), the replay passes the capability check and runs 720,979 blocks: it resolves the Roblox runtime
+profile 2.749.1427-24086, then installs about fifty hooks into `libroblox.so` (RakPeer send, receive and
+shutdown, the voicechat paths, the Luau task, signal and thread security, the KawaiiLua runtime's print,
+errors and loadstring, the purchase prompts), each as a replacement through a shared page, and starts two
+threads. The replay stops there: the emulator does not run `pthread_create`, and the main thread then
+reads through a null pointer inside `libroblox.so`. Before this capture the install call stopped at once
+with "A current native authorization capability is required", because the boottime clock was answered with
+the wall clock.
+
+**Where the sign-in stands.** In the emulator the sign-in returned null where the phone gets two strings.
+It is not the clock (a shift of an hour either way changes nothing) and not the certificate (the
+certificate on the phone's Java heap is byte-identical to the one the emulator answers; with the debug
+certificate the replay fails far earlier). It is the APK: during the sign-in the engine opens its own
+`base.apk` and reads the zip directory at its end (three reads: 8,192 bytes, the end record, and the
+65,557-byte central directory), and on the runner that file was missing. With the APK present the replay
+runs 42 million blocks and stops where the machine asks Java for the account string: the slot that held
+the account at the entry then holds bytes of the APK's directory. On the runner only seven of the
+snapshot's heap pieces are present, so the account string's pages are not there either.
+
+**Not done:** the public key of the lease's signature; the rest of the install path (threads); the
+overwrite of the account slot in the emulator; the emulator's missing Java answers after the account.
+
