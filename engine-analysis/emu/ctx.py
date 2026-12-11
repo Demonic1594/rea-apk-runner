@@ -612,6 +612,8 @@ def main():
             if rng_ and i == rng_[-1][1] + 1: rng_[-1][1] = i
             else: rng_.append([i, i])
         print("ctx: data piece %s: %d byte(s) differ from the capture at its entry, in %d range(s): %s" % (idx[len(o.stem) + 5:-4], len(diff_), len(rng_), " ".join("E+0x%x..0x%x" % (a_ - base + s_, a_ - base + e_) for s_, e_ in rng_[:12])), flush=True)
+    if getattr(e, "newstrings", None):
+        print("ctx: %d string(s) made by the engine: %s" % (len(e.newstrings), " | ".join(s[:260] for s in e.newstrings[:6])), flush=True)
     for part in o.peek or []:
         lo_, hi_ = (int(x, 0) for x in part.split(":"))
         hi_ = min(hi_, lo_ + 1024)
