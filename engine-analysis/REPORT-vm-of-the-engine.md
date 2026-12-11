@@ -786,7 +786,7 @@ decided twice in one place: the signature of the lease is tested at three separa
 true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
 shows the load (`engine-analysis/patchkit-findsite.py`).
 
-**The patch.** Twelve stubs and one word, all in the engine's own code, all put in by the native library of the
+**The patch.** Thirteen stubs, all in the engine's own code, all put in by the native library of the
 build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits at the instruction
 after a select's load: if the register holds that jump's refused address, it is replaced by the accepted one;
 the flags, the register the stub uses and the two displaced instructions are kept.
@@ -805,7 +805,7 @@ the flags, the register the stub uses and the two displaced instructions are kep
 | `E+0x2ed742c` | x23 | `28900bf` -> `288fff6` | permit: the header |
 | `E+0x2619858` | x5 | `2c28fe7` -> `2c28f29` | permit: a late check, 1 |
 | `E+0x2f787b4` | x24 | `2a84058` -> `2a83f8e` | permit: a late check, 2 |
-| `E+0x316c7e4` | - | `ldr x10,[x9,x8]` -> `mov x10,xzr` | the expiry of the capability (section 9) |
+| `E+0x316c838` | x21 | `32c604e` -> `32c5f83` | the expiry of the capability (section 9) |
 
 (`engine-analysis/patchkit-stubgen.py` writes them for the emulator; `engine-analysis/capture/minihook.c` writes
 them in the application.)
@@ -825,10 +825,18 @@ them in the application.)
   (`nativeBeginAuthorization`), the lease is written around it (header, SHA-256 of the account, the device's line
   and the challenge's second part from the answer, now, now + 120, a fresh session line) and handed to
   `nativeAuthorize` with 64 zero bytes as the signature. The vendor's own sign-in flow is answered with nothing,
-  so it never asks its server.
+  so it asks neither the engine nor its server; and the application's own deadline for the session is put an hour
+  ahead.
 - `patch-engine`: the engine is patched as above, the native revoke is never called, and a script runs through
   `NoKey.execute`: the challenge is asked for, a permit is written around it, `nativeQueue` is called.
 
-**Not done:** the application has not run with these files yet (the phone was off); the third test of the
-permit's time; the rest of the runtime's own re-checks while a script runs.
+**On the phone (the build of 11 December, 23:49 UTC).** With both files: the sign-in is made at home
+("a lease was made around the engine's challenge ...; nativeAuthorize -> true"), the application considers the
+session authorised, the runtime attaches (`bootstrap + nativeInstall`), and `nativeAuthorizationValid` answers
+true minutes later, with no request to any server. With `patch-engine` alone the vendor's own flow works as
+before. Two things were learned the hard way: the one-word patch of section 9 made the engine's bootstrap refuse
+to start (that op makes every conditional jump of its kind), hence the thirteenth stub; and the application keeps
+its own deadline for the session, which only its server flow used to set.
 
+**Not done:** a script in the offline mode has not been run yet (it needs a game); the third test of the permit's
+time; the rest of the runtime's own re-checks while a script runs.
