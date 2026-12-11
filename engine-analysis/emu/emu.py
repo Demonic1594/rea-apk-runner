@@ -662,7 +662,12 @@ class Emu:
         self.calls.append(("jni " + name, args[1:5]))
         self.jnicalls.append((name, args[1:6], lr))
         if self.realobj:
-            rv = self.jni_real(name, idx, args)
+            try:
+                rv = self.jni_real(name, idx, args)
+            except Stop as e:
+                self.stopped = str(e)
+                uc.emu_stop()
+                return
             if rv is not self.NotAnswered:
                 self.ret(rv, lr)
                 return
@@ -683,6 +688,30 @@ class Emu:
     NotAnswered = object()
 
     def ph_oop(self, h):
+        """the object a jobject of the phone refers to - or, when the memory no longer shows it, the object the native
+        was given there at its entry (which was written down before anything ran)"""
+        return self._ph_oop(h) or getattr(self, "entry_oops", {}).get(h, 0)
+
+    def why_not(self, h):
+        """why a jobject is not an object of the saved memory, for the message"""
+        try:
+            plain = h & 0x0000FFFFFFFFFFFF
+            self.ensure(plain)
+            r = self.u32(plain)
+            t = "the slot 0x%x holds 0x%x" % (plain, r)
+            if r < 0x10000:
+                return t + " (null, or not a reference)"
+            self.ensure(r)
+            k = self.u32(r)
+            t += ", its class pointer is 0x%x" % k
+            if k >= 0x10000:
+                self.ensure(k)
+                t += ", whose first word is 0x%x" % self.u32(k)
+            return t
+        except Exception as ex:
+            return "the slot 0x%x cannot be read (%s)" % (h, str(ex)[:60])
+
+    def _ph_oop(self, h):
         """the object a jobject of the phone refers to; 0 when it is no such thing (null, an object of this emulator, or
         a 32-bit handle of the indirect reference table, which is not resolved)"""
         if not h or (h in self.jobj):
@@ -755,7 +784,7 @@ class Emu:
         if name in ("GetStringLength", "GetStringUTFLength", "GetStringChars", "GetStringUTFChars", "GetStringRegion", "GetStringUTFRegion"):
             o = self.ph_oop(x1)
             if not o:
-                raise Stop("%s on 0x%x: not an object of the saved memory" % (name, x1))
+                raise Stop("%s on 0x%x: not an object of the saved memory: %s" % (name, x1, self.why_not(x1)))
             wide = self.u32(o + 8) & 1                       # the length is at +8, doubled; the low bit says whether the characters are 16-bit
             n = self.u32(o + 8) >> 1
             if name == "GetStringLength":

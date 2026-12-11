@@ -477,6 +477,16 @@ def main():
     e.uc.hook_add(UC_HOOK_MEM_UNMAPPED, on_unmapped, begin=0, end=0xffffffffffffffff)
     e.stopped = None
     t0 = time.time()
+    e.entry_oops = {}                               # the objects the native was given, as its stack shows them at the entry
+    for r_ in range(0, 8):
+        v_ = e.reg(r_)
+        if sp <= v_ < sp + 0x4000:
+            try:
+                o_ = e._ph_oop(v_)
+                if o_:
+                    e.entry_oops[v_] = o_
+            except Exception:
+                pass
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
     except UcError as ex:
