@@ -262,20 +262,16 @@ static void *waitForEngine(void *unused) {
    Code patches of the engine, for the vendor build at hand (1.9.3). Only with the file KawaiiDebug/patch-engine,
    and each one only where its expected words are found (the protected segment is encrypted until the engine starts,
    so this is tried again and again). Found with the emulator: engine-analysis/REPORT-vm-of-the-engine.md, section 9.
-   1. The expiry of the authorisation capability in nativeAuthorizationValid: the handler that starts at +0x2fa6304
-      reads the result of the comparison from the cell [sp+0x320] (`ldr x10, [x9, x8]`) and adds the base of a table
-      of two stream addresses; with `mov x10, xzr` the first entry, the valid one, is always taken.
-   2. Three stubs (STUB_PATCHES below): at the instruction where the machine copies the stream address a conditional
-      jump chose, this branch's refused address is replaced by its accepted one: the signature of the lease and the
-      installation of the capability in nativeAuthorize (three gates), the server's permit in nativeQueue (three
-      gates). So the licence passes
+   1. The expiry of the authorisation capability in nativeAuthorizationValid is one of them (the thirteenth): a
+      one-word patch there (`ldr x10, [x9, x8]` -> `mov x10, xzr`) made every conditional jump of that kind take its
+      first entry, and the engine's bootstrap refused to start.
+   2. Thirteen stubs (STUB_PATCHES below): at the instruction where the machine copies the stream address a
+      conditional jump chose, this branch's refused address is replaced by its accepted one: the lease's signature in
+      nativeAuthorize (three gates), the server's permit in nativeQueue (nine), the expiry of the capability. So the
+      licence passes
       whatever the vendor's server says. (engine-analysis/patchkit-stubgen.py writes the same words for the emulator,
       and section 9 of engine-analysis/REPORT-vm-of-the-engine.md says how each was found.)                        */
 #define PATCH_FLAG "/storage/emulated/0/KawaiiDebug/patch-engine"
-struct EnginePatch { unsigned long off; uint32_t expect, repl; const char *what; };
-static const struct EnginePatch ENGINE_PATCHES[] = {
-    {0x316c7e4, 0xf868692au, 0xaa1f03eau, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
-};
 struct StubPatch { unsigned long site, cave; uint32_t reg, refuse, accept, words[2]; const char *what; };
 /* site: the instruction of the machine where the stream address a conditional jump chose is copied (reg: the
    register it is in there); refuse: this branch's refused address, accept: its accepted one; words: the two the
@@ -294,9 +290,10 @@ static const struct StubPatch STUB_PATCHES[] = {
     {0x3104d04, 0x2459340, 21, 0x272edd1, 0x272ee8e, {0xf8387af5, 0xaa1d03e4}, "the server's permit: its expiry (nativeQueue)"},
     {0x34349c4, 0x2459380, 30, 0x2e1cae8, 0x2e1cba4, {0x1ac22553, 0x112a655a}, "the server's permit: the echo of the challenge, tested again (nativeQueue)"},
     {0x304bf28, 0x24593c0, 10, 0x32aa046, 0x32aa116, {0x2a1e03ed, 0xea2600b8}, "the server's permit: the expiry, tested again (nativeQueue)"},
+    {0x316c7e8, 0x2459400, 10, 0x32c604e, 0x32c5f83, {0xea150384, 0x2a1803e1}, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
 };
 static unsigned gStubDone = 0;
-static int gPatchLeft = (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]) + (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
+static int gPatchLeft = (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
 
 static int unprotect(uintptr_t page, long pagesz) {
     return mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_WRITE | PROT_EXEC);
@@ -358,28 +355,11 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
 }
 
 static int patchEngine(void) {
-    uintptr_t base = engineBase(), page;
+    uintptr_t base = engineBase();
     long pagesz = sysconf(_SC_PAGESIZE);
     int i, r;
     unsigned bit;
     if (!base || pagesz <= 0) return gPatchLeft;
-    for (i = 0; i < (int) (sizeof ENGINE_PATCHES / sizeof ENGINE_PATCHES[0]); i++) {
-        uint32_t *w = (uint32_t *) (base + ENGINE_PATCHES[i].off), have;
-        memcpy(&have, (const void *) w, 4);
-        if (have == ENGINE_PATCHES[i].repl) continue;
-        if (have != ENGINE_PATCHES[i].expect) continue;
-        page = (uintptr_t) w & ~((uintptr_t) pagesz - 1);
-        if (unprotect(page, pagesz) != 0) {
-            logf("patch: engine+0x%lx: the page could not be made writable (%s)", ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].what);
-            gPatchLeft--;
-            continue;
-        }
-        *w = ENGINE_PATCHES[i].repl;
-        __builtin___clear_cache((char *) w, (char *) (w + 1));
-        mprotect((void *) page, (size_t) pagesz, PROT_READ | PROT_EXEC);
-        gPatchLeft--;
-        logf("patch: pid %d, engine+0x%lx: %08x -> %08x (%s)", (int) getpid(), ENGINE_PATCHES[i].off, ENGINE_PATCHES[i].expect, ENGINE_PATCHES[i].repl, ENGINE_PATCHES[i].what);
-    }
     for (i = 0; i < (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]); i++) {
         bit = 1u << i;
         if (gStubDone & bit) continue;
