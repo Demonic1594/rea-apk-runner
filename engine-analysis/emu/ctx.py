@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--cert", default="kawaii")
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
+    ap.add_argument("--dump-data", default=None, help="PREFIX: at the end the engine's data pieces of this state (the ranges of the capture's STEM-dataNNN.idx) are written to PREFIX-dataNNN.bin, to compare with what the phone had")
     ap.add_argument("--peek", action="append", default=[], help="LO:HI (from the engine's load address): at the end the bytes in that range are printed in the log, as hex (what a native left in the engine's data)")
     ap.add_argument("--patch", default="", help="OFF:HEXBYTES,...: bytes written into the engine's code before the run, at OFF from its load address (an experiment on one instruction; HEXBYTES little-endian)")
     ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte (an experiment on a decision that depends on the lease or on its signature)")
@@ -598,6 +599,19 @@ def main():
         for c in e.calls:
             if c[0].startswith("fetchlog:"):
                 log("ctx: " + c[0])
+    for idx in sorted(glob.glob(o.stem + "-data*.idx")):
+        t_ = open(idx).read().split()
+        a_, n_ = int(t_[0].split("=")[1], 16), int(t_[1].split("=")[1], 16)
+        d_ = bytes(e.uc.mem_read(a_, n_))
+        if o.dump_data:
+            open("%s-data%s.bin" % (o.dump_data, idx[len(o.stem) + 5:-4]), "wb").write(d_)
+        phone_ = open(idx[:-4] + ".bin", "rb").read()
+        diff_ = [i for i in range(n_) if d_[i] != phone_[i]]
+        rng_ = []
+        for i in diff_:
+            if rng_ and i == rng_[-1][1] + 1: rng_[-1][1] = i
+            else: rng_.append([i, i])
+        print("ctx: data piece %s: %d byte(s) differ from the capture at its entry, in %d range(s): %s" % (idx[len(o.stem) + 5:-4], len(diff_), len(rng_), " ".join("E+0x%x..0x%x" % (a_ - base + s_, a_ - base + e_) for s_, e_ in rng_[:12])), flush=True)
     for part in o.peek or []:
         lo_, hi_ = (int(x, 0) for x in part.split(":"))
         hi_ = min(hi_, lo_ + 1024)
