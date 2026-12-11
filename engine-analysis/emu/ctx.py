@@ -487,6 +487,7 @@ def main():
                     e.entry_oops[v_] = o_
             except Exception:
                 pass
+    log("ctx: %d object(s) the native was given, written down before the run" % len(e.entry_oops))
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
     except UcError as ex:
