@@ -96,7 +96,7 @@ def main():
     ap.add_argument("--arg", action="append", default=[], help="with --call: REG=VALUE (hex): x1=1234")
     ap.add_argument("--java", action="append", default=[], help="with --call: REG=bytes:FILE or REG=string:FILE or REG=class - a Java object of this emulator in that register")
     ap.add_argument("--entry", action="store_true", help="start at the native's first instruction with the state of STEM.entry.json (x0 = this emulator's JNIEnv)")
-    ap.add_argument("--profile", default="1.9.1", choices=("1.9.1", "1.9.2"), help="the engine version whose constants are used (default 1.9.1)")
+    ap.add_argument("--profile", default="1.9.1", choices=("1.9.1", "1.9.2", "1.9.3"), help="the engine version whose constants are used (default 1.9.1)")
     ap.add_argument("--eager-heap", action="store_true", help="map and fill every saved piece at once, the Java memory too (default: a window at a time, when touched)")
     ap.add_argument("--maps", default=None, help="the /proc/self/maps of the capture (maps.txt): where libart.so is, to find the engine's JavaVM slot")
     ap.add_argument("--keep-args", action="store_true", help="with --call: x1 .. x7 stay as they were saved (the real objects), not zeroed")

@@ -90,6 +90,20 @@ PROFILE = {
         "vmcode": (0x2459000, 0x37d7000), "code": (0x8000, 0x37d8000),
         "data": ((0x2218000, 0x2455000), (0x5f900000, 0x61bd000)),
     },
+    # 1.9.3 (12 Dec 11): the same 442 dynamic symbols; every Kawaii native and JNI_OnLoad is 64 bytes further
+    # (one more stub before them), the zstd exports 0x900 further. The packed code itself was made anew: of the
+    # unpacked image only 0x10e000..0xfba000 is byte for byte what it was in 1.9.2.
+    "1.9.3": {
+        "size": 0x60f9000, "natives": {
+            "bootstrap": 0x123424c, "install": 0x122f81c, "installcrashguard": 0x122f1fc, "valid": 0x1233ad0,
+            "suspend": 0x1233ae8, "revoke": 0x1233b84, "unload": 0x1233fe8, "begin": 0x12303d8, "queue": 0x1230ba0,
+            "authorize": 0x1232a1c, "beginauthorization": 0x1231964,
+        },
+        "rela": [(0x60f708c, 0x2b8), (0x60f7344, 0x1350)], "symtab": 0x5ed0eec, "strtab": 0x5ed385c,
+        "hooked_image": False, "javavm": None, "memcpy": None,
+        "vmcode": (0x2459000, 0x3793000), "code": (0x8000, 0x3794000),
+        "data": ((0x2218000, 0x2456000), (0x5ecc0000, 0x60f9000)),
+    },
 }
 P = PROFILE["1.9.1"]
 
