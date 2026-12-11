@@ -41,6 +41,9 @@ on:
       firstsight:
         description: 'true (with fetchlog): the first run of every handler of the machine is lifted, checked against a short per-instruction trace and reduced (STEM.pieces.txt, STEM.check.txt, STEM.pieces.lift.txt)'
         default: 'false'
+      time_shift:
+        description: 'seconds added to every clock the engine reads (an experiment on a decision that depends on the time)'
+        default: '0'
       uid:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
@@ -93,6 +96,7 @@ jobs:
           TAIL: ${{ inputs.tail }}
           FETCHLOG: ${{ inputs.fetchlog }}
           FIRSTSIGHT: ${{ inputs.firstsight }}
+          SHIFT: ${{ inputs.time_shift }}
         run: |
           set -uo pipefail
           C=work/cap192; P=$C/$PID; PY=python3
@@ -113,7 +117,7 @@ jobs:
             if [ "$LIFTER" = "true" ]; then
               extra="--regs work/out/$n.regs --taint work/out/$n.taint --keys work/out/$n.keys --slice work/out/$n.slice --addr-taint --live work/out/$n.trace"
             fi
-            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT"
+            common="--profile 1.9.2 --dumps $P/dumps --maps $P/maps.txt --keep-args --real-lr --real-env --java-calls --call $off --brief --quiet --uid $UID_ --android-id $ANDROID_ID --boot-epoch $BOOT --time-shift $SHIFT"
             if [ "$FETCHLOG" = "true" ] && [ "$FIRSTSIGHT" = "true" ]; then
               echo "######## $n: pass 1 - the path of every run of every handler"
               $PY $C/emu/ctx.py $stem $common --max-instructions "$LIMIT" --fetchlog work/out/$n.fetch1.txt --paths-out work/out/$n.paths.txt > work/out/$n.pass1 2> work/out/$n.pass1.log || true

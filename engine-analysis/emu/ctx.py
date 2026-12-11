@@ -79,6 +79,7 @@ def main():
     ap.add_argument("--apk", default="/storage/emulated/0/KawaiiDebug/base-original.apk")
     ap.add_argument("--cert", default="kawaii")
     ap.add_argument("--clock", type=int, default=1796704000)
+    ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
@@ -125,6 +126,7 @@ def main():
         ctx["regs"].setdefault("nzcv", ctx.get("nzcv", "0"))
         if o.clock == ap.get_default("clock"):
             o.clock = int(float(ctx["time"]))
+        o.clock += int(o.time_shift)
     if o.profile != "1.9.1" or captured:
         emu.use_profile(o.profile)
         emu.OLD["b4"] = base                           # the image came from this very run: its pointers are at this base
@@ -136,7 +138,7 @@ def main():
     t.sdk, t.uid, t.android_id = o.sdk, o.uid, o.android_id
     t.maps = o.maps                                     # the phone's maps: the loaded modules as they were
     t.pid, t.tid = ctx.get("pid"), ctx.get("tid")       # the process and the thread of the capture
-    t.clock_f = float(ctx.get("time", o.clock))                 # the capture's time, to the fraction of a second
+    t.clock_f = float(ctx.get("time", o.clock)) + o.time_shift  # the capture's time, to the fraction of a second
     t.boot_epoch = o.boot_epoch if o.boot_epoch is not None else ctx.get("boot_epoch")     # None when neither says it: the wall clock is answered for every clock
     t.dumps = o.dumps; t.cert = o.cert; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
