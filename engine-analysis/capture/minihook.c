@@ -86,6 +86,7 @@ extern const uint32_t minihook_stub[];
 static char gExpected[1024];
 static char gRedirect[1024];
 static int gCapOn = 0;                                   /* the capture (capture.c, at the end of this file) is switched on */
+static int gCapExecOnly;                               /* KawaiiDebug/capture-exec instead of KawaiiDebug/capture: only the two natives of a script execution (capture.c) */
 static uintptr_t gCapHookAddr = 0;                      /* where this library patched the engine's openat wrapper */
 static void captureStart(void);
 
