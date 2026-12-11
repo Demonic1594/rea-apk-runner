@@ -402,7 +402,7 @@ static void testReadMemory(void) {
     memset(buf, 0xff, 3 * ps);
     capReadMemory(buf, addr, 3 * ps);
     ok = gCapUnreadable == 1 && buf[0] == 0x5a && buf[ps - 1] == 0x5a && buf[ps] == 0 && buf[2 * ps - 1] == 0 && buf[2 * ps] == 0xa5 && buf[3 * ps - 1] == 0xa5;
-    check(ok, "a copy over a page that is not there any more reads the rest and counts that page (%lu)", gCapUnreadable);
+    check(ok, "a copy over a page that is not there any more reads the rest and counts that page");
     munmap(m, ps);
     munmap(m + 2 * ps, ps);
     free(buf);
