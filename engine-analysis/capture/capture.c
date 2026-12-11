@@ -20,6 +20,8 @@
 #include <elf.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <sys/uio.h>
+#include <sys/syscall.h>
 
 #ifndef CAPTURE_DIR
 #define CAPTURE_DIR "/storage/emulated/0/KawaiiDebug/capture-out"
@@ -389,6 +391,44 @@ static unsigned long gCapQueued = 0;
 static pthread_mutex_t gCapQueueMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gCapQueueSpace = PTHREAD_COND_INITIALIZER, gCapQueueWork = PTHREAD_COND_INITIALIZER;
 static int gCapWriterFailed = 0;
+static unsigned long gCapUnreadable = 0;                    /* pages of the process the capture could not read */
+static unsigned long gCapLost = 0;                          /* pieces of memory that could not be taken (no room for a copy) */
+
+/* The memory is copied with a syscall, not with memcpy: while the capture runs, the other threads of the
+   application go on changing the mappings of the process (a page given back, made inaccessible, taken away),
+   and a read through a page that is no longer there kills the application - which is what the first capture
+   build with the fast copy did on the phone.  process_vm_readv on our own process answers with an error
+   instead.  What cannot be read page by page stays zero, as a page that is not in memory would, and is counted.
+   Called through syscall(): the C libraries do not all declare process_vm_readv alike */
+static ssize_t capVmRead(unsigned char *dst, unsigned long src, size_t len) {
+    struct iovec local, remote;
+    local.iov_base = dst; local.iov_len = len;
+    remote.iov_base = (void *) src; remote.iov_len = len;
+    return (ssize_t) syscall(SYS_process_vm_readv, getpid(), &local, 1UL, &remote, 1UL, 0UL);
+}
+
+static long capPageSize(void) {
+    static long ps = 0;
+    if (!ps) ps = sysconf(_SC_PAGESIZE);
+    return ps > 0 ? ps : 4096;
+}
+
+static void capReadMemory(unsigned char *dst, unsigned long src, unsigned long len) {
+    ssize_t r;
+    unsigned long done = 0, ps = (unsigned long) capPageSize();
+    if (!len) return;
+    r = capVmRead(dst, src, (size_t) len);
+    if (r == (ssize_t) len) return;
+    if (r < 0 && (errno == ENOSYS || errno == EPERM)) {        /* not to be had here: the direct copy */
+        memcpy(dst, (const void *) src, len);
+        return;
+    }
+    if (r > 0) done = (unsigned long) r;
+    memset(dst + done, 0, len - done);
+    for (; done + ps <= len; done += ps) {                     /* page by page from where the big read stopped */
+        if (capVmRead(dst + done, src + done, (size_t) ps) != (ssize_t) ps) gCapUnreadable++;
+    }
+}
 
 static void *capWriter(void *unused) {
     (void) unused;
@@ -415,8 +455,8 @@ static void capQueue(const char *stem, int idx, unsigned long addr, unsigned lon
     if (!c) return;
     c->data = (unsigned char *) malloc(len);
     c->stem = (char *) malloc(strlen(stem) + 1);
-    if (!c->data || !c->stem) { free(c->data); free(c->stem); free(c); return; }
-    memcpy(c->data, (const void *) addr, len);                /* the copy, on the calling thread */
+    if (!c->data || !c->stem) { free(c->data); free(c->stem); free(c); gCapLost++; return; }
+    capReadMemory(c->data, addr, len);                        /* the copy, on the calling thread */
     strcpy(c->stem, stem);
     c->addr = addr;
     c->len = len;
@@ -448,6 +488,7 @@ static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, 
     if (pagesz <= 0) return 0;
     snprintf(path, sizeof path, "%s-heapmaps.txt", stem);      /* the mappings this looked at: what was not written is zero */
     list = fopen(path, "w");
+    if (list) setvbuf(list, NULL, _IONBF, 0);                 /* every mapping is in the list before it is looked at */
     chunkmax = (unsigned long) pagesz * 65536;
     vec = (unsigned char *) malloc(65536);
     if (!vec) return 0;
@@ -483,6 +524,9 @@ static unsigned long capDumpHeap(const char *stem, struct MapLine *maps, int n, 
     free(vec);
     if (list) fclose(list);
     *pieces = idx;
+    logf("capture: the rest of the memory is read: %lu MiB in %d piece(s); the writer thread goes on writing them", total >> 20, idx);
+    if (gCapUnreadable) logf("capture: %lu page(s) of the memory could not be read and are left as zero", gCapUnreadable);
+    if (gCapLost) logf("capture: %lu piece(s) of memory could not be taken for want of room", gCapLost);
     return total;
 }
 

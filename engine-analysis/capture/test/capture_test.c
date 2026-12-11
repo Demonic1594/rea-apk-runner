@@ -386,6 +386,28 @@ static int testThread(void) {
     return 0;
 }
 
+/* 2c. the memory is read with a syscall: a page that is no longer there is counted, and nothing crashes */
+static void testReadMemory(void) {
+    unsigned long ps = gPage, addr;
+    unsigned char *m, *buf = (unsigned char *) malloc(3 * ps);
+    long ok;
+    m = (unsigned char *) mmap(NULL, 3 * ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    check(m != MAP_FAILED && buf != NULL, "three pages are mapped for the test of the copy");
+    if (m == MAP_FAILED || !buf) { free(buf); return; }
+    memset(m, 0x5a, ps);
+    memset(m + 2 * ps, 0xa5, ps);
+    munmap(m + ps, ps);                                       /* the middle page is taken away: as another thread could do */
+    addr = (unsigned long) m;
+    gCapUnreadable = 0;
+    memset(buf, 0xff, 3 * ps);
+    capReadMemory(buf, addr, 3 * ps);
+    ok = gCapUnreadable == 1 && buf[0] == 0x5a && buf[ps - 1] == 0x5a && buf[ps] == 0 && buf[2 * ps - 1] == 0 && buf[2 * ps] == 0xa5 && buf[3 * ps - 1] == 0xa5;
+    check(ok, "a copy over a page that is not there any more reads the rest and counts that page (%lu)", gCapUnreadable);
+    munmap(m, ps);
+    munmap(m + 2 * ps, ps);
+    free(buf);
+}
+
 /* 3. what may be moved into the record */
 static void testMovable(void) {
     static const uint32_t yes[] = {0xD503201Fu, 0xD503233Fu, 0xD503241Fu, 0xF94003E0u, 0xF90007E0u, 0xF81F0FE0u, 0xB90007E0u, 0x390007E0u, 0x790007E0u, 0xFD000FE0u,
@@ -644,6 +666,7 @@ int main(int argc, char **argv) {
     a = testImage(engine);
     if (a) gFailed++;
     testMovable();
+    testReadMemory();
     a = testThread();
     if (a) gFailed++;
 #ifdef __aarch64__

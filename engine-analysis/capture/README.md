@@ -19,9 +19,15 @@ enters one of the licence natives of the engine:
   emulator's code image (written at the first native call, with the patched words restored);
 - `capture-out/cap-<pid>-<n>-<name>.ctx.json`: the registers at the entry (`x0..x30`, `pc`, `sp`, `nzcv`,
   `tpidr_el0`), the thread, the time, the engine's load address;
-- `-stack000`: the thread's whole stack; `-dataNNN`: the engine's writable memory; `-heapNNN`: the Java
-  memory (mappings named `dalvik` or `*.art`, pages that are resident), once at the first call of
-  `nativeBeginAuthorization`, `nativeAuthorize` and `nativeAuthorizationValid`.
+- `-stack000`: the thread's whole stack; `-dataNNN`: the engine's writable memory; `-heapNNN`: the rest
+  of the process's readable memory that is not code (the Java memory, both native heaps, the stacks, the
+  data of the libraries; only pages that are in memory; `-heapmaps.txt` lists the mappings looked at),
+  once at the first call of `nativeBeginAuthorization`, `nativeAuthorize`, `nativeAuthorizationValid`
+  and `nativeInstall` (the install call writes into memory that no earlier call had touched).
+  The copy is taken on the thread that entered the native and written by another thread. The memory is
+  read with `process_vm_readv`, not `memcpy`: while the capture runs the other threads of the application
+  go on changing the mappings, and the first build with the fast copy died on the phone at the first
+  sign-in. A page that cannot be read is left as zero and counted in `minihook.log`.
 
 Natives caught (the first 6 calls of each): `nativeBeginAuthorization`, `nativeAuthorize`,
 `nativeAuthorizationValid`, `nativeInstall`, `nativeBootstrap`, `nativeSuspendExpiredAuthorization`,
