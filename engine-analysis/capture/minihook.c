@@ -290,7 +290,7 @@ static const struct StubPatch STUB_PATCHES[] = {
     {0x3104d04, 0x2459340, 21, 0x272edd1, 0x272ee8e, {0xf8387af5, 0xaa1d03e4}, "the server's permit: its expiry (nativeQueue)"},
     {0x34349c4, 0x2459380, 30, 0x2e1cae8, 0x2e1cba4, {0x1ac22553, 0x112a655a}, "the server's permit: the echo of the challenge, tested again (nativeQueue)"},
     {0x304bf28, 0x24593c0, 10, 0x32aa046, 0x32aa116, {0x2a1e03ed, 0xea2600b8}, "the server's permit: the expiry, tested again (nativeQueue)"},
-    {0x316c7e8, 0x2459400, 10, 0x32c604e, 0x32c5f83, {0xea150384, 0x2a1803e1}, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
+    {0x316c838, 0x2459400, 21, 0x32c604e, 0x32c5f83, {0x1a8d25a1, 0x8a16000d}, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
 };
 static unsigned gStubDone = 0;
 static int gPatchLeft = (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
