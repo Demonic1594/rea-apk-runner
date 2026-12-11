@@ -24,9 +24,9 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
 ```
 
 - Multi-line `commands`: pass with `$'...\n...'` or write a file and use `-F cmdfile="$(cat f)"` — gh accepts `-f key="$(cat file)"`.
-- APK from the phone: `gh release upload targets /path/App.apk` (release tag `targets`,
-  create once with `gh release create targets App.apk --title targets`), then
-  `-f release_asset=App.apk`. Repo `targets/` dir works for <50 MB APKs.
+- APK from the phone: seal it (see "The repository is public" above), then
+  `gh release upload targets App.apk.enc --clobber` and `-f release_asset=App.apk`: the workflow
+  takes `App.apk.enc` from the release and opens it.
 - Evidence bundles land in the artifact under `out/`. Logs per command: `out/NN-*.log`.
 
 ## Two workflows
@@ -44,6 +44,32 @@ URL string `0x17e757`, key routine `FUN_00c583ac`, packed `JNI_OnLoad` `0x8ca184
 `inspect-flutter-application` (static APK parsing), ELF/binary-hardening tools,
 `project-android-application-graph` on an extracted APK.
 Anything that errors with a Java/JADX prerequisite → send to the runner instead.
+
+## The repository is public (since 2026-12-11): secrets and sealed files
+
+Nothing that is not for everyone is in the repository, in its history, or in its Actions.
+
+- **Secrets of the Actions** (Settings -> Secrets and variables -> Actions): `KEYSTORE_DEBUG`, `KEYSTORE_DEBUG2`,
+  `KEYSTORE_DEBUG3`, `KEYSTORE_DEBUG4` (the signing keys, base64), `KEYSTORE_STORE_PASS`, `KEYSTORE_ALIAS`,
+  `KAWAII_ANDROID_ID` (the device id presented to the vendor; the default of authz-192.yml's `android_id`), and
+  `ASSET_KEY` (the key of the sealed files). Use them through `${{ secrets.NAME }}` in `env:`: a secret is masked
+  in the logs; a variable, or an input's default, is not.
+- **Sealed files**: the release `targets` holds only `NAME.enc` files, made with `tools/assetcrypt.py` (the
+  vendor's APKs, the build inputs, the emulator's inputs, the memory captures). A workflow takes them with
+  `source tools/assets.sh` and `assets DEST NAME...` (downloads `NAME.enc`, opens it at `DEST/NAME`), and
+  publishes with `seal FILE` (FILE becomes FILE.enc; releases keep `.enc` files) or `sealdir DIR OUT` (the
+  artifact `OUT.enc`). To add or replace an asset from the phone:
+
+      export ASSET_KEY="$(cat <the copy of the key kept outside the repository>)"
+      python3 tools/assetcrypt.py encrypt NAME NAME.enc && gh release upload targets NAME.enc --clobber
+
+  and to read what a run published: download the `.enc` (artifact or release) and run
+  `python3 tools/assetcrypt.py decrypt FILE.enc FILE`. Artifacts that are not sealed hold logs only.
+- **A private copy**: `Demonic1594/rea-apk-runner-private` keeps the whole history from before (branch
+  `backup-before-scrub-2026-12-11`, with the keys and the device id) and the releases with the clear files
+  (`targets`, `kawaii-vm`, `vm-lab`, `vm-lab2`). Nothing in this repository needs it.
+- **Logs are public**: no workflow may print a secret, the content of a sealed file, an account or a device id;
+  the emulator's outputs (memory) are published only sealed.
 
 ## Rules
 
