@@ -37,6 +37,8 @@ concurrency:
 jobs:
   analyze:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -93,7 +95,9 @@ jobs:
             APK="$PWD/work/target.apk"
           elif [ -n "$RELEASE_ASSET" ]; then
             echo "Downloading '$RELEASE_ASSET' from release 'targets'"
-            gh release download targets --pattern "$RELEASE_ASSET" -D work
+            python3 -m pip install --quiet cryptography
+            source tools/assets.sh
+            assets work "$RELEASE_ASSET"
             APK="$PWD/work/$RELEASE_ASSET"
           elif [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
             APK="$PWD/$APK_PATH"

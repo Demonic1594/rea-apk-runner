@@ -31,7 +31,7 @@ on:
         required: false
         default: 'kawaii-build-inputs.tar.gz'
       key:
-        description: 'Signing key: debug, debug2, debug3, debug4 (keys/<name>.keystore; another key is another device to Android)'
+        description: 'Signing key: debug, debug2, debug3, debug4 (the secrets KEYSTORE_<NAME>; another key is another device to Android)'
         required: false
         default: 'debug'
       version:
@@ -49,6 +49,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -63,10 +65,16 @@ jobs:
           python-version: '3.12'
 
       - name: The paths the scripts expect
+        env:
+          KEYSTORE_DEBUG: ${{ secrets.KEYSTORE_DEBUG }}
+          KEYSTORE_DEBUG2: ${{ secrets.KEYSTORE_DEBUG2 }}
+          KEYSTORE_DEBUG3: ${{ secrets.KEYSTORE_DEBUG3 }}
+          KEYSTORE_DEBUG4: ${{ secrets.KEYSTORE_DEBUG4 }}
         run: |
           sudo mkdir -p /workspace/apkpatch /workspace/rea-apk-runner/keys /workspace/rea-apk-runner/work/kawaii-nokey /storage/emulated/0/apks /tmp/opencode /usr/lib/jvm
           sudo chown -R "$USER" /workspace /storage /tmp/opencode
-          cp keys/*.keystore /workspace/rea-apk-runner/keys/
+          for k in DEBUG DEBUG2 DEBUG3 DEBUG4; do printf '%s' "${!k}" | base64 -d > "/workspace/rea-apk-runner/keys/${k,,}.keystore"; done   # the signing keys are secrets of the repository
+          ls -la /workspace/rea-apk-runner/keys | awk '{print $5, $9}'
           sudo ln -sfn "$JAVA_HOME" /usr/lib/jvm/java-17-openjdk
           python3 -m venv /tmp/opencode/venv
           /tmp/opencode/venv/bin/pip install -q loguru androguard
@@ -80,7 +88,9 @@ jobs:
         run: |
           mkdir -p /tmp/dl
           if [ "$VERSION" = "1.9.1" ]; then ASSET=base.apk; DEST=base.apk; else ASSET="base_new.apk"; DEST="base_new.apk"; fi   # 1.9.2: the file the user dropped in
-          gh release download targets -p "$ASSET" -p "$INPUTS" -p apkpatch.tar.gz -D /tmp/dl
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
           mv "/tmp/dl/$ASSET" "/storage/emulated/0/apks/$DEST"
           sha256sum "/storage/emulated/0/apks/$DEST"
           tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace/apkpatch
@@ -97,12 +107,14 @@ jobs:
           SKIP_TEST: ${{ inputs.skip_test }}
           PATCH_SETS: ${{ inputs.patch_sets }}
           KEY: ${{ inputs.key }}
+          KEYSTORE_STORE_PASS: ${{ secrets.KEYSTORE_STORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           VERSION: ${{ inputs.version }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
           export KAWAII_VERSION="$VERSION"
           export KAWAII_KEY="$KEY"
-          export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass android -alias androiddebugkey 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass "$KEYSTORE_STORE_PASS" -alias "$KEYSTORE_ALIAS" 2>/dev/null | sha256sum | cut -d' ' -f1)"
           echo "signing key: $KEY (certificate sha256 $KAWAII_KEY_SHA256)"
           SFX=""; [ "$KEY" != "debug" ] && SFX="-k$KEY"
           case "$VARIANT" in *mini*)
@@ -184,11 +196,19 @@ jobs:
             /workspace/rea-apk-runner/work/kawaii-nokey/out/wireproxy-linux-arm64
           if-no-files-found: ignore
 
+      - name: Seal the APKs
+        if: always()
+        run: |
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          for f in /storage/emulated/0/apks/kawaii-*.apk; do [ -f "$f" ] && seal "$f"; done
+          ls -la /storage/emulated/0/apks | awk '{print $5, $9}'
+
       - name: The APKs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           retention-days: 2
           name: kawaii-apks
-          path: /storage/emulated/0/apks/kawaii-*.apk
+          path: /storage/emulated/0/apks/kawaii-*.apk.enc
           if-no-files-found: error

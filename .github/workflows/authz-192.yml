@@ -57,7 +57,7 @@ on:
         description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
         default: '10301'
       android_id:
-        description: 'the android id presented to the engine on the phone (android_id.txt)'
+        description: 'the android id presented to the engine on the phone (empty: the secret KAWAII_ANDROID_ID)'
         default: ''
       boot_epoch:
         description: 'the wall-clock time (seconds) at which the phone booted: the boottime clock the engine reads counts from there'
@@ -69,6 +69,8 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v5
@@ -83,7 +85,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/dl work/out
-          gh release download targets --pattern cap192-replay-inputs.tar.gz --pattern cap192-emu.tar.gz --pattern base_new.apk -D work/dl
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets work/dl cap192-replay-inputs.tar.gz cap192-emu.tar.gz base_new.apk
           tar xzf work/dl/cap192-replay-inputs.tar.gz -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192          # the emulator as it is now (it changes more often than the capture)
           mkdir -p work/cap192/${{ inputs.pid }}/dumps
@@ -100,7 +104,7 @@ jobs:
           PID: ${{ inputs.pid }}
           LIMIT: ${{ inputs.limit }}
           UID_: ${{ inputs.uid }}
-          ANDROID_ID: ${{ inputs.android_id }}
+          ANDROID_ID: ${{ inputs.android_id != '' && inputs.android_id || secrets.KAWAII_ANDROID_ID }}
           BOOT: ${{ inputs.boot_epoch }}
           TAIL: ${{ inputs.tail }}
           FETCHLOG: ${{ inputs.fetchlog }}
@@ -182,6 +186,13 @@ jobs:
           cd work/out && zip -qr ../../kawaii-192-${{ inputs.natives }}-${{ inputs.call }}.zip . && cd ../..
           ls -la kawaii-192-*.zip | awk '{print $5, $9}'
 
+
+      - name: The outputs, sealed
+        if: always()
+        run: |
+          source tools/assets.sh
+          sealdir work/out work/authz-192.tar
+
       - name: Publish
         continue-on-error: true
         env:
@@ -189,12 +200,14 @@ jobs:
         run: |
           set -euo pipefail
           gh release view kawaii-vm >/dev/null 2>&1 || gh release create kawaii-vm --title "kawaii-vm" --notes "Replays of the Kawaii engine's virtual machine"
-          gh release upload kawaii-vm kawaii-192-*.zip --clobber
+          source tools/assets.sh
+          for z in kawaii-192-*.zip; do seal "$z"; done
+          gh release upload kawaii-vm kawaii-192-*.zip.enc --clobber
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           retention-days: 2
           name: authz-192
-          path: work/out
+          path: work/authz-192.tar.enc
           if-no-files-found: error

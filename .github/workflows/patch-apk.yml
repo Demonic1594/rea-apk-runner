@@ -33,6 +33,8 @@ env:
 jobs:
   patch:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -49,7 +51,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tools work out
-          gh release download targets --pattern "$RELEASE_ASSET" -D work
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets work "$RELEASE_ASSET"
           mv "work/$RELEASE_ASSET" work/app.apk
           curl -fsSL --retry 3 -o tools/apktool.jar "$APKTOOL_URL"
           curl -fsSL --retry 3 -o tools/buildtools.zip "$BUILDTOOLS_URL"
@@ -276,46 +280,34 @@ jobs:
           grep -n 'axgadget\|dbg(' work/dec/smali*/com/axjava/Main.smali | head -8
 
       - name: Build, align, sign
+        env:
+          KEYSTORE_DEBUG: ${{ secrets.KEYSTORE_DEBUG }}
+          KEYSTORE_STORE_PASS: ${{ secrets.KEYSTORE_STORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
         run: |
           set -euo pipefail
           java -jar tools/apktool.jar b work/dec -o work/patched-unsigned.apk
           "$BT/zipalign" -f 4 work/patched-unsigned.apk work/patched-aligned.apk
-          if [ -f keys/debug.keystore ]; then
-            echo "using committed keystore"
-          else
-            mkdir -p keys out
-            keytool -genkeypair -keystore keys/debug.keystore -storetype PKCS12 \
-              -alias androiddebugkey -storepass android -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          "$BT/apksigner" sign --ks keys/debug.keystore --ks-pass pass:android \
-            --ks-key-alias androiddebugkey --out work/patched.apk work/patched-aligned.apk
+          mkdir -p keys out
+          printf '%s' "$KEYSTORE_DEBUG" | base64 -d > keys/debug.keystore      # a secret of the repository
+          "$BT/apksigner" sign --ks keys/debug.keystore --ks-pass "pass:$KEYSTORE_STORE_PASS" \
+            --ks-key-alias "$KEYSTORE_ALIAS" --out work/patched.apk work/patched-aligned.apk
           "$BT/apksigner" verify --print-certs work/patched.apk | head -5
           sha256sum work/patched.apk | tee out/patched.apk.sha256
           ls -lh work/patched.apk
 
-      - name: Upload smali (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: patched-smali-debug
-          path: work/dec/smali*/com/axjava/
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: Seal the APK
+        if: success()
+        run: |
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          seal work/patched.apk
 
-      - name: Upload patched APK
+      - name: Upload patched APK, sealed (the repository is public)
         uses: actions/upload-artifact@v4
         with:
           name: patched-apk
           path: |
-            work/patched.apk
+            work/patched.apk.enc
             out/patched.apk.sha256
           retention-days: 14
-
-      - name: Upload keystore
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-keystore
-          path: keys/debug.keystore
-          retention-days: 90

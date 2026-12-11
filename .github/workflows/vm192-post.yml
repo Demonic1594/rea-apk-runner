@@ -18,6 +18,8 @@ permissions:
 jobs:
   post:
     runs-on: ubuntu-latest
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
@@ -32,7 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/dl work/out
-          gh release download kawaii-vm --pattern "$ZIP" -D work/dl
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          gh release download kawaii-vm --pattern "$ZIP.enc" -D work/dl
+          python3 tools/assetcrypt.py decrypt "work/dl/$ZIP.enc" "work/dl/$ZIP"
           unzip -q -o "work/dl/$ZIP" -d work/out
           cd work/out
           gunzip -kf ./*.fetch.txt.gz ./*.pieces.txt.gz || true
@@ -65,18 +70,27 @@ jobs:
           cd work/out && zip -qr ../../vm192-post.zip . && cd ../..
           ls -la vm192-post.zip | awk '{print $5, $9}'
 
+
+      - name: The outputs, sealed
+        if: always()
+        run: |
+          source tools/assets.sh
+          sealdir work/out work/vm192-post.tar
+
       - name: Publish
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload kawaii-vm vm192-post.zip --clobber
+          source tools/assets.sh
+          seal vm192-post.zip
+          gh release upload kawaii-vm vm192-post.zip.enc --clobber
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           retention-days: 2
           name: vm192-post
-          path: work/out
+          path: work/vm192-post.tar.enc
           if-no-files-found: error

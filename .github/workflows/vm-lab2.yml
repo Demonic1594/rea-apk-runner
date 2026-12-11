@@ -41,6 +41,8 @@ env:
 jobs:
   shard:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -105,6 +107,8 @@ jobs:
   pack:
     needs: shard
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -201,12 +205,15 @@ jobs:
         run: |
           set -euo pipefail
           gh release view vm-lab2 >/dev/null 2>&1 || gh release create vm-lab2 --title "vm-lab2" --notes "The hard sample pack: functions protected the way the Kawaii engine protects its licence logic (see vm-lab2/README.md). Built by the workflow vm-lab2; count, seed and the checks are in the workflow run."
-          gh release upload vm-lab2 work/vm-lab2-challenge.zip work/vm-lab2-answers.zip work/vm-lab2-with-source.zip --clobber
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          for z in work/*.zip; do seal "$z"; done
+          gh release upload vm-lab2 work/*.zip.enc --clobber
           gh release view vm-lab2 --json assets --jq '.assets[] | "\(.name) \(.size)"'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           retention-days: 2
           name: vm-lab2
-          path: work/*.zip
+          path: work/*.zip.enc
           if-no-files-found: error

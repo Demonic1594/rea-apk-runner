@@ -29,6 +29,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 60
     env:
       COUNT: ${{ github.event.inputs.count || '500' }}
@@ -120,12 +122,15 @@ jobs:
         run: |
           set -euo pipefail
           gh release view vm-lab >/dev/null 2>&1 || gh release create vm-lab --title "vm-lab" --notes "The sample pack of the small protected-style VM (see vm-lab/README.md). Rebuilt by the workflow vm-lab; count, seed and the three checks are in the workflow run."
-          gh release upload vm-lab work/vm-lab-challenge.zip work/vm-lab-answers.zip work/vm-lab-with-source.zip --clobber
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          for z in work/*.zip; do seal "$z"; done
+          gh release upload vm-lab work/*.zip.enc --clobber
           gh release view vm-lab --json assets --jq '.assets[] | "\(.name) \(.size)"'
 
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 2
           name: vm-lab
-          path: work/*.zip
+          path: work/*.zip.enc
           if-no-files-found: error

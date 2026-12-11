@@ -22,6 +22,8 @@ concurrency:
 jobs:
   replay:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
@@ -36,7 +38,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/dl work/kawaii-nokey work/out
-          gh release download targets --pattern kawaii-emu-inputs.tar.gz --pattern base.apk -D work/dl
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets work/dl kawaii-emu-inputs.tar.gz base.apk
           tar xzf work/dl/kawaii-emu-inputs.tar.gz -C work/kawaii-nokey
           ls work/kawaii-nokey
           ls -la work/dl | awk '{print $5, $9}'
@@ -106,12 +110,14 @@ jobs:
         run: |
           set -euo pipefail
           gh release view kawaii-vm >/dev/null 2>&1 || gh release create kawaii-vm --title "kawaii-vm" --notes "Replays of the Kawaii 1.9.1 engine's virtual machine (see engine-analysis/REPORT-vm-of-the-engine.md): every access list, the register trace and the lifted listing of the no-lease and the lease path."
-          gh release upload kawaii-vm work/kawaii-vm-traces.zip --clobber
+          source tools/assets.sh
+          seal work/kawaii-vm-traces.zip
+          gh release upload kawaii-vm work/kawaii-vm-traces.zip.enc --clobber
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           retention-days: 2
           name: kawaii-vm-traces
-          path: work/out
+          path: work/kawaii-vm-traces.zip.enc
           if-no-files-found: error

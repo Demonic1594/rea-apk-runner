@@ -5,3 +5,7 @@ node_modules/
 _reference/
 *.apk
 __pycache__/
+
+# the signing keys are the secrets KEYSTORE_<NAME> of the repository's Actions, and are not kept here (nor in its history since 2026-12-11)
+*.keystore
+.andcode-attachments/

@@ -17,6 +17,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -30,7 +32,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/captest/lib
-          gh release download targets -p base_new.apk -D /tmp/captest
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets /tmp/captest base_new.apk
           python3 -c "import zipfile; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/tmp/captest/base_new.apk').read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))"
           ls -la /tmp/captest/lib
 
