@@ -557,6 +557,12 @@ def main():
         result["message"] = "heap unreadable: %s" % ex
     if "unmapped" in state:
         result["unmapped"] = state["unmapped"][1]
+    try:                                                    # what the engine asked of the world, counted (stdout: --no-io silences the rest)
+        import collections as _collections
+        _cnt = _collections.Counter(c[0] for c in e.calls)
+        print("ctx: %d call(s) of %d kind(s): %s" % (sum(_cnt.values()), len(_cnt), "; ".join("%s x%d" % (k, v) for k, v in _cnt.most_common(70))), flush=True)
+    except Exception:
+        pass
     if o.brief:
         print("RESULT " + " ".join("%s=%s" % (k, (str(v).replace(" ", "_") if v is not None else "none")) for k, v in result.items()))
     if "unmapped" in state and (e.stopped or "").startswith("error"):
