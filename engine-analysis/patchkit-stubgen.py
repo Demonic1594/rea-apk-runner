@@ -1,0 +1,39 @@
+"""The three stubs that make the licence of 1.9.3 pass whatever the vendor's server says (engine-analysis/REPORT-vm-
+of-the-engine.md, section 9). Each is placed at the instruction of the machine where the stream address a conditional
+jump chose is copied: there, if that address is this branch's refused address, it is replaced by its accepted one.
+
+    site    reg   refused     accepted    what
+    33ca940 x2    2ee5a79 ->  2ee5b42    nativeAuthorize: the signature of the lease (gate 1)
+    31204fc x10   31bd644 ->  31bd57d    nativeAuthorize: the installation of the capability (gate 2)
+    2ed742c x23   28900bf ->  288fff6    nativeQueue: the server's permit
+
+The site's two words are replaced by `str x16, [sp, #-16]!` and a branch to a stub in the zeroed cave at the start
+of the protected segment; the stub keeps the flags (under the stack pointer, next to x16) and the two words.
+Prints the --patch argument of the emulator. minihook.c builds the same words with the real addresses."""
+import sys
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+STUBS = [(0x33CA940, 2, 0x2EE5A79, 0x2EE5B42, 0xAA4D8055, 0xD3407C1C),
+         (0x31204FC, 10, 0x31BD644, 0x31BD57D, 0x8B0A0021, 0xAB1301BF),
+         (0x2ED742C, 23, 0x28900BF, 0x288FFF6, 0xAA0F02F4, 0x9A8DD5B9)]
+CAVE0 = 0x2459100
+w = lambda x: x.to_bytes(4, "little")
+md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+spec = []
+for n, (site, reg, false, true, d0, d1) in enumerate(STUBS):
+    cave = CAVE0 + 0x40 * n
+    stub = [0xD53B4210, 0xF90007F0,
+            0xD2800000 | ((false & 0xFFFF) << 5) | 16, 0xF2A00000 | ((false >> 16) << 5) | 16,
+            0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
+            0xD2800000 | ((true & 0xFFFF) << 5) | reg, 0xF2A00000 | ((true >> 16) << 5) | reg,
+            0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
+            0x14000000 | (((site + 8) - (cave + 13 * 4)) >> 2 & 0x3FFFFFF)]
+    place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]
+    if "-v" in sys.argv:
+        for ws, at in ((stub, cave), (place, site)):
+            for i, ins in enumerate(md.disasm(b"".join(w(x) for x in ws), at)):
+                print("E+0x%-7x %08x  %s %s" % (ins.address, ws[i], ins.mnemonic, ins.op_str))
+    spec.append("0x%x:%s" % (cave, b"".join(w(x) for x in stub).hex()))
+    spec.append("0x%x:%s" % (site, b"".join(w(x) for x in place).hex()))
+arg = ",".join(spec)
+open("/tmp/opencode/patchkit/stubs.spec", "w").write(arg)
+print("--patch (%d characters)" % len(arg))
