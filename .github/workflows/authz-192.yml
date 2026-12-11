@@ -165,7 +165,7 @@ jobs:
             for ext in jni imports reads data tail calls; do [ -f $stem.$ext.txt ] && mv -f $stem.$ext.txt work/out/$n.$ext.txt; done
             [ -f work/out/$n.calls.txt ] && grep -a "open \|svc \|call " work/out/$n.calls.txt | cut -c1-160 | head -n 40 || true
             [ -f $stem.tail.txt ] && cp $stem.tail.txt work/out/$n.tail.txt
-            [ -f work/out/$n.jni.txt ] && {{ echo "the calls into Java, without the exception checks:"; grep -v ExceptionCheck work/out/$n.jni.txt | cut -c1-140 | head -n 140; }} || true
+            if [ -f work/out/$n.jni.txt ]; then echo "the calls into Java, without the exception checks:"; grep -v ExceptionCheck work/out/$n.jni.txt | cut -c1-140 | head -n 140; fi
             blocks=$(echo "$r" | sed -n 's/.*blocks=\([0-9]*\).*/\1/p'); ret=$(echo "$r" | sed -n 's/.*stopped=\([^ ]*\).*/\1/p')
             msg=$(echo "$r" | sed -n 's/.*message=\([^ ]*\).*/\1/p'); jni=$( [ -f work/out/$n.jni.txt ] && wc -l < work/out/$n.jni.txt || echo 0 )
             x0=$(grep -o 'registers: x0=0x[0-9a-f]*' work/out/$n.log | tail -n 1 | sed 's/registers: //')
