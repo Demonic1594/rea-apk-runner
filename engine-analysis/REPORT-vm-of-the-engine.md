@@ -768,3 +768,63 @@ as before. One instruction is the expiry of the capability in 1.9.3.
 **Not done:** where the signature of the lease is decided in `nativeAuthorize`; what `nativeQueue` verifies; the
 rest of the runtime's re-checks (the clock integrity message).
 
+## 10. The licence made to pass without the vendor's server (1.9.3)
+
+**What the server issues.** Two texts, both checked by the engine:
+- the lease (303 bytes, seven lines; section 9), checked by `nativeAuthorize`: the header, the hash of the
+  account, the device's line, the time, the echo of the sign-in's challenge, and the server's signature;
+- the execution permit (237 bytes, six lines), checked by `nativeQueue` for every script that runs:
+  `KAWAII-EXECUTION-V1`; the seventh line of the lease in force; a line that belongs to the script; the second
+  part of the challenge `nativeBeginExecution` just gave; the time of issue; the time of expiry, 20 seconds later.
+
+**How each check is made.** Every one of them ends in a conditional jump of the machine, and every conditional
+jump has the same shape: two candidate stream addresses are put in two neighbouring cells, a select reads the
+cell the comparison picked, and a "go to" op jumps there. The decision is the select's load. Nothing is
+decided twice in one place: the signature of the lease is tested at three separate jumps, the permit at ten.
+
+**How they were found.** For each check: a replay with one bit of the input flipped, its field log against the
+true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
+shows the load (`engine-analysis/patchkit-findsite.py`).
+
+**The patch.** Ten stubs and one word, all in the engine's own code, all put in by the native library of the
+build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits at the instruction
+after a select's load: if the register holds that jump's refused address, it is replaced by the accepted one;
+the flags, the register the stub uses and the two displaced instructions are kept.
+
+| where | register | refused -> accepted | what |
+|---|---|---|---|
+| `E+0x33ca940` | x2 | `2ee5a79` -> `2ee5b42` | lease: the signature, 1 |
+| `E+0x31204fc` | x10 | `31bd644` -> `31bd57d` | lease: the signature, 2 |
+| `E+0x360fec0` | x4 | `2802c33` -> `2802b6c` | lease: the signature, 3 |
+| `E+0x324b064` | x29 | `2ebbee7` -> `2ebbe1d` | permit: the session line |
+| `E+0x332565c` | x24 | `2a50869` -> `2b9e8cc` | permit: the challenge's echo |
+| `E+0x34891a8` | x0 | `29ce1e5` -> `29ce2a8` | permit: the script's line |
+| `E+0x3104d04` | x21 | `272edd1` -> `272ee8e` | permit: the expiry |
+| `E+0x2ed742c` | x23 | `28900bf` -> `288fff6` | permit: the header |
+| `E+0x2619858` | x5 | `2c28fe7` -> `2c28f29` | permit: a late check, 1 |
+| `E+0x2f787b4` | x24 | `2a84058` -> `2a83f8e` | permit: a late check, 2 |
+| `E+0x316c7e4` | - | `ldr x10,[x9,x8]` -> `mov x10,xzr` | the expiry of the capability (section 9) |
+
+(`engine-analysis/patchkit-stubgen.py` writes them for the emulator; `engine-analysis/capture/minihook.c` writes
+them in the application.)
+
+**In the emulator.**
+- `nativeAuthorize` with one bit of the lease's signature flipped: answers true, 49,878,701 blocks, and the
+  capability is installed exactly as on the phone. Without the patch it answers false at 41,499,522.
+- `nativeQueue` with one bit of the permit's header, session line or script line flipped: the script runs to
+  the end as in the true run (27.49 million blocks). With the echo of the challenge or the expiry flipped, a
+  second check of each still refuses: not patched yet, and not needed when they are what they should be.
+- `nativeAuthorizationValid` with every clock a day ahead: true.
+
+**In the application.** Two files turn it on, both in `KawaiiDebug`:
+- `offline-auth`: the sign-in is made at home. The engine's challenge is asked for
+  (`nativeBeginAuthorization`), the lease is written around it (header, SHA-256 of the account, the device's line
+  and the challenge's second part from the answer, now, now + 120, a fresh session line) and handed to
+  `nativeAuthorize` with 64 zero bytes as the signature. The vendor's own sign-in flow is answered with nothing,
+  so it never asks its server.
+- `patch-engine`: the engine is patched as above, the native revoke is never called, and a script runs through
+  `NoKey.execute`: the challenge is asked for, a permit is written around it, `nativeQueue` is called.
+
+**Not done:** the application has not run with these files yet (the phone was off); the two second checks of the
+permit's echo and expiry; the rest of the runtime's own re-checks while a script runs.
+
