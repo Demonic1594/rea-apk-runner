@@ -29,10 +29,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    env:
-      ASSET_KEY: ${{ secrets.ASSET_KEY }}
     timeout-minutes: 60
     env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
       COUNT: ${{ github.event.inputs.count || '500' }}
       SEED: ${{ github.event.inputs.seed || '20261209' }}
       EMBED: ${{ github.event.inputs.embed || '12' }}
