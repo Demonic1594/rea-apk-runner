@@ -519,7 +519,7 @@ def main():
         off_, new_ = int(off_, 0), bytes.fromhex(hex_)
         old_ = bytes(e.uc.mem_read(base + off_, len(new_)))
         e.wr(base + off_, new_)
-        log("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()))
+        print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
     except UcError as ex:
@@ -578,10 +578,7 @@ def main():
     if fetchlog:
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
-    for part in o.peek or []:
-        lo_, hi_ = (int(x, 0) for x in part.split(":"))
-        hi_ = min(hi_, lo_ + 1024)
-        log("ctx: peek E+0x%x..0x%x: %s" % (lo_, hi_, bytes(e.uc.mem_read(base + lo_, hi_ - lo_)).hex()))
+    if fetchlog:
         if fetchlog.pieces or fetchlog.paths_out:
             if fetchlog.pieces:
                 log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out" % (
@@ -595,13 +592,17 @@ def main():
         for c in e.calls:
             if c[0].startswith("fetchlog:"):
                 log("ctx: " + c[0])
+    for part in o.peek or []:
+        lo_, hi_ = (int(x, 0) for x in part.split(":"))
+        hi_ = min(hi_, lo_ + 1024)
+        print("ctx: peek E+0x%x..0x%x: %s" % (lo_, hi_, bytes(e.uc.mem_read(base + lo_, hi_ - lo_)).hex()), flush=True)
     if e.jnicalls:
         with open(o.stem + ".jni.txt", "w") as jf:
             for nm, ar, lrr in e.jnicalls:
                 jf.write("%s(%s) from E+0x%x\n" % (nm, ", ".join("0x%x" % v for v in ar), lrr - base))
         log("ctx: %d call(s) into Java, listed in %s.jni.txt; the last: %s" % (len(e.jnicalls), os.path.basename(o.stem), e.jnicalls[-1][0]))
         for t in (emu.TAMPER.done if emu.TAMPER is not None else []):
-            log("ctx: " + t)
+            print("ctx: " + t, flush=True)
     if tailblocks is not None:
         with open(o.stem + ".tail.txt", "w") as tf:
             tf.write("# the last %d block(s) of %d, then the last reads outside the thread's stack\n" % (len(tailblocks), state["n"]))
