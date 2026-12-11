@@ -388,6 +388,11 @@ class Eval:
             res &= mask
             over = (((~(a0 ^ a1)) & (a0 ^ res)) if base == "ccmn" else ((a0 ^ a1) & (a0 ^ res))) >> top & 1
             return None, (((res >> top) & 1) << 31) | ((res == 0) << 30) | (int(carry) << 29) | (over << 28)
+        if base in ("umulh", "smulh"):
+            a0, a1 = vals[0], vals[1]
+            if base == "smulh":
+                a0, a1 = sx(a0, 64), sx(a1, 64)
+            return ((a0 * a1) >> 64) & M64, None
         if base in ("mul", "mneg", "madd", "msub", "smull", "umull", "smnegl", "umnegl", "smaddl", "umaddl", "smsubl", "umsubl"):
             long_ = base.endswith("l")
             a0, a1 = vals[0], vals[1]

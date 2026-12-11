@@ -518,9 +518,10 @@ def main():
     if fetchlog:
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
-        if fetchlog.pieces:
-            log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out" % (
-                fetchlog.npieces, len(fetchlog.pid), fetchlog.pidx, fetchlog.perr))
+        if fetchlog.pieces or fetchlog.paths_out:
+            if fetchlog.pieces:
+                log("ctx: first sight: %d run(s) of handlers lifted, %d handler(s), %d instruction(s), %d with something not worked out" % (
+                    fetchlog.npieces, len(fetchlog.pid), fetchlog.pidx, fetchlog.perr))
             if fetchlog.table:
                 log("ctx: first sight, pass 2: %d run(s) did not take the path pass 1 saw; %d path(s) known, %d lifted" % (
                     fetchlog.mismatch, sum(len(t[0]) for t in fetchlog.table.values()), len(fetchlog.paths)))

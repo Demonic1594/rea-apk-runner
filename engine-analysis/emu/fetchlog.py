@@ -137,8 +137,9 @@ class FetchLog:
                 m, ops, reads, writes = lively.classify(ins)
                 wm = 0
                 for r in writes:
-                    wm |= 1 << r
-                nm = writes[0] if m == "eor" and len(writes) == 1 else -1
+                    if r < 60:                        # x, w, sp and the flags; a vector register is no key
+                        wm |= 1 << r
+                nm = writes[0] if m == "eor" and len(writes) == 1 and writes[0] < 60 else -1
                 info.append(wm | ((nm & 0xFFFF) << 40))
             if len(self.blocks) >= MAX_CACHE:
                 self.blocks.clear()
