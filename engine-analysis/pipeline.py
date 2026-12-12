@@ -271,31 +271,6 @@ def diverge(true_log, other_log):
     return None
 
 
-def comes_back(log, index, k=6):
-    """whether the jump the genuine run takes at fetch number `index` is the test of a loop: the k positions of
-    the stream it fetched just before that jump are fetched again later in the genuine run (the accepted block
-    returns to the test). Read from the genuine run's log alone, so that no run with the stub has to be made."""
-    from collections import deque
-    last, n = deque(maxlen=k), 0
-    want, head = None, None
-    with open(log, encoding="utf-8", errors="replace") as f:
-        for l in f:
-            p = fetch_fields(l)
-            if p is None:
-                continue
-            n += 1
-            if want is None:
-                last.append(p[-1])
-                if n > index:
-                    want = tuple(last)
-                    head = deque(maxlen=len(want))
-            else:
-                head.append(p[-1])
-                if tuple(head) == want:
-                    return True
-    return False
-
-
 def offset_of(field):
     """'E+0x2c5b0cc' -> 0x2c5b0cc"""
     return int(field.split("x")[-1], 16)
@@ -647,16 +622,6 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
                 "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}}
         if not (in_stream(refused) and in_stream(accepted)):
             step["why"] = "the jump goes outside the stream"
-            steps.append(step)
-            status = "stopped at iteration %d: %s" % (it, step["why"])
-            os.remove(tag + ".fetch.txt")
-            break
-        if comes_back(truth["log"], d["agreed"]):
-            # the accepted block of this jump returns to it: a stub would turn that second passage too, and the run
-            # with the stub would go round in circles (and grow until the runner is put down: that is what ended the
-            # chains of the age in the first two full runs)
-            step["why"] = ("the test of a loop: the positions of the stream fetched just before this jump are fetched again later "
-                           "in the genuine run (the accepted block returns to the test); a stub there would also turn that passage")
             steps.append(step)
             status = "stopped at iteration %d: %s" % (it, step["why"])
             os.remove(tag + ".fetch.txt")
