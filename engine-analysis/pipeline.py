@@ -44,7 +44,7 @@ except ImportError:          # a run's plan only reads the tables below
     md = None
 
 BASE = 0x7aacebf000            # where the emulator loads the engine
-MEET = 8                       # instructions in a row by which two paths are known to have met again
+MEET = 4                       # instructions in a row by which two paths are known to have met again
 CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
 PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
 
@@ -305,12 +305,12 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
 
     n = min(len(A), len(B))
     ia = ib = run = 0
-    where = None                                    # the places of the true run's window, by eight instructions in a row
+    where = None                                    # the places of the true run's window, by four instructions in a row
     while ia < n and ib < n:
         if A[ia][1] != B[ib][1]:
             # the paths part here: data the experiment changed (a digit parsed another way), or a stub of an earlier
             # iteration (it skips a few words in one run only). They are brought together at the first place where
-            # both run the same eight instructions in a row
+            # both run the same four instructions in a row
             if where is None:
                 where = {}
                 for j in range(0, n - MEET):
