@@ -611,7 +611,7 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
                 same[0]["pairs"].append(stub["pairs"][0])
         else:
             stubs.append(stub)
-        stubs = with_caves(stubs, o.cave)
+        stubs[:] = with_caves(stubs, o.cave)       # in place: the caller's list is the one written down
         step["stub"] = stub
         steps.append(step)
         print("  jump at fetch %d: %x -> %x; stub at E+0x%x (x%d%s, kind %d)" % (

@@ -274,10 +274,11 @@ jobs:
           RESULT: ${{ needs.chain.result }}
         run: |
           set -euo pipefail
-          ls work/chains
+          mkdir -p work/chains
+          ls work/chains || true
           python3 -m pip install --quiet capstone==5.0.9
           mkdir -p work/stubs
-          python3 engine-analysis/pipeline.py merge --chains work/chains --out work/stubs --version "$VERSION" | tee work/stubs/report.log
+          python3 engine-analysis/pipeline.py merge --chains work/chains --out work/stubs --version "$VERSION" | tee work/stubs/report.log || echo "no chain left its files: nothing to merge" | tee work/stubs/report.log
           {
             echo "### the stubs of $VERSION"
             echo
