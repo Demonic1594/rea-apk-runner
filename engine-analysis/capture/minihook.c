@@ -265,7 +265,7 @@ static void *waitForEngine(void *unused) {
    1. The expiry of the authorisation capability in nativeAuthorizationValid is one of them (the thirteenth): a
       one-word patch there (`ldr x10, [x9, x8]` -> `mov x10, xzr`) made every conditional jump of that kind take its
       first entry, and the engine's bootstrap refused to start.
-   2. The stubs (STUB_PATCHES below): eighteen sites, nineteen branches: at the instruction where the machine copies the stream address a
+   2. The stubs (STUB_PATCHES below): nineteen sites, twenty branches: at the instruction where the machine copies the stream address a
       conditional jump chose, this branch's refused address is replaced by its accepted one: the lease's signature in
       nativeAuthorize (three gates), the server's permit in nativeQueue (nine), the expiry of the capability. So the
       licence passes
@@ -302,6 +302,7 @@ static const struct StubPatch STUB_PATCHES[] = {
     {0x32ae808, 0x2459480, 10, {0x2d280b1}, {0x297ef3c}, 1, {0x528376e1, 0x72a26621}, "the second test of the time of the authorisation (nativeBeginExecution)", 21u},
     {0x29c253c, 0x2459580, 14, {0x2cffb38}, {0x2cffa6f}, 1, {0xd29fb387, 0xf2a5c227}, "the third test of the time of the authorisation (nativeQueue)", 8u},
     {0x2d43510, 0x24595c0, 12, {0x2fee262}, {0x2bac8fe}, 1, {0xd283577c, 0xf2abc77c}, "the fourth test of the time of the authorisation (nativeQueue; the cell holds the address four bytes past the target, the go-to takes four off)", 14u},
+    {0x2c6978c, 0x2459600, 11, {0x2c5b199}, {0x2c5b0cc}, 1, {0x52882057, 0x72a7f617}, "the fifth test of the time of the authorisation (nativeQueue)", 12u},
 };
 static unsigned gStubDone = 0;
 static int gPatchLeft = (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);

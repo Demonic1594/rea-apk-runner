@@ -23,7 +23,8 @@ jump chose is copied: there, if that address is this branch's refused address, i
                   28ebe65 -> 28ebda4    nativeBeginExecution: the third test of the time (fetch 106,254)
     29c253c x14/x8   2cffb38 -> 2cffa6f  nativeQueue: the third test of the time (fetch 2,803,627)
     2d43510 x12/x14  2fee262 -> 2bac8fe  nativeQueue: the fourth test of the time (fetch 2,804,149)
-    In the last six the register is the offset of the chosen address (the key the fields are decoded
+    2c6978c x11/x12  2c5b199 -> 2c5b0cc  nativeQueue: the fifth test of the time (fetch 2,809,127)
+    In the last seven the register is the offset of the chosen address (the key the fields are decoded
     with) and the pointer of the stream itself is made anew in a second register (see STUBS).
 
 The site's two words are replaced by a save of x16 below the stack pointer and a branch to a stub in the zeroed cave at the start
@@ -55,7 +56,8 @@ STUBS = [ # site, reg, refused, accepted, the two displaced words, cave
          (0x2E13168, 10, [(0x29D503B, 0x29D4F83), (0x28EBE65, 0x28EBDA4)], 0xD28D55FD, 0xF2A8419D, 0x2459500, 6),
          (0x29C253C, 14, 0x2CFFB38, 0x2CFFA6F, 0xD29FB387, 0xF2A5C227, 0x2459580, 8),
          # the cell holds the address four bytes past the target: the go-to takes four off (here as always)
-         (0x2D43510, 12, 0x2FEE262, 0x2BAC8FE, 0xD283577C, 0xF2ABC77C, 0x24595C0, 14)]
+         (0x2D43510, 12, 0x2FEE262, 0x2BAC8FE, 0xD283577C, 0xF2ABC77C, 0x24595C0, 14),
+         (0x2C6978C, 11, 0x2C5B199, 0x2C5B0CC, 0x52882057, 0x72A7F617, 0x2459600, 12)]
 w = lambda x: x.to_bytes(4, "little")
 movz = lambda r, v: 0xD2800000 | ((v & 0xFFFF) << 5) | r
 movk = lambda r, v: 0xF2A00000 | ((v >> 16) << 5) | r

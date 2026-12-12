@@ -786,7 +786,7 @@ decided twice in one place: the signature of the lease is tested at three separa
 true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
 shows the load (`engine-analysis/patchkit-findsite.py`).
 
-**The patch.** Eighteen stubs (nineteen branches), all in the engine's own code, all put in by the native library
+**The patch.** Nineteen stubs (twenty branches), all in the engine's own code, all put in by the native library
 of the build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits where the
 machine holds the position a conditional jump chose: if it is that jump's refused position, it is replaced by the
 accepted one; the flags, the registers the stub uses and the two displaced instructions are kept.
@@ -812,6 +812,7 @@ accepted one; the flags, the registers the stub uses and the two displaced instr
 | `E+0x32ae808` | x10 | `2d280b1` -> `297ef3c` | `nativeBeginExecution`: the age, second test |
 | `E+0x29c253c` | x14 | `2cffb38` -> `2cffa6f` | `nativeQueue`: the age, third test |
 | `E+0x2d43510` | x12 | `2fee262` -> `2bac8fe` | `nativeQueue`: the age, fourth test |
+| `E+0x2c6978c` | x11 | `2c5b199` -> `2c5b0cc` | `nativeQueue`: the age, fifth test |
 
 (`engine-analysis/patchkit-stubgen.py` writes them for the emulator; `engine-analysis/capture/minihook.c` writes
 them in the application, and `/tmp/opencode/stubcheck.py` refuses any difference between the two.)
@@ -832,8 +833,8 @@ pointer minus the refused offset is the engine's base; base plus the accepted of
   echo of the challenge.
 - With every clock 200 seconds ahead (the lease has run out): `nativeAuthorizationValid` answers true, and
   `nativeBeginExecution` answers its challenge in exactly the number of blocks of the fresh run (three tests of
-  the age, all passed). `nativeQueue` passes its first four tests of the age and still refuses at the fifth
-  (25.2 million blocks in).
+  the age, all passed), and `nativeQueue` accepts the script in the same number of blocks as the fresh run
+  (five tests of the age, all passed).
 - With the stubs and nothing changed, every native answers what it answered before.
 
 **In the application.** Two files turn it on, both in `KawaiiDebug`:
@@ -853,13 +854,13 @@ pointer minus the refused offset is the engine's base; base plus the accepted of
 server. The first build of 11 December, 23:49 UTC refused every script two minutes after the sign-in: the two
 natives of a script test the age of the authorisation themselves, and nothing renewed it. Since the build of 12
 December, 00:14 UTC (the renewals above) every script is accepted: "exec: nativeQueue ACCEPTED". With
-`patch-engine` alone the vendor's own flow works as before.
+`patch-engine` alone the vendor's own flow works as before. The account is only text to the engine: with the
+last character of the account ID changed (an ID the vendor never issued) the lease is accepted and scripts run.
 
 Three things were learned the hard way: the one-word patch of section 9 made the engine's bootstrap refuse to
 start (that op makes every conditional jump of its kind), hence a stub; the application keeps its own deadline
 for the session, which only its server flow used to set; and a stub on the offset register of the second kind of
 jump changes nothing, since the pointer still fetches where it pointed.
 
-**Not done:** the fifth test of the age in `nativeQueue` (25.2 million blocks in) and whatever follows it: the
-application keeps the lease fresh instead, so it is not met; the rest of the runtime's own re-checks while a
-script runs.
+**Not done:** clocks further ahead than 200 seconds were not tried; the rest of the runtime's own re-checks
+while a script runs.
