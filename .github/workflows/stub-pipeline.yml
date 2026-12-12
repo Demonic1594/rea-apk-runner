@@ -121,6 +121,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: The emulator and the capture
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p work/dl work/out
@@ -192,6 +194,7 @@ jobs:
           PY
       - name: The emulator and the capture
         env:
+          GH_TOKEN: ${{ github.token }}
           ASSET: ${{ steps.which.outputs.asset }}
           PID: ${{ steps.which.outputs.pid }}
           VERSION: ${{ inputs.version }}
@@ -312,6 +315,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: The emulator and the capture
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p work/dl work/out
