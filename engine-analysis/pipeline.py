@@ -36,12 +36,15 @@ import struct
 import subprocess
 import sys
 import time
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+try:
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+except ImportError:          # a run's plan only reads the tables below
+    md = None
 
 BASE = 0x7aacebf000            # where the emulator loads the engine
 CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
 PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
-md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 
 # the natives' addresses by version (emu.py's PROFILE has the same)
 NATIVES = {
@@ -201,6 +204,8 @@ class Engine:
 
 def pc_relative(word, at):
     """an instruction that would not mean the same in the cave"""
+    if md is None:
+        raise RuntimeError("capstone is not installed")
     for ins in md.disasm(word.to_bytes(4, "little"), at):
         if ins.mnemonic in PC_RELATIVE or (ins.mnemonic == "ldr" and "[" not in ins.op_str):
             return "%s %s" % (ins.mnemonic, ins.op_str)
