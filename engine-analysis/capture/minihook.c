@@ -277,7 +277,9 @@ struct StubPatch { unsigned long site, cave; uint32_t reg, refuse[3], accept[3],
    register it is in there); refuse: this branch's refused address, accept: its accepted one; words: the two the
    branch and its save displace (the second may read the flags: they are kept). cave: 64 zeroed bytes in the
    protected segment, per stub. engine-analysis/patchkit-stubgen.py has the same for the emulator.
-   reg2 (below 31): in some copies of the jump the chosen address stays absolute in the register that is the
+   reg2: 0xff when the register at the site holds the chosen position as an offset; 0xfe when it holds it as an
+   address, the engine's base plus the position (the stub carries the base with it); below 31 in the copies of
+   the jump where the chosen address stays absolute in the register that is
    pointer of the stream, and the register the site compares only holds its offset (the key the fields are
    decoded with). There the pointer is made anew too (base + the accepted offset), in a stub that takes x17
    as a second scratch register (the site saves both); its two displaced words must not be PC-relative,
@@ -317,7 +319,7 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
     uint32_t stub[40], place[2];
     volatile uint32_t *s = (volatile uint32_t *) (base + sp->site), *c = (volatile uint32_t *) (base + sp->cave);
     uintptr_t ps = (uintptr_t) s & ~((uintptr_t) pagesz - 1), pc = (uintptr_t) c & ~((uintptr_t) pagesz - 1), pc2 = pc + (uintptr_t) pagesz;
-    int i, k, n = (int) sp->npairs, two = sp->reg2 < 31, nw = 14, lk, lcommon, lskip;
+    int i, k, n = (int) sp->npairs, two = sp->reg2 < 31 && sp->reg2 != 0xfeu, absolute = sp->reg2 == 0xfeu, nw = 14, lk, lcommon, lskip;
     if (pagesz <= 0) return -1;
     for (i = 0; i < 2; i++) if (s[i] != sp->words[i]) {
         if (s[0] == 0xf81f0ff0u || s[0] == 0xa9be47f0u) return 1;   /* already there (another thread of ours, or a second call) */
@@ -331,7 +333,28 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
     stub[3] = 0xf2a00000u | ((sp->refuse[0] >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
     stub[4] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
     place[1] = 0x14000000u | ((((long) sp->cave) - ((long) sp->site + 4)) >> 2 & 0x3ffffffu);            /* b to the stub */
-    if (!two) {
+    if (absolute) {
+        /* The register holds the chosen position as an address (the engine's base + the position): the stub carries
+           the base with it, three words per position (48 bits). */
+        unsigned long long fr = base + sp->refuse[0], ac = base + sp->accept[0];
+        stub[1] = 0xf90007f0u;                                        /* str x16, [sp, #8] */
+        stub[2] = 0xd2800000u | ((fr & 0xffffu) << 5) | 16u;          /* movz x16, #lo */
+        stub[3] = 0xf2a00000u | (((fr >> 16) & 0xffffu) << 5) | 16u; /* movk x16, #mid, lsl #16 */
+        stub[4] = 0xf2c00000u | (((fr >> 32) & 0xffffu) << 5) | 16u; /* movk x16, #hi, lsl #32 */
+        stub[5] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);        /* cmp x<reg>, x16 */
+        stub[6] = 0x54000061u;                                        /* b.ne over the three words below */
+        stub[7] = 0xd2800000u | ((ac & 0xffffu) << 5) | sp->reg;
+        stub[8] = 0xf2a00000u | (((ac >> 16) & 0xffffu) << 5) | sp->reg;
+        stub[9] = 0xf2c00000u | (((ac >> 32) & 0xffffu) << 5) | sp->reg;
+        stub[10] = 0xf94007f0u;                                       /* ldr x16, [sp, #8] */
+        stub[11] = 0xd51b4210u;                                       /* msr nzcv, x16 */
+        stub[12] = sp->words[0];                                      /* the two displaced words */
+        stub[13] = sp->words[1];
+        stub[14] = 0xf84107f0u;                                       /* ldr x16, [sp], #16 */
+        stub[15] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + 15 * 4)) >> 2 & 0x3ffffffu);   /* b back */
+        nw = 16;
+        place[0] = 0xf81f0ff0u;                                       /* str x16, [sp, #-16]! */
+    } else if (!two) {
         /* the chosen address is an offset in the register at the site: compared and replaced */
         stub[1] = 0xf90007f0u;                                        /* str x16, [sp, #8] */
         stub[5] = 0x54000061u;                                        /* b.ne over the two words below */

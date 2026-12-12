@@ -73,11 +73,23 @@ def movk(r, v):
     return 0xF2A00000 | ((v >> 16) << 5) | r
 
 
-def stub_words(site, cave, reg, pairs, d0, d1, reg2=None):
+def mov3(r, v):
+    """a 48-bit constant in three words: movz, movk lsl 16, movk lsl 32"""
+    return [movz(r, v), 0xF2A00000 | (((v >> 16) & 0xFFFF) << 5) | r, 0xF2C00000 | (((v >> 32) & 0xFFFF) << 5) | r]
+
+
+def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
     """the words of one stub (those of engine-analysis/patchkit-stubgen.py, which wrote the first nineteen by hand):
-    in its cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions."""
+    in its cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions.
+    absolute: the register holds the position as an address (the engine's base + the position): the stub carries
+    BASE with it, three words per position."""
     place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]      # str x16, [sp, #-16]! ; b to the stub
-    if reg2 is None:
+    if absolute:
+        f, t = pairs[0]
+        stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5)]
+        stub += mov3(reg, BASE + t) + [0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
+                                       0x14000000 | (((site + 8) - (cave + 15 * 4)) >> 2 & 0x3FFFFFF)]
+    elif reg2 is None:
         # the chosen position is an offset in the register at the site: compared and replaced
         f, t = pairs[0]
         stub = [0xD53B4210, 0xF90007F0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
@@ -122,7 +134,12 @@ def stub_words(site, cave, reg, pairs, d0, d1, reg2=None):
 
 
 def words_of(st):
-    return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"))
+    return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"), st.get("absolute", False))
+
+
+def slot_of(st):
+    """bytes in the cave: 64, or 128 for a site with several branches (room for three)"""
+    return 128 if len(st["pairs"]) > 1 else 64
 
 
 def spec_of(stubs):
@@ -141,7 +158,7 @@ def with_caves(stubs, cave0=CAVE0):
     for st in sorted(stubs, key=lambda s: (s["site"], s["reg"], s.get("reg2") or -1)):
         st = dict(st)
         st["cave"] = at
-        at += 128 if len(st["pairs"]) > 1 else 64
+        at += slot_of(st)
         out.append(st)
     return out
 
@@ -152,7 +169,7 @@ def minihook_lines(stubs):
     for st in stubs:
         refuse = ", ".join("0x%x" % f for f, t in st["pairs"])
         accept = ", ".join("0x%x" % t for f, t in st["pairs"])
-        reg2 = "%du" % st["reg2"] if st.get("reg2") is not None else "0xffu"
+        reg2 = "0xfeu" if st.get("absolute") else ("%du" % st["reg2"] if st.get("reg2") is not None else "0xffu")
         rows.append("    {0x%x, 0x%x, %d, {%s}, {%s}, %d, {0x%08x, 0x%08x}, \"%s\", %s}," % (
             st["site"], st["cave"], st["reg"], refuse, accept, len(st["pairs"]), st["words"][0], st["words"][1], st["what"], reg2))
     return rows
@@ -166,8 +183,9 @@ def stubgen_lines(stubs):
             pairs = "0x%X, 0x%X" % st["pairs"][0]
         else:
             pairs = "[%s]" % ", ".join("(0x%X, 0x%X)" % pr for pr in st["pairs"])
-        rows.append("         (0x%X, %d, %s, 0x%08X, 0x%08X, 0x%X%s)," % (
-            st["site"], st["reg"], pairs, st["words"][0], st["words"][1], st["cave"], (", %d" % st["reg2"]) if st.get("reg2") is not None else ""))
+        rows.append("         (0x%X, %d, %s, 0x%08X, 0x%08X, 0x%X%s%s)," % (
+            st["site"], st["reg"], pairs, st["words"][0], st["words"][1], st["cave"], (", %d" % st["reg2"]) if st.get("reg2") is not None else "",
+            ", ABSOLUTE" if st.get("absolute") else ""))
     return rows
 
 
@@ -250,23 +268,17 @@ def offset_of(field):
     return int(field.split("x")[-1], 16)
 
 
-def find_site(trace, refused, accepted, engine):
-    """where the go-to of the jump is, in the window of the instructions (--live). The machine fetches the field at
-    the refused position from the register that is the pointer of the stream; the stub goes right after the
-    instruction that put that position into its register. Returns (stub, None) or (None, why)."""
-    with open(trace, encoding="utf-8", errors="replace") as f:
-        L = [l.rstrip("\n").split("\t") for l in f]
-    first = None
-    for i, c in enumerate(L):
-        if len(c) > 5:
-            for m in re.finditer(r"F([0-9a-f]+)\.", c[5]):
-                if int(m.group(1), 16) == BASE + refused:
-                    first = i
-                    break
-        if first is not None:
-            break
-    if first is None:
-        return None, "no fetch at the refused position in the window"
+def find_select(true_trace, other_trace, refused, accepted, engine):
+    """where the jump chooses, from two windows of the instructions (--live) that start at the same fetch: the true
+    run's and the experiment's. The paths are the same until the instruction that puts the chosen position into a
+    register: after it the true run holds the accepted position there, the experiment the refused one. That
+    instruction belongs to this jump alone (the instruction that finally goes to the position is shared by every
+    jump of its shape: a stub there would turn other jumps too), so the stub goes right after it.
+    Returns (stub, None) or (None, why)."""
+    with open(true_trace, encoding="utf-8", errors="replace") as f:
+        A = [l.rstrip("\n").split("\t") for l in f]
+    with open(other_trace, encoding="utf-8", errors="replace") as f:
+        B = [l.rstrip("\n").split("\t") for l in f]
 
     def regs(text):
         d = {}
@@ -277,82 +289,51 @@ def find_site(trace, refused, accepted, engine):
                     d[int(r)] = int(v, 16)
         return d
 
-    def written(j):
-        return regs(L[j][4]) if len(L[j]) > 4 else {}
-
-    def inputs(j):
-        return regs(L[j][3]) if len(L[j]) > 3 else {}
-
     def pc(j):
         return int(L[j][1], 16)
 
-    c = L[first]
-    m = re.search(r"\[(x\d+)", c[2])
-    if not m:
-        return None, "the fetch does not read through a register: " + c[2]
-    ptr = int(m.group(1)[1:])
-    back = list(range(first - 1, max(-1, first - 1500), -1))
-    kind = reg = reg2 = wo = None
-    # the first kind: the pointer is made from the register that holds the chosen position (an offset)
-    for wp in [j for j in back if ptr in written(j)]:
-        r = [n for n, v in inputs(wp).items() if n != 32 and v == refused]
-        if r:
-            reg = r[0]
-            wo = next((j for j in range(wp - 1, max(-1, wp - 1500), -1) if written(j).get(reg) == refused), None)
-            if wo is not None:
-                kind, reg2 = 1, None
-                break
-    if kind is None:
-        # the second kind: the register compared holds the offset only, and the pointer already holds the absolute
-        # address of the refused position (the instruction is `sub xN, xP, xBase`)
-        # (the register may hold a position a few bytes from the one fetched: the go-to moves the pointer by as much)
-        for j in back:
-            w = written(j)
-            for n, v in w.items():
-                if n == 32 or abs(v - refused) > 64:
-                    continue
-                p = [q for q, u in inputs(j).items() if q != 32 and u == BASE + v]
-                if p:
-                    kind, reg, reg2, wo = 2, n, p[0], j
-                    break
-            if kind:
-                break
-    if kind is None:
-        return None, "neither kind of jump in the %d instructions before the fetch (line %d)" % (len(back), first)
-    if wo + 1 >= len(L) or pc(wo + 1) != pc(wo) + 4:
-        return None, "the instruction that made the position (E+0x%x) is followed by a branch" % pc(wo)
-    # the site: right after it, or further on while the two displaced words would not mean the same in the cave
-    s = wo + 1
-    while True:
-        if s + 1 >= len(L) or pc(s + 1) != pc(s) + 4 or (s > wo + 1 and pc(s) != pc(s - 1) + 4):
-            return None, "the instructions after E+0x%x do not run on one from the other" % pc(wo)
-        for j in range(wo + 1, s + 1):
-            if reg in written(j) or (reg2 is not None and reg2 in written(j)):
-                return None, "x%d or x%d is written before a usable site after E+0x%x" % (reg, reg2 or -1, pc(wo))
-        ws = engine.words(pc(s), 2)
-        if ws is None or len(ws) < 2:
-            return None, "the engine's memory has no words at E+0x%x" % pc(s)
-        bad = pc_relative(ws[0], pc(s)) or pc_relative(ws[1], pc(s) + 4)
-        if not bad:
-            break
-        if s - wo > 40:
-            return None, "no pair of instructions that can run in the cave after E+0x%x (the first is %s)" % (pc(wo), bad)
-        s += 1
-    # from the site to the fetch: the register compared keeps its value, and the pointer is not loaded anew with the
-    # refused position (the stub's fix would be lost)
-    for j in range(s, first):
-        w = written(j)
-        if reg in w:
-            return None, "x%d is written after the site (line %d)" % (reg, j)
-        if reg2 is not None and reg2 in w and w[reg2] == BASE + refused and reg2 not in inputs(j):
-            return None, "x%d is loaded anew with the refused position after the site (line %d)" % (reg2, j)
-    here = written(wo).get(reg)
-    delta = here - refused                 # what the register holds against what is fetched (a go-to may take four off)
-    if not (0 <= accepted + delta <= 0xFFFFFFFF):
-        return None, "the accepted position does not fit"
-    stub = {"site": pc(s), "reg": reg, "reg2": reg2, "pairs": [(here, accepted + delta)], "words": ws,
-            "kind": kind, "made_at": pc(wo), "fetch_line": first}
-    return stub, None
+    def near(v, x):
+        return abs(v - x) <= 64
+
+    n = min(len(A), len(B))
+    for i in range(n):
+        if A[i][1] != B[i][1]:
+            return None, "the two paths part at line %d (E+%s against E+%s) before the position was chosen there" % (i, A[i][1], B[i][1])
+        wa, wb = regs(A[i][4]), regs(B[i][4])
+        for r in wa:
+            if r == 32 or r not in wb or wa[r] == wb[r]:
+                continue
+            vt, vo = wa[r], wb[r]                   # the true run's value, the experiment's
+            if (near(vo, refused) or near(vo, BASE + refused)) and (near(vt, accepted) or near(vt, BASE + accepted)):
+                if i + 1 >= n or pc_a(A, i + 1) != pc_a(A, i) + 4 or pc_a(B, i + 1) != pc_a(B, i) + 4:
+                    return None, "the instruction that chose the position (E+%s) is followed by a branch" % A[i][1]
+                absolute = vo > BASE
+                if absolute != (vt > BASE):
+                    return None, "the two runs hold the position in different forms at line %d" % i
+                s = i + 1
+                while True:                         # the two displaced words run in the cave: they must not be PC-relative
+                    if s + 1 >= n or pc_a(A, s + 1) != pc_a(A, s) + 4 or pc_a(B, s + 1) != pc_a(B, s) + 4:
+                        return None, "the instructions after E+%s do not run on one from the other" % A[i][1]
+                    for j in range(i + 1, s + 1):
+                        if r in regs(A[j][4]) or r in regs(B[j][4]):
+                            return None, "x%d is written before a usable site after E+%s" % (r, A[i][1])
+                    ws = engine.words(pc_a(A, s), 2)
+                    if ws is None or len(ws) < 2:
+                        return None, "the engine's memory has no words at E+%s" % A[s][1]
+                    bad = pc_relative(ws[0], pc_a(A, s)) or pc_relative(ws[1], pc_a(A, s) + 4)
+                    if not bad:
+                        break
+                    if s - i > 40:
+                        return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
+                    s += 1
+                stub = {"site": pc_a(A, s), "reg": r, "reg2": None, "absolute": absolute, "pairs": [(vo, vt)], "words": ws,
+                        "kind": 3 if absolute else 1, "made_at": pc_a(A, i), "fetch_line": i}
+                return stub, None
+    return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register" % n
+
+
+def pc_a(L, j):
+    return int(L[j][1], 16)
 
 
 # -------------------------------------------------------------------------------------------- the emulator
@@ -543,13 +524,18 @@ def cmd_chain(o):
             status = "stopped at iteration %d: %s" % (it, step["why"])
             os.remove(tag + ".fetch.txt")
             break
+        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice
         first = max(0, d["agreed"] - 80)
-        trace = tag + ".trace.txt"
-        emu.run(native, tag + "-window", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace, live_at="%d:%d" % (first, o.window))
+        trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
+        live_at = "%d:%d" % (first, o.window)
+        emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at)
+        emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at)
         os.remove(tag + ".fetch.txt")
-        stub, why = find_site(trace, refused, accepted, engine)
-        os.remove(trace)
+        stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
+        os.remove(trace_o)
+        os.remove(trace_t)
         if stub is None:
             step["why"] = why
             steps.append(step)
@@ -558,7 +544,7 @@ def cmd_chain(o):
         stub["what"] = "%s: test %d of the chain %s" % (what, it, o.chain)
         stub["chain"] = o.chain
         same = [st for st in stubs if st["site"] == stub["site"]]
-        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2")):
+        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
             step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
         elif same and same[0].get("reg2") is None and stub["pairs"][0] not in same[0]["pairs"]:
             step["why"] = "a second branch at a site of the first kind (E+0x%x): only the second kind has several comparisons" % stub["site"]
@@ -653,12 +639,17 @@ def cmd_verify(o):
     with open(o.stubs) as f:
         spec = f.read().strip()
     truth = load_truth(o, o.native)
-    res = Emu(o).run(o.native, os.path.join(o.out, o.native), patch=spec or None)
-    ok = Emu.same_end(truth, res)
+    log = os.path.join(o.out, o.native + ".fetch.txt")
+    res = Emu(o).run(o.native, os.path.join(o.out, o.native), patch=spec or None, fetchlog=log)
+    d = diverge(truth["log"], log) if res["stopped"] is not None and os.path.exists(log) else {"agreed": -1}
+    os.remove(log)
+    ok = Emu.same_end(truth, res) and d is None
     with open(os.path.join(o.out, "verify.json"), "w") as f:
-        json.dump({"native": o.native, "ok": ok, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}, "with_stubs": res}, f, indent=1)
-    print("verify %s: %s (the truth x0=%s in %s blocks; with the stubs x0=%s in %s blocks)" % (
-        o.native, "the same end" if ok else "DIFFERENT", truth["x0"], truth["blocks"], res["x0"], res["blocks"]), flush=True)
+        json.dump({"native": o.native, "ok": ok, "stream": d, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}, "with_stubs": res}, f, indent=1)
+    print("verify %s: %s; the stream %s (the truth x0=%s in %s blocks; with the stubs x0=%s in %s blocks)" % (
+        o.native, "the same end" if Emu.same_end(truth, res) else "DIFFERENT",
+        "is the truth's own to the end" if d is None else "leaves the truth's after %s fetches (a stub turned a jump that was not its own)" % d["agreed"],
+        truth["x0"], truth["blocks"], res["x0"], res["blocks"]), flush=True)
     sys.exit(0 if ok else 1)
 
 
