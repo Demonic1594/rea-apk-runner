@@ -187,7 +187,7 @@ def stubgen_lines(stubs):
     rows = []
     for st in stubs:
         if len(st["pairs"]) == 1:
-            pairs = "0x%X, 0x%X" % st["pairs"][0]
+            pairs = "0x%X, 0x%X" % tuple(st["pairs"][0])
         else:
             pairs = "[%s]" % ", ".join("(0x%X, 0x%X)" % pr for pr in st["pairs"])
         rows.append("         (0x%X, %d, %s, 0x%08X, 0x%08X, 0x%X%s%s)," % (
@@ -428,6 +428,18 @@ def common(a):
     a.add_argument("--run-timeout", type=int, default=200 * 60)
 
 
+def read_stubs(path):
+    """the stubs of a stubs.json or of a chain.json, as the pipeline keeps them (the pairs as tuples)"""
+    with open(path) as f:
+        return fix_stubs(json.load(f)["stubs"])
+
+
+def fix_stubs(stubs):
+    for st in stubs:
+        st["pairs"] = [tuple(p) for p in st["pairs"]]
+    return stubs
+
+
 def copy_into(src, dst):
     while True:
         b = src.read(1 << 24)
@@ -504,8 +516,7 @@ def cmd_chain(o):
         tamper, what = "1:%d:0" % starts[n - 1], "line %d of the permit (nativeQueue)" % n
     stubs = []
     if o.with_stubs:                          # start from stubs already found (a former run's)
-        with open(o.with_stubs) as f:
-            stubs = with_caves([dict(s) for s in json.load(f)["stubs"]], o.cave)
+        stubs = with_caves([dict(s) for s in read_stubs(o.with_stubs)], o.cave)
     steps, status, log = [], "converged", []
     try:
         status = the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log) or status
@@ -633,7 +644,7 @@ def cmd_merge(o):
         report.append("- `%s`: %s" % (c["chain"], c["status"]))
         if c["status"] != "converged":
             bad.append(c["chain"])
-        for st in c["stubs"]:
+        for st in fix_stubs(c["stubs"]):
             key = (st["site"], st["reg"], st.get("reg2"), bool(st.get("absolute")))
             if key in seen:
                 for pr in st["pairs"]:
