@@ -1,0 +1,364 @@
+# The one tap for a new vendor version: the stubs of the engine's licence, found again in the emulator.
+#
+# What must be there already: a capture of the version's genuine runs on the phone (the flag KawaiiDebug/capture:
+# authorize and valid in one process, begin and queue in another once a script ran), sealed in the release targets
+# as <name>.tar.gz (cap192/<pid>/...), the version's profile in engine-analysis/emu/emu.py and its natives in
+# engine-analysis/pipeline.py, and its class names in vendornames.py. Then this workflow:
+#
+#   plan    what was asked for
+#   truth   the genuine run of every native needed, with its log of the stream          (one job per native)
+#   chain   one experiment per job, each followed until its run returns what the true run returns
+#   merge   every chain's stubs in one table: the emulator's --patch, the rows for minihook.c and patchkit-stubgen.py
+#   verify  the genuine runs with the merged stubs: each must end as its truth did
+#
+# The chains: sig-authorize (a bit of the lease's signature flipped), permit-queue-1..6 (a bit of one line of the
+# permit), time-valid, time-begin, time-queue (every clock 200 seconds ahead). engine-analysis/pipeline.py does
+# the work; section 10 of engine-analysis/REPORT-vm-of-the-engine.md says what a stub is.
+#
+# The output is the artifact stubs-<version> (report.md, stubs.json, stubs.spec, minihook-lines.c,
+# stubgen-lines.py). The capture itself is never published: the truth is sealed, and the logs hold no secret.
+name: stub-pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'the vendor version of the capture: 1.9.2 or 1.9.3'
+        default: '1.9.3'
+      chains:
+        description: 'the chains to run, comma separated: all | permit | sig-authorize, permit-queue-1, time-valid, time-begin, time-queue, ...'
+        default: 'all'
+      captures:
+        description: 'native=asset:pid per native (the sealed replay inputs of the release targets and the process of the capture)'
+        default: 'authorize=cap20343-replay-inputs.tar.gz:20343, valid=cap20343-replay-inputs.tar.gz:20343, begin=cap7885-replay-inputs.tar.gz:7885, queue=cap7885-replay-inputs.tar.gz:7885'
+      call:
+        description: 'the number of the captured call (1 = the first one, the one with the saved memory)'
+        default: '1'
+      boot_epoch:
+        description: 'the wall-clock time (seconds) at which the phone booted: the boottime clock the engine reads counts from there'
+        default: '1796896276.987'
+      uid:
+        description: 'the uid of the application on the phone (what applicationInfo.uid answers)'
+        default: '10301'
+      android_id:
+        description: 'the android id presented to the engine on the phone (empty: the secret KAWAII_ANDROID_ID)'
+        default: ''
+      max_iterations:
+        description: 'the most stubs one chain looks for'
+        default: '8'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      chains: ${{ steps.plan.outputs.chains }}
+      natives: ${{ steps.plan.outputs.natives }}
+      captures: ${{ steps.plan.outputs.captures }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: plan
+        env:
+          CHAINS: ${{ inputs.chains }}
+          CAPS: ${{ inputs.captures }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, "engine-analysis")
+          import pipeline
+          every = ["sig-authorize"] + ["permit-queue-%d" % n for n in range(1, pipeline.PERMIT_LINES + 1)] + ["time-valid", "time-begin", "time-queue"]
+          chosen = []
+          for c in os.environ["CHAINS"].split(","):
+              c = c.strip()
+              if not c:
+                  continue
+              if c == "all":
+                  chosen += every
+              elif c == "permit":
+                  chosen += [x for x in every if x.startswith("permit-")]
+              elif c in every:
+                  chosen.append(c)
+              else:
+                  sys.exit("unknown chain %r: %s" % (c, ", ".join(every)))
+          chosen = list(dict.fromkeys(chosen))
+          captures = {}
+          for part in os.environ["CAPS"].split(","):
+              part = part.strip()
+              if part:
+                  native, value = part.split("=")
+                  asset, pid = value.split(":")
+                  captures[native.strip()] = {"asset": asset.strip(), "pid": pid.strip()}
+          natives = sorted({pipeline.CHAIN_SPEC.get(c, {}).get("native", "queue") for c in chosen})
+          missing = [n for n in natives if n not in captures]
+          if missing:
+              sys.exit("no capture for: %s" % ", ".join(missing))
+          print("chains=" + json.dumps(chosen))
+          print("natives=" + json.dumps(natives))
+          print("captures=" + json.dumps(captures))
+          PY
+          echo "chains: ${{ steps.plan.outputs.chains }}"
+          echo "natives: ${{ steps.plan.outputs.natives }}
+
+  truth:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        native: ${{ fromJSON(needs.plan.outputs.natives) }}
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
+      ASSET: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].asset }}
+      PID: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].pid }}
+      VERSION: ${{ inputs.version }}
+      NATIVE: ${{ matrix.native }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The emulator and the capture
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/out
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac   # the vendor's APK of that version
+          assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
+          tar xzf "work/dl/$ASSET" -C work
+          tar xzf work/dl/cap192-emu.tar.gz -C work/cap192          # the emulator as it is now (it changes more often than the capture)
+          mkdir -p "work/cap192/$PID/dumps"
+          ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+          python3 -c "import unicorn, capstone; print('unicorn', unicorn.__version__, 'capstone', capstone.__version__)"
+      - name: The genuine run
+        env:
+          CALL: ${{ inputs.call }}
+          BOOT: ${{ inputs.boot_epoch }}
+          UID_: ${{ inputs.uid }}
+          ANDROID_ID: ${{ inputs.android_id != '' && inputs.android_id || secrets.KAWAII_ANDROID_ID }}
+        run: |
+          set -euo pipefail
+          python3 engine-analysis/pipeline.py truth --native "$NATIVE" --version "$VERSION" --capture work/cap192 --emu work/cap192/emu \
+            --pid "$PID" --call "$CALL" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" --out work/truth
+          ls -la work/truth | awk '{print $5, $9}'
+      - name: Sealed
+        run: |
+          set -euo pipefail
+          source tools/assets.sh
+          sealdir work/truth "work/truth-$NATIVE.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 4
+          name: truth-${{ matrix.native }}
+          path: work/truth-${{ matrix.native }}.tar.enc
+          if-no-files-found: error
+
+  chain:
+    needs: [plan, truth]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        chain: ${{ fromJSON(needs.plan.outputs.chains) }}
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Which native
+        id: which
+        env:
+          CHAIN: ${{ matrix.chain }}
+          CAPTURES: ${{ needs.plan.outputs.captures }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, "engine-analysis")
+          import pipeline
+          chain = os.environ["CHAIN"]
+          native = pipeline.CHAIN_SPEC.get(chain, {}).get("native", "queue")
+          cap = json.loads(os.environ["CAPTURES"])[native]
+          print("native=" + native)
+          print("asset=" + cap["asset"])
+          print("pid=" + cap["pid"])
+          PY
+      - name: The emulator and the capture
+        env:
+          ASSET: ${{ steps.which.outputs.asset }}
+          PID: ${{ steps.which.outputs.pid }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/out
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac
+          assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
+          tar xzf "work/dl/$ASSET" -C work
+          tar xzf work/dl/cap192-emu.tar.gz -C work/cap192
+          mkdir -p "work/cap192/$PID/dumps"
+          ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+      - name: The truth of that native (the artifact of the truth job)
+        uses: actions/download-artifact@v4
+        with:
+          name: truth-${{ steps.which.outputs.native }}
+          path: work/dl-truth
+      - name: The truth of that native
+        env:
+          NATIVE_: ${{ steps.which.outputs.native }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/truth-dl work/truth
+          mv "work/dl-truth/truth-$NATIVE_.tar.enc" work/truth-dl/
+          python3 tools/assetcrypt.py decrypt "work/truth-dl/truth-$NATIVE_.tar.enc" work/truth-dl/truth.tar
+          tar xf work/truth-dl/truth.tar -C work/truth
+          ls -la work/truth | awk '{print $5, $9}'
+      - name: The chain
+        env:
+          CHAIN: ${{ matrix.chain }}
+          PID: ${{ steps.which.outputs.pid }}
+          NATIVE_: ${{ steps.which.outputs.native }}
+          VERSION: ${{ inputs.version }}
+          CALL: ${{ inputs.call }}
+          BOOT: ${{ inputs.boot_epoch }}
+          UID_: ${{ inputs.uid }}
+          ANDROID_ID: ${{ inputs.android_id != '' && inputs.android_id || secrets.KAWAII_ANDROID_ID }}
+          MAX_ITER: ${{ inputs.max_iterations }}
+        run: |
+          set -euo pipefail
+          mkdir -p "work/chain-$CHAIN"
+          python3 engine-analysis/pipeline.py chain --chain "$CHAIN" --version "$VERSION" --capture work/cap192 --emu work/cap192/emu \
+            --pid "$PID" --call "$CALL" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" \
+            --truth work/truth --out "work/chain-$CHAIN" --max-iterations "$MAX_ITER"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 8
+          name: chain-${{ matrix.chain }}
+          path: |
+            work/chain-${{ matrix.chain }}/chain.json
+            work/chain-${{ matrix.chain }}/chain.md
+          if-no-files-found: ignore
+
+  merge:
+    needs: [plan, chain]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The chains
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chain-*
+          path: work/chains
+          merge-multiple: false
+      - name: One table
+        env:
+          VERSION: ${{ inputs.version }}
+          ASKED: ${{ needs.plan.outputs.chains }}
+          RESULT: ${{ needs.chain.result }}
+        run: |
+          set -euo pipefail
+          ls work/chains
+          python3 -m pip install --quiet capstone==5.0.9
+          mkdir -p work/stubs
+          python3 engine-analysis/pipeline.py merge --chains work/chains --out work/stubs --version "$VERSION" | tee work/stubs/report.log
+          {
+            echo "### the stubs of $VERSION"
+            echo
+            echo '```'
+            cat work/stubs/minihook-lines.c
+            echo '```'
+            echo
+            echo "asked: $ASKED - the chain jobs: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 30
+          name: stubs-${{ inputs.version }}
+          path: work/stubs/
+          if-no-files-found: ignore
+
+  verify:
+    needs: [plan, merge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        native: ${{ fromJSON(needs.plan.outputs.natives) }}
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
+      ASSET: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].asset }}
+      PID: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].pid }}
+      VERSION: ${{ inputs.version }}
+      NATIVE: ${{ matrix.native }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The emulator and the capture
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl work/out
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac
+          assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
+          tar xzf "work/dl/$ASSET" -C work
+          tar xzf work/dl/cap192-emu.tar.gz -C work/cap192
+          mkdir -p "work/cap192/$PID/dumps"
+          ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+      - name: The truth of that native (the artifact of the truth job)
+        uses: actions/download-artifact@v4
+        with:
+          name: truth-${{ matrix.native }}
+          path: work/dl-truth
+      - name: The stubs (the artifact of the merge job)
+        uses: actions/download-artifact@v4
+        with:
+          name: stubs-${{ inputs.version }}
+          path: work/dl-stubs
+      - name: Open the truth
+        run: |
+          set -euo pipefail
+          mkdir -p work/truth-dl work/truth
+          mv "work/dl-truth/truth-$NATIVE.tar.enc" work/truth-dl/ 2>/dev/null || mv work/dl-truth/*/*.enc work/truth-dl/
+          python3 tools/assetcrypt.py decrypt "work/truth-dl/truth-$NATIVE.tar.enc" work/truth-dl/truth.tar
+          tar xf work/truth-dl/truth.tar -C work/truth
+          ls work/dl-stubs
+      - name: The genuine run with the stubs
+        env:
+          CALL: ${{ inputs.call }}
+          BOOT: ${{ inputs.boot_epoch }}
+          UID_: ${{ inputs.uid }}
+          ANDROID_ID: ${{ inputs.android_id != '' && inputs.android_id || secrets.KAWAII_ANDROID_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/verify
+          python3 engine-analysis/pipeline.py verify --native "$NATIVE" --version "$VERSION" --capture work/cap192 --emu work/cap192/emu \
+            --pid "$PID" --call "$CALL" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" \
+            --stubs work/dl-stubs/stubs.spec --truth work/truth --out "work/verify-$NATIVE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 8
+          name: verify-${{ matrix.native }}
+          path: work/verify-*/
+          if-no-files-found: ignore

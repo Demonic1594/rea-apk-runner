@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""The stubs of one engine version, found again without a hand: the one tap.
+
+    pipeline.py truth  --native begin  ...      the genuine run of a native, with its log of the stream (once per version)
+    pipeline.py chain  --chain time-begin ...   one experiment against that truth, followed until its run ends as the true one
+    pipeline.py merge  ...                      the stubs of every chain in one table, for the emulator and for minihook.c
+    pipeline.py verify --native begin ...       the genuine runs with the merged stubs: they must end as the truth did
+
+Every check of the licence is a conditional jump of the engine's machine: the true run of a native goes one way,
+a run with one bit of what the vendor's server signed flipped, or with every clock 200 seconds ahead, goes the
+other way. The first fetch of the stream where the two differ is that jump; a window of the instructions around
+it shows the register that holds the position the jump chose, and the instruction after the one that put it there
+is where a stub goes (section 10 of engine-analysis/REPORT-vm-of-the-engine.md).
+
+A chain starts with no stub, runs its experiment, finds the jump, adds the stub, runs again, and so on until the
+experiment's run returns what the true run returns; whatever the stream still does differently after that is
+data, not a decision. The chains:
+
+    sig-authorize      one bit of the lease's signature flipped            nativeAuthorize
+    permit-queue-N     one bit of the N-th line of the permit flipped      nativeQueue
+    time-valid         every clock 200 seconds ahead                       nativeAuthorizationValid
+    time-begin         every clock 200 seconds ahead                       nativeBeginExecution
+    time-queue         every clock 200 seconds ahead                       nativeQueue
+
+What a new vendor version still needs by hand: a capture of its genuine runs on the phone (the flag
+KawaiiDebug/capture), its profile in emu.py and its natives below in NATIVES, and its names in vendornames.py.
+Everything after that is this file, run by .github/workflows/stub-pipeline.yml.
+"""
+import argparse
+import glob
+import gzip
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+
+BASE = 0x7aacebf000            # where the emulator loads the engine
+CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
+PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
+md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+
+# the natives' addresses by version (emu.py's PROFILE has the same)
+NATIVES = {
+    "1.9.2": {"bootstrap": 0x123420c, "install": 0x122f7dc, "valid": 0x1233a90, "begin": 0x1230398, "queue": 0x1230b60,
+              "authorize": 0x12329dc, "beginauthorization": 0x1231924},
+    "1.9.3": {"bootstrap": 0x123424c, "install": 0x122f81c, "valid": 0x1233ad0, "begin": 0x12303d8, "queue": 0x1230ba0,
+              "authorize": 0x1232a1c, "beginauthorization": 0x1231964},
+}
+CHAIN_SPEC = {               # what a chain does to the genuine run
+    "sig-authorize": {"native": "authorize", "tamper": "2:0:0", "what": "the signature of the lease (nativeAuthorize)"},
+    "time-valid": {"native": "valid", "shift": 200, "what": "the age of the authorisation (nativeAuthorizationValid)"},
+    "time-begin": {"native": "begin", "shift": 200, "what": "the age of the authorisation (nativeBeginExecution)"},
+    "time-queue": {"native": "queue", "shift": 200, "what": "the age of the authorisation (nativeQueue)"},
+}
+PERMIT_LINES = 6              # the chains permit-queue-1 .. permit-queue-N flip one bit of one line each
+
+
+# -------------------------------------------------------------------------------------------- the stubs' words
+
+def movz(r, v):
+    return 0xD2800000 | ((v & 0xFFFF) << 5) | r
+
+
+def movk(r, v):
+    return 0xF2A00000 | ((v >> 16) << 5) | r
+
+
+def stub_words(site, cave, reg, pairs, d0, d1, reg2=None):
+    """the words of one stub (those of engine-analysis/patchkit-stubgen.py, which wrote the first nineteen by hand):
+    in its cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions."""
+    place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]      # str x16, [sp, #-16]! ; b to the stub
+    if reg2 is None:
+        # the chosen position is an offset in the register at the site: compared and replaced
+        f, t = pairs[0]
+        stub = [0xD53B4210, 0xF90007F0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
+                movz(reg, t), movk(reg, t), 0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
+                0x14000000 | (((site + 8) - (cave + 13 * 4)) >> 2 & 0x3FFFFFF)]
+    else:
+        # the chosen position stays absolute in the register that is the pointer of the stream; the register compared
+        # holds its offset only: replaced, and the pointer is made anew (the base in x17, plus the accepted position)
+        place[0] = 0xA9BE47F0                                                  # stp x16, x17, [sp, #-32]!
+        n = len(pairs)
+        if n == 1:
+            f, t = pairs[0]
+            stub = [0xD53B4210, 0xF9000BF0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (5 << 5),
+                    movz(reg, t), movk(reg, t), 0xCB000000 | (16 << 16) | (reg2 << 5) | 17, 0x8B000000 | (reg << 16) | (17 << 5) | reg2,
+                    0xF9400BF0, 0xD51B4210, d0, d1, 0xA8C247F0,
+                    0x14000000 | (((site + 8) - (cave + 15 * 4)) >> 2 & 0x3FFFFFF)]
+        else:
+            # one site serves every jump of its shape: a comparison per branch, each with its own replacement
+            lk = 2 + 4 * n + 1
+            lcommon = lk + 3 * n
+            lskip = lcommon + 2
+            stub = [0] * (lskip + 6)
+            stub[0], stub[1] = 0xD53B4210, 0xF9000BF0
+            for k, (f, t) in enumerate(pairs):
+                i = 2 + 4 * k
+                stub[i], stub[i + 1] = movz(16, f), movk(16, f)
+                stub[i + 2] = 0xEB00001F | (16 << 16) | (reg << 5)
+                stub[i + 3] = 0x54000000 | (((lk + 3 * k) - (i + 3)) << 5)
+            i = 2 + 4 * n
+            stub[i] = 0x14000000 | (lskip - i)
+            for k, (f, t) in enumerate(pairs):
+                i = lk + 3 * k
+                stub[i], stub[i + 1] = movz(reg, t), movk(reg, t)
+                stub[i + 2] = 0x14000000 | (lcommon - (i + 2))
+            stub[lcommon] = 0xCB000000 | (16 << 16) | (reg2 << 5) | 17
+            stub[lcommon + 1] = 0x8B000000 | (reg << 16) | (17 << 5) | reg2
+            stub[lskip], stub[lskip + 1] = 0xF9400BF0, 0xD51B4210
+            stub[lskip + 2], stub[lskip + 3] = d0, d1
+            stub[lskip + 4] = 0xA8C247F0
+            stub[lskip + 5] = 0x14000000 | (((site + 8) - (cave + (lskip + 5) * 4)) >> 2 & 0x3FFFFFF)
+    return stub, place
+
+
+def words_of(st):
+    return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"))
+
+
+def spec_of(stubs):
+    """the --patch argument of the emulator: OFF:HEXBYTES per stub and per site, commas between"""
+    out = []
+    for st in stubs:
+        stub, place = words_of(st)
+        out.append("0x%x:%s" % (st["cave"], b"".join(x.to_bytes(4, "little") for x in stub).hex()))
+        out.append("0x%x:%s" % (st["site"], b"".join(x.to_bytes(4, "little") for x in place).hex()))
+    return ",".join(out)
+
+
+def with_caves(stubs, cave0=CAVE0):
+    """caves in order of the sites: a slot of 64 bytes, 128 for a site with several branches (room for three)"""
+    out, at = [], cave0
+    for st in sorted(stubs, key=lambda s: (s["site"], s["reg"], s.get("reg2") or -1)):
+        st = dict(st)
+        st["cave"] = at
+        at += 128 if len(st["pairs"]) > 1 else 64
+        out.append(st)
+    return out
+
+
+def minihook_lines(stubs):
+    """the rows of STUB_PATCHES in engine-analysis/capture/minihook.c"""
+    rows = []
+    for st in stubs:
+        refuse = ", ".join("0x%x" % f for f, t in st["pairs"])
+        accept = ", ".join("0x%x" % t for f, t in st["pairs"])
+        reg2 = "%du" % st["reg2"] if st.get("reg2") is not None else "0xffu"
+        rows.append("    {0x%x, 0x%x, %d, {%s}, {%s}, %d, {0x%08x, 0x%08x}, \"%s\", %s}," % (
+            st["site"], st["cave"], st["reg"], refuse, accept, len(st["pairs"]), st["words"][0], st["words"][1], st["what"], reg2))
+    return rows
+
+
+def stubgen_lines(stubs):
+    """the rows of STUBS in engine-analysis/patchkit-stubgen.py"""
+    rows = []
+    for st in stubs:
+        if len(st["pairs"]) == 1:
+            pairs = "0x%X, 0x%X" % st["pairs"][0]
+        else:
+            pairs = "[%s]" % ", ".join("(0x%X, 0x%X)" % pr for pr in st["pairs"])
+        rows.append("         (0x%X, %d, %s, 0x%08X, 0x%08X, 0x%X%s)," % (
+            st["site"], st["reg"], pairs, st["words"][0], st["words"][1], st["cave"], (", %d" % st["reg2"]) if st.get("reg2") is not None else ""))
+    return rows
+
+
+# -------------------------------------------------------------------------------------------- the engine's memory
+
+class Engine:
+    """the capture's pieces of the engine's memory: zstd.<offset>.<perms>.<size>.bin, raw"""
+
+    def __init__(self, d):
+        self.pieces = []
+        if d and os.path.isdir(d):
+            for n in os.listdir(d):
+                m = re.match(r"zstd\.([0-9a-f]+)\.([rwxps-]{3,4})\.([0-9a-f]+)\.bin", n)
+                if m:
+                    self.pieces.append((int(m.group(1), 16), int(m.group(3), 16), os.path.join(d, n)))
+        self.pieces.sort()
+
+    def words(self, off, n=2):
+        for start, size, name in self.pieces:
+            if start <= off < start + size:
+                with open(name, "rb") as f:
+                    f.seek(off - start)
+                    b = f.read(4 * n)
+                return list(struct.unpack("<%dI" % (len(b) // 4), b[:4 * (len(b) // 4)]))
+        return None
+
+    def is_zero(self, off, size):
+        for start, length, name in self.pieces:
+            if start <= off < start + length:
+                with open(name, "rb") as f:
+                    f.seek(off - start)
+                    return f.read(size) == bytes(size)
+        return False
+
+
+def pc_relative(word, at):
+    """an instruction that would not mean the same in the cave"""
+    for ins in md.disasm(word.to_bytes(4, "little"), at):
+        if ins.mnemonic in PC_RELATIVE or (ins.mnemonic == "ldr" and "[" not in ins.op_str):
+            return "%s %s" % (ins.mnemonic, ins.op_str)
+    return None
+
+
+def in_stream(x):
+    """a position in the machine's stream (the protected segment's code)"""
+    return 0x8000 <= x < 0x3793000
+
+
+# -------------------------------------------------------------------------------------------- the stream and the window
+
+def fetch_fields(line):
+    p = line.rstrip("\n").split("\t")
+    if len(p) < 8 or not p[0].isdigit():
+        return None
+    return p
+
+
+def diverge(true_log, other_log):
+    """how far the two logs of the stream agree. None when they agree to the end of the shorter one; else a dict with
+    the number of fetches that agree and the two next positions (offsets in the stream)."""
+    with open(true_log, encoding="utf-8", errors="replace") as a, open(other_log, encoding="utf-8", errors="replace") as b:
+        i = 0
+        while True:
+            la, lb = a.readline(), b.readline()
+            if not la or not lb:
+                break
+            fa, fb = fetch_fields(la), fetch_fields(lb)
+            if fa is None or fb is None:
+                continue
+            if fa[1] != fb[1] or fa[-1] != fb[-1]:
+                return {"agreed": i, "true": fa[-1], "other": fb[-1], "handler": fb[1]}
+            i += 1
+    return None
+
+
+def offset_of(field):
+    """'E+0x2c5b0cc' -> 0x2c5b0cc"""
+    return int(field.split("x")[-1], 16)
+
+
+def find_site(trace, refused, accepted, engine):
+    """where the go-to of the jump is, in the window of the instructions (--live). The machine fetches the field at
+    the refused position from the register that is the pointer of the stream; the stub goes right after the
+    instruction that put that position into its register. Returns (stub, None) or (None, why)."""
+    with open(trace, encoding="utf-8", errors="replace") as f:
+        L = [l.rstrip("\n").split("\t") for l in f]
+    first = None
+    for i, c in enumerate(L):
+        if len(c) > 5:
+            for m in re.finditer(r"F([0-9a-f]+)\.", c[5]):
+                if int(m.group(1), 16) == BASE + refused:
+                    first = i
+                    break
+        if first is not None:
+            break
+    if first is None:
+        return None, "no fetch at the refused position in the window"
+
+    def regs(text):
+        d = {}
+        for part in text.split(","):
+            if "=" in part:
+                r, v = part.split("=", 1)
+                if r.strip().isdigit():
+                    d[int(r)] = int(v, 16)
+        return d
+
+    def written(j):
+        return regs(L[j][4]) if len(L[j]) > 4 else {}
+
+    def inputs(j):
+        return regs(L[j][3]) if len(L[j]) > 3 else {}
+
+    def pc(j):
+        return int(L[j][1], 16)
+
+    c = L[first]
+    m = re.search(r"\[(x\d+)", c[2])
+    if not m:
+        return None, "the fetch does not read through a register: " + c[2]
+    ptr = int(m.group(1)[1:])
+    back = list(range(first - 1, max(-1, first - 1500), -1))
+    kind = reg = reg2 = wo = None
+    # the first kind: the pointer is made from the register that holds the chosen position (an offset)
+    for wp in [j for j in back if ptr in written(j)]:
+        r = [n for n, v in inputs(wp).items() if n != 32 and v == refused]
+        if r:
+            reg = r[0]
+            wo = next((j for j in range(wp - 1, max(-1, wp - 1500), -1) if written(j).get(reg) == refused), None)
+            if wo is not None:
+                kind, reg2 = 1, None
+                break
+    if kind is None:
+        # the second kind: the register compared holds the offset only, and the pointer already holds the absolute
+        # address of the refused position (the instruction is `sub xN, xP, xBase`)
+        # (the register may hold a position a few bytes from the one fetched: the go-to moves the pointer by as much)
+        for j in back:
+            w = written(j)
+            for n, v in w.items():
+                if n == 32 or abs(v - refused) > 64:
+                    continue
+                p = [q for q, u in inputs(j).items() if q != 32 and u == BASE + v]
+                if p:
+                    kind, reg, reg2, wo = 2, n, p[0], j
+                    break
+            if kind:
+                break
+    if kind is None:
+        return None, "neither kind of jump in the %d instructions before the fetch (line %d)" % (len(back), first)
+    if wo + 1 >= len(L) or pc(wo + 1) != pc(wo) + 4:
+        return None, "the instruction that made the position (E+0x%x) is followed by a branch" % pc(wo)
+    # the site: right after it, or further on while the two displaced words would not mean the same in the cave
+    s = wo + 1
+    while True:
+        if s + 1 >= len(L) or pc(s + 1) != pc(s) + 4 or (s > wo + 1 and pc(s) != pc(s - 1) + 4):
+            return None, "the instructions after E+0x%x do not run on one from the other" % pc(wo)
+        for j in range(wo + 1, s + 1):
+            if reg in written(j) or (reg2 is not None and reg2 in written(j)):
+                return None, "x%d or x%d is written before a usable site after E+0x%x" % (reg, reg2 or -1, pc(wo))
+        ws = engine.words(pc(s), 2)
+        if ws is None or len(ws) < 2:
+            return None, "the engine's memory has no words at E+0x%x" % pc(s)
+        bad = pc_relative(ws[0], pc(s)) or pc_relative(ws[1], pc(s) + 4)
+        if not bad:
+            break
+        if s - wo > 40:
+            return None, "no pair of instructions that can run in the cave after E+0x%x (the first is %s)" % (pc(wo), bad)
+        s += 1
+    # from the site to the fetch: the register compared keeps its value, and the pointer is not loaded anew with the
+    # refused position (the stub's fix would be lost)
+    for j in range(s, first):
+        w = written(j)
+        if reg in w:
+            return None, "x%d is written after the site (line %d)" % (reg, j)
+        if reg2 is not None and reg2 in w and w[reg2] == BASE + refused and reg2 not in inputs(j):
+            return None, "x%d is loaded anew with the refused position after the site (line %d)" % (reg2, j)
+    here = written(wo).get(reg)
+    delta = here - refused                 # what the register holds against what is fetched (a go-to may take four off)
+    if not (0 <= accepted + delta <= 0xFFFFFFFF):
+        return None, "the accepted position does not fit"
+    stub = {"site": pc(s), "reg": reg, "reg2": reg2, "pairs": [(here, accepted + delta)], "words": ws,
+            "kind": kind, "made_at": pc(wo), "fetch_line": first}
+    return stub, None
+
+
+# -------------------------------------------------------------------------------------------- the emulator
+
+class Emu:
+    def __init__(self, o):
+        self.o = o
+
+    def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None):
+        cap = os.path.join(self.o.capture, self.o.pid)
+        stem = os.path.join(cap, "cap-%s-%s-%s" % (self.o.pid, self.o.call, native))
+        cmd = [sys.executable, os.path.join(self.o.emu, "ctx.py"), stem, "--profile", self.o.version,
+               "--dumps", os.path.join(cap, "dumps"), "--maps", os.path.join(cap, "maps.txt"),
+               "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", hex(NATIVES[self.o.version][native]),
+               "--brief", "--quiet", "--no-io", "--time-shift", str(shift), "--cert", self.o.cert,
+               "--max-instructions", str(self.o.max_instructions)]
+        if self.o.uid is not None:
+            cmd += ["--uid", str(self.o.uid)]
+        if self.o.android_id:
+            cmd += ["--android-id", self.o.android_id]
+        if self.o.boot_epoch:
+            cmd += ["--boot-epoch", self.o.boot_epoch]
+        if patch:
+            cmd += ["--patch", patch]
+        if tamper:
+            cmd += ["--tamper", tamper]
+        if fetchlog:
+            cmd += ["--fetchlog", fetchlog]
+        if fetch_first:
+            cmd += ["--fetch-first", str(fetch_first)]
+        if live:
+            cmd += ["--live", live, "--live-at", live_at]
+        return cmd
+
+    def run(self, native, tag, **kw):
+        """one replay. Returns what the emulator said of the end: stopped, x0, blocks, the strings the engine made."""
+        cmd = self.command(native, **kw)
+        t0 = time.time()
+        d = os.path.dirname(tag)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(tag + ".out", "w") as out:
+            try:
+                rc = subprocess.run(cmd, stdout=out, stderr=subprocess.DEVNULL, timeout=self.o.run_timeout).returncode
+            except subprocess.TimeoutExpired:
+                rc = "timeout"
+        res = {"rc": rc, "seconds": round(time.time() - t0), "stopped": None, "x0": None, "blocks": None, "strings": []}
+        with open(tag + ".out", encoding="utf-8", errors="replace") as f:
+            for l in f:
+                if l.startswith("RESULT"):
+                    m = re.search(r"stopped=(\S+)", l)
+                    res["stopped"] = m.group(1) if m else None
+                    m = re.search(r"_x0_=_0x([0-9a-f]+)", l)
+                    res["x0"] = int(m.group(1), 16) if m else None
+                    m = re.search(r"blocks=(\d+)", l)
+                    res["blocks"] = int(m.group(1)) if m else None
+                m = re.match(r"ctx: \d+ string\(s\) made by the engine: (.*)", l)
+                if m:
+                    res["strings"] = [x.strip() for x in m.group(1).split("|")]
+                m = re.match(r"ctx: tamper: byte-array region \d+ \(\d+ byte\(s\)\): as text (.*)", l)
+                if m:
+                    res["text"] = m.group(1).strip()
+        return res
+
+    @staticmethod
+    def same_end(a, b):
+        """both runs returned the same value to Java"""
+        return a["x0"] is not None and a["x0"] == b["x0"] and a["stopped"] == b["stopped"] and "returned_to_the_caller" in a["stopped"]
+
+
+# -------------------------------------------------------------------------------------------- the commands
+
+def common(a):
+    a.add_argument("--version", required=True)
+    a.add_argument("--capture", default="work/cap192", help="the directory that holds <pid>/ with the capture")
+    a.add_argument("--pid", required=True)
+    a.add_argument("--call", default="1")
+    a.add_argument("--emu", default="work/cap192/emu")
+    a.add_argument("--engine", default=None, help="the capture's engine/ directory when it is not <capture>/<pid>/engine")
+    a.add_argument("--uid", type=int, default=10301)
+    a.add_argument("--android-id", default=None)
+    a.add_argument("--boot-epoch", default="1796896276.987")
+    a.add_argument("--cert", default="kawaii")
+    a.add_argument("--max-instructions", type=int, default=400000000)
+    a.add_argument("--run-timeout", type=int, default=200 * 60)
+
+
+def copy_into(src, dst):
+    while True:
+        b = src.read(1 << 24)
+        if not b:
+            break
+        dst.write(b)
+
+
+def cmd_truth(o):
+    """the genuine run of a native, with its log of the stream"""
+    os.makedirs(o.out, exist_ok=True)
+    log = os.path.join(o.out, "%s.fetch.txt" % o.native)
+    kw = {"fetchlog": log}
+    if o.native == "queue":
+        kw["tamper"] = "1:show:400"            # only shows the permit: its lines are where the permit chains flip a bit
+    res = Emu(o).run(o.native, os.path.join(o.out, o.native), **kw)
+    truth = {"native": o.native, "version": o.version, "pid": o.pid, "call": o.call, **res}
+    if res.get("text"):
+        t = res["text"].strip("'\"")
+        starts, at = [], 0
+        for line in t.split("\\n"):
+            starts.append(at)
+            at += len(line) + 1
+        truth["permit_lines"] = starts
+        truth["permit_shape"] = [len(x) for x in t.split("\\n")]
+    with open(log, "rb") as f, gzip.open(log + ".gz", "wb", compresslevel=3) as g:
+        copy_into(f, g)
+    os.remove(log)
+    truth["log"] = log + ".gz"
+    with open(os.path.join(o.out, "truth.json"), "w") as f:
+        json.dump(truth, f, indent=1)
+    print("truth %s: %s x0=%s blocks=%s in %s s; the permit has %d line(s)" % (
+        o.native, res["stopped"], res["x0"], res["blocks"], res["seconds"], len(truth.get("permit_lines", []))), flush=True)
+    if not Emu.same_end(res, res):
+        sys.exit("the genuine run of %s did not return to Java: %s" % (o.native, res["stopped"]))
+
+
+def load_truth(o, native):
+    p = os.path.join(o.truth, "truth.json")
+    if not os.path.exists(p):                 # several truth directories side by side: <truth>/<native>/truth.json
+        p = os.path.join(o.truth, native, "truth.json")
+    with open(p) as f:
+        t = json.load(f)
+    t["log"] = os.path.join(os.path.dirname(p), os.path.basename(t["log"]))
+    plain = t["log"][:-3]
+    if not os.path.exists(plain):
+        with gzip.open(t["log"], "rb") as g, open(plain, "wb") as f:
+            copy_into(g, f)
+    t["log"] = plain
+    return t
+
+
+def cmd_chain(o):
+    """one experiment against the truth, followed until its run returns what the true run returns"""
+    os.makedirs(o.out, exist_ok=True)
+    spec = CHAIN_SPEC.get(o.chain, {})
+    native = spec.get("native", "queue")
+    truth = load_truth(o, native)
+    emu, engine = Emu(o), Engine(o.engine or os.path.join(o.capture, o.pid, "engine"))
+    tamper, shift, what = spec.get("tamper"), spec.get("shift", 0), spec.get("what", "")
+    if o.chain.startswith("permit-"):
+        n = int(o.chain.split("-")[-1])
+        starts = truth.get("permit_lines") or [0, 20, 85, 150, 215, 226]
+        if not 1 <= n <= len(starts):
+            sys.exit("the permit has %d line(s): there is no line %d" % (len(starts), n))
+        tamper, what = "1:%d:0" % starts[n - 1], "line %d of the permit (nativeQueue)" % n
+    stubs = []
+    if o.with_stubs:                          # start from stubs already found (a former run's)
+        with open(o.with_stubs) as f:
+            stubs = with_caves([dict(s) for s in json.load(f)["stubs"]], o.cave)
+    steps, status, log = [], "converged", []
+    for it in range(1, o.max_iterations + 1):
+        tag = os.path.join(o.out, "%s-%d" % (o.chain, it))
+        res = emu.run(native, tag, patch=spec_of(stubs) or None, tamper=tamper, shift=shift, fetchlog=tag + ".fetch.txt")
+        if res["stopped"] is None:
+            status = "the emulator did not finish the run (rc %s, %d s)" % (res["rc"], res["seconds"])
+            break
+        d = diverge(truth["log"], tag + ".fetch.txt")
+        log.append("iteration %d: %s x0=%s blocks=%s (%d s); the stream agrees for %s" % (
+            it, res["stopped"], res["x0"], res["blocks"], res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
+        print(log[-1], flush=True)
+        if Emu.same_end(truth, res):
+            # it returns what the true run returns: what the stream still does differently (if anything) is data
+            os.remove(tag + ".fetch.txt")
+            break
+        if d is None:
+            status = "the stream agrees to the end of the true run, but the run ends differently (x0=%s against %s)" % (res["x0"], truth["x0"])
+            os.remove(tag + ".fetch.txt")
+            break
+        refused, accepted = offset_of(d["other"]), offset_of(d["true"])
+        step = {"iteration": it, "agreed": d["agreed"], "refused": refused, "accepted": accepted, "handler": d["handler"],
+                "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}}
+        if not (in_stream(refused) and in_stream(accepted)):
+            step["why"] = "the jump goes outside the stream"
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, step["why"])
+            os.remove(tag + ".fetch.txt")
+            break
+        first = max(0, d["agreed"] - 80)
+        trace = tag + ".trace.txt"
+        emu.run(native, tag + "-window", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace, live_at="%d:%d" % (first, o.window))
+        os.remove(tag + ".fetch.txt")
+        stub, why = find_site(trace, refused, accepted, engine)
+        os.remove(trace)
+        if stub is None:
+            step["why"] = why
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, why)
+            break
+        stub["what"] = "%s: test %d of the chain %s" % (what, it, o.chain)
+        stub["chain"] = o.chain
+        same = [st for st in stubs if st["site"] == stub["site"]]
+        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2")):
+            step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
+        elif same and same[0].get("reg2") is None and stub["pairs"][0] not in same[0]["pairs"]:
+            step["why"] = "a second branch at a site of the first kind (E+0x%x): only the second kind has several comparisons" % stub["site"]
+        if step.get("why"):
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, step["why"])
+            break
+        if same:
+            if stub["pairs"][0] not in same[0]["pairs"]:
+                same[0]["pairs"].append(stub["pairs"][0])
+        else:
+            stubs.append(stub)
+        stubs = with_caves(stubs, o.cave)
+        step["stub"] = stub
+        steps.append(step)
+        print("  jump at fetch %d: %x -> %x; stub at E+0x%x (x%d%s, kind %d)" % (
+            d["agreed"], refused, accepted, stub["site"], stub["reg"], "/x%d" % stub["reg2"] if stub.get("reg2") is not None else "", stub["kind"]), flush=True)
+    else:
+        status = "still not converged after %d iterations" % o.max_iterations
+    if not log:
+        log.append(status)
+    caves_zero = all(engine.is_zero(st["cave"], len(words_of(st)[0]) * 4) for st in stubs) if engine.pieces else None
+    out = {"chain": o.chain, "native": native, "tamper": tamper, "shift": shift, "status": status, "steps": steps, "log": log,
+           "stubs": stubs, "caves_zero": caves_zero, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}}
+    with open(os.path.join(o.out, "chain.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    with open(os.path.join(o.out, "chain.md"), "w") as f:
+        f.write("# chain %s\n\n%s\n\n| iteration | the stream agrees for | refused | accepted | stub | register | outcome |\n|---|---|---|---|---|---|---|\n" % (o.chain, status))
+        for s in steps:
+            st = s.get("stub")
+            f.write("| %d | %s | `%x` | `%x` | %s | %s | x0=%s |\n" % (
+                s["iteration"], s["agreed"], s["refused"], s["accepted"],
+                ("`E+0x%x`" % st["site"]) if st else "none: " + s.get("why", ""),
+                ("x%d%s" % (st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "")) if st else "",
+                s["outcome"]["x0"]))
+        f.write("\n```\n" + "\n".join(log) + "\n```\n")
+    print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
+
+
+def cmd_merge(o):
+    files = sorted(glob.glob(os.path.join(o.chains, "**", "chain.json"), recursive=True))
+    if not files:
+        sys.exit("no chain.json under %s" % o.chains)
+    os.makedirs(o.out, exist_ok=True)
+    stubs, report, bad, seen = [], [], [], {}
+    for p in files:
+        with open(p) as f:
+            c = json.load(f)
+        report.append("- `%s`: %s" % (c["chain"], c["status"]))
+        if c["status"] != "converged":
+            bad.append(c["chain"])
+        for st in c["stubs"]:
+            key = (st["site"], st["reg"], st.get("reg2"))
+            if key in seen:
+                for pr in st["pairs"]:
+                    if pr[0] not in [x[0] for x in seen[key]["pairs"]]:
+                        seen[key]["pairs"].append(pr)
+            else:
+                seen[key] = dict(st)
+                stubs.append(seen[key])
+    stubs = with_caves(stubs, o.cave)
+    engine = Engine(o.engine)
+    not_zero = ["0x%x" % st["cave"] for st in stubs if engine.pieces and not engine.is_zero(st["cave"], len(words_of(st)[0]) * 4)]
+    with open(os.path.join(o.out, "stubs.json"), "w") as f:
+        json.dump({"version": o.version, "stubs": stubs, "chains": report, "not_converged": bad, "caves_not_zero": not_zero}, f, indent=1)
+    with open(os.path.join(o.out, "stubs.spec"), "w") as f:
+        f.write(spec_of(stubs))
+    with open(os.path.join(o.out, "minihook-lines.c"), "w") as f:
+        f.write("\n".join(minihook_lines(stubs)) + "\n")
+    with open(os.path.join(o.out, "stubgen-lines.py"), "w") as f:
+        f.write("\n".join(stubgen_lines(stubs)) + "\n")
+    lines = ["# the stubs of %s" % o.version, "",
+             "%d stub(s), %d branch(es). The caves start at E+0x%x." % (len(stubs), sum(len(s["pairs"]) for s in stubs), o.cave), ""] + report + [""]
+    lines += ["| where | register | refused -> accepted | kind | what |", "|---|---|---|---|---|"]
+    for st in stubs:
+        lines.append("| `E+0x%x` | x%d%s | %s | %d | %s |" % (
+            st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "",
+            ", ".join("`%x -> %x`" % pr for pr in st["pairs"]), st["kind"], st["what"]))
+    if bad:
+        lines += ["", "**Not converged:** %s." % ", ".join(bad)]
+    if not_zero:
+        lines += ["", "**The cave is not zero at:** %s (move --cave)." % ", ".join(not_zero)]
+    lines += ["", "For `engine-analysis/capture/minihook.c`:", "", "```"] + minihook_lines(stubs) + ["```", ""]
+    with open(os.path.join(o.out, "report.md"), "w") as f:
+        f.write("\n".join(lines))
+    print("\n".join(lines))
+
+
+def cmd_verify(o):
+    """the genuine run with the merged stubs: it must end as its truth did"""
+    os.makedirs(o.out, exist_ok=True)
+    with open(o.stubs) as f:
+        spec = f.read().strip()
+    truth = load_truth(o, o.native)
+    res = Emu(o).run(o.native, os.path.join(o.out, o.native), patch=spec or None)
+    ok = Emu.same_end(truth, res)
+    with open(os.path.join(o.out, "verify.json"), "w") as f:
+        json.dump({"native": o.native, "ok": ok, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}, "with_stubs": res}, f, indent=1)
+    print("verify %s: %s (the truth x0=%s in %s blocks; with the stubs x0=%s in %s blocks)" % (
+        o.native, "the same end" if ok else "DIFFERENT", truth["x0"], truth["blocks"], res["x0"], res["blocks"]), flush=True)
+    sys.exit(0 if ok else 1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("truth", help="the genuine run of a native, with its log of the stream")
+    common(a)
+    a.add_argument("--native", required=True, choices=sorted(NATIVES["1.9.3"]))
+    a.add_argument("--out", required=True)
+    a = sub.add_parser("chain", help="one experiment, followed until its run returns what the true run returns")
+    common(a)
+    a.add_argument("--chain", required=True)
+    a.add_argument("--truth", required=True, help="the directory of the truth of the chain's native")
+    a.add_argument("--out", required=True)
+    a.add_argument("--max-iterations", type=int, default=8)
+    a.add_argument("--window", type=int, default=600000, help="instructions recorded around the jump")
+    a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)
+    a.add_argument("--with-stubs", default=None, help="a stubs.json to start from")
+    a = sub.add_parser("merge", help="the stubs of every chain in one table")
+    a.add_argument("--chains", required=True)
+    a.add_argument("--out", required=True)
+    a.add_argument("--version", required=True)
+    a.add_argument("--engine", default=None)
+    a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)
+    a = sub.add_parser("verify", help="the genuine runs with the merged stubs")
+    common(a)
+    a.add_argument("--stubs", required=True)
+    a.add_argument("--truth", required=True)
+    a.add_argument("--native", required=True, choices=sorted(NATIVES["1.9.3"]))
+    a.add_argument("--out", required=True)
+    o = ap.parse_args()
+    {"truth": cmd_truth, "chain": cmd_chain, "merge": cmd_merge, "verify": cmd_verify}[o.cmd](o)
+
+
+if __name__ == "__main__":
+    main()
