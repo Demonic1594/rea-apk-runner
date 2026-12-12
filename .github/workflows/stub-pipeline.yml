@@ -99,8 +99,7 @@ jobs:
           print("natives=" + json.dumps(natives))
           print("captures=" + json.dumps(captures))
           PY
-          echo "chains: ${{ steps.plan.outputs.chains }}"
-          echo "natives: ${{ steps.plan.outputs.natives }}
+          cut -c1-400 "$GITHUB_OUTPUT"
 
   truth:
     needs: plan
