@@ -333,7 +333,7 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
     stub[3] = 0xf2a00000u | ((sp->refuse[0] >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
     stub[4] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
     place[1] = 0x14000000u | ((((long) sp->cave) - ((long) sp->site + 4)) >> 2 & 0x3ffffffu);            /* b to the stub */
-    if (absolute) {
+    if (absolute && n == 1) {
         /* The register holds the chosen position as an address (the engine's base + the position): the stub carries
            the base with it, three words per position (48 bits). */
         unsigned long long fr = base + sp->refuse[0], ac = base + sp->accept[0];
@@ -354,7 +354,7 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
         stub[15] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + 15 * 4)) >> 2 & 0x3ffffffu);   /* b back */
         nw = 16;
         place[0] = 0xf81f0ff0u;                                       /* str x16, [sp, #-16]! */
-    } else if (!two) {
+    } else if (!two && n == 1) {
         /* the chosen address is an offset in the register at the site: compared and replaced */
         stub[1] = 0xf90007f0u;                                        /* str x16, [sp, #8] */
         stub[5] = 0x54000061u;                                        /* b.ne over the two words below */
@@ -369,11 +369,11 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
         place[0] = 0xf81f0ff0u;                                       /* str x16, [sp, #-16]! */
         nw = 14;
     } else {
-        /* The chosen address stays absolute in the register that is the pointer of the stream; the register
-           compared holds its offset only. The pointer is made anew: the base (the pointer minus the refused
-           offset, in x17) plus the accepted offset. One site serves every jump of this shape, so there is a
-           comparison per branch (npairs), each with its own replacement. */
-        stub[1] = 0xf9000bf0u;                                        /* str x16, [sp, #16] */
+        /* Every other stub: one comparison per branch (npairs), each with its own replacement. The second kind with
+           one branch is the same layout. cw: the words that put a refused position into x16 (three when it is an
+           address); rw: the words of one replacement. */
+        int cw = absolute ? 3 : 2, rw = two ? 3 : (absolute ? 4 : 3);
+        stub[1] = two ? 0xf9000bf0u : 0xf90007f0u;                  /* str x16, [sp, #16] / [sp, #8] */
         if (n == 1) {
             stub[5] = 0x540000a1u;                                    /* b.ne over the four words below */
             stub[6] = 0xd2800000u | ((sp->accept[0] & 0xffffu) << 5) | sp->reg;   /* movz x<reg>, #lo */
@@ -387,31 +387,48 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
             nw = 16;
             lskip = 10;
         } else {
-            lk = 2 + 4 * n + 1;                                       /* the replacements: three words each */
-            lcommon = lk + 3 * n;                                     /* the pointer, made anew */
-            lskip = lcommon + 2;                                      /* the flags back, the two words, the registers back */
+            lk = 2 + (cw + 2) * n;                                   /* the replacements */
+            lcommon = lk + rw * n;                                   /* the pointer, made anew (the second kind) */
+            lskip = lcommon + (two ? 2 : 0);                         /* the flags back, the two words, the registers back */
             for (k = 0; k < n; k++) {
-                i = 2 + 4 * k;
-                stub[i] = 0xd2800000u | ((sp->refuse[k] & 0xffffu) << 5) | 16u;
-                stub[i + 1] = 0xf2a00000u | ((sp->refuse[k] >> 16) << 5) | 16u;
-                stub[i + 2] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
-                stub[i + 3] = 0x54000000u | ((unsigned) ((lk + 3 * k) - (i + 3)) << 5);   /* b.eq to the replacement */
-                stub[lk + 3 * k] = 0xd2800000u | ((sp->accept[k] & 0xffffu) << 5) | sp->reg;
-                stub[lk + 3 * k + 1] = 0xf2a00000u | ((sp->accept[k] >> 16) << 5) | sp->reg;
-                stub[lk + 3 * k + 2] = 0x14000000u | (unsigned) (lcommon - (lk + 3 * k + 2));   /* b to the pointer */
+                unsigned long long fr = base + sp->refuse[k], ac = base + sp->accept[k];
+                i = 2 + (cw + 2) * k;
+                if (absolute) {
+                    stub[i] = 0xd2800000u | ((fr & 0xffffu) << 5) | 16u;          /* movz x16, #lo */
+                    stub[i + 1] = 0xf2a00000u | (((fr >> 16) & 0xffffu) << 5) | 16u;
+                    stub[i + 2] = 0xf2c00000u | (((fr >> 32) & 0xffffu) << 5) | 16u;
+                } else {
+                    stub[i] = 0xd2800000u | ((sp->refuse[k] & 0xffffu) << 5) | 16u;
+                    stub[i + 1] = 0xf2a00000u | ((sp->refuse[k] >> 16) << 5) | 16u;
+                }
+                stub[i + cw] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
+                stub[i + cw + 1] = 0x54000000u | ((unsigned) ((lk + rw * k) - (i + cw + 1)) << 5);   /* b.eq to the replacement */
+                i = lk + rw * k;
+                if (absolute) {
+                    stub[i] = 0xd2800000u | ((ac & 0xffffu) << 5) | sp->reg;
+                    stub[i + 1] = 0xf2a00000u | (((ac >> 16) & 0xffffu) << 5) | sp->reg;
+                    stub[i + 2] = 0xf2c00000u | (((ac >> 32) & 0xffffu) << 5) | sp->reg;
+                } else {
+                    stub[i] = 0xd2800000u | ((sp->accept[k] & 0xffffu) << 5) | sp->reg;
+                    stub[i + 1] = 0xf2a00000u | ((sp->accept[k] >> 16) << 5) | sp->reg;
+                }
+                stub[i + rw - 1] = 0x14000000u | (unsigned) (lcommon - (i + rw - 1));   /* b on: to the pointer, or past it */
             }
-            stub[2 + 4 * n] = 0x14000000u | (unsigned) (lskip - (2 + 4 * n));        /* b over the replacements */
-            stub[lcommon] = 0xcb000000u | (16u << 16) | (sp->reg2 << 5) | 17u;       /* sub x17, x<reg2>, x16 */
-            stub[lcommon + 1] = 0x8b000000u | (sp->reg << 16) | (17u << 5) | sp->reg2;   /* add x<reg2>, x17, x<reg> */
-            stub[lskip] = 0xf9400bf0u;                                   /* ldr x16, [sp, #16] */
-            stub[lskip + 1] = 0xd51b4210u;                               /* msr nzcv, x16 */
-            stub[lskip + 2] = sp->words[0];                              /* the two displaced words */
+            i = 2 + (cw + 2) * n;
+            stub[i] = 0x14000000u | (unsigned) (lskip - i);        /* b over the replacements */
+            if (two) {
+                stub[lcommon] = 0xcb000000u | (16u << 16) | (sp->reg2 << 5) | 17u;       /* sub x17, x<reg2>, x16 */
+                stub[lcommon + 1] = 0x8b000000u | (sp->reg << 16) | (17u << 5) | sp->reg2;   /* add x<reg2>, x17, x<reg> */
+            }
+            stub[lskip] = two ? 0xf9400bf0u : 0xf94007f0u;         /* ldr x16, [sp, #16] / [sp, #8] */
+            stub[lskip + 1] = 0xd51b4210u;                           /* msr nzcv, x16 */
+            stub[lskip + 2] = sp->words[0];                          /* the two displaced words */
             stub[lskip + 3] = sp->words[1];
             nw = lskip + 6;
         }
-        stub[nw - 2] = 0xa8c247f0u;                                   /* ldp x16, x17, [sp], #32 */
+        stub[nw - 2] = two ? 0xa8c247f0u : 0xf84107f0u;             /* ldp x16, x17, [sp], #32 / ldr x16, [sp], #16 */
         stub[nw - 1] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + (nw - 1) * 4)) >> 2 & 0x3ffffffu);   /* b back */
-        place[0] = 0xa9be47f0u;                                       /* stp x16, x17, [sp, #-32]! */
+        place[0] = two ? 0xa9be47f0u : 0xf81f0ff0u;                 /* stp x16, x17, [sp, #-32]! / str x16, [sp, #-16]! */
     }
     for (i = 0; i < nw; i++) if (c[i] != 0) {
         logf("patch: engine+0x%lx is not the zeroed cave a stub was written for - %s is left alone", sp->cave, sp->what);

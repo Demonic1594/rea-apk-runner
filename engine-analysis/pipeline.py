@@ -79,57 +79,61 @@ def mov3(r, v):
 
 
 def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
-    """the words of one stub (those of engine-analysis/patchkit-stubgen.py, which wrote the first nineteen by hand):
-    in its cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions.
-    absolute: the register holds the position as an address (the engine's base + the position): the stub carries
-    BASE with it, three words per position."""
+    """the words of one stub (those of engine-analysis/patchkit-stubgen.py, which wrote the first by hand): in its
+    cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions, one per
+    branch that chooses at this site. Kinds: the position as an offset in the register (reg2 None); as an address,
+    the engine's base plus the position (absolute: the stub carries BASE, three words per position); the offset in
+    the register while the pointer of the stream keeps the address (reg2: the pointer, made anew in the stub).
+    With one branch each kind keeps its first layout; with several, one comparison per branch."""
+    back = lambda last: 0x14000000 | (((site + 8) - (cave + last * 4)) >> 2 & 0x3FFFFFF)
     place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]      # str x16, [sp, #-16]! ; b to the stub
-    if absolute:
+    n = len(pairs)
+    stub = None
+    if n == 1:
         f, t = pairs[0]
-        stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (4 << 5)]   # over three words
-        stub += mov3(reg, BASE + t) + [0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
-                                       0x14000000 | (((site + 8) - (cave + 15 * 4)) >> 2 & 0x3FFFFFF)]
-    elif reg2 is None:
-        # the chosen position is an offset in the register at the site: compared and replaced
-        f, t = pairs[0]
-        stub = [0xD53B4210, 0xF90007F0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
-                movz(reg, t), movk(reg, t), 0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
-                0x14000000 | (((site + 8) - (cave + 13 * 4)) >> 2 & 0x3FFFFFF)]
-    else:
-        # the chosen position stays absolute in the register that is the pointer of the stream; the register compared
-        # holds its offset only: replaced, and the pointer is made anew (the base in x17, plus the accepted position)
-        place[0] = 0xA9BE47F0                                                  # stp x16, x17, [sp, #-32]!
-        n = len(pairs)
-        if n == 1:
-            f, t = pairs[0]
+        if absolute:
+            stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (4 << 5)]
+            stub += mov3(reg, BASE + t) + [0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0, back(15)]
+        elif reg2 is None:
+            stub = [0xD53B4210, 0xF90007F0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
+                    movz(reg, t), movk(reg, t), 0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0, back(13)]
+        else:
             stub = [0xD53B4210, 0xF9000BF0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (5 << 5),
                     movz(reg, t), movk(reg, t), 0xCB000000 | (16 << 16) | (reg2 << 5) | 17, 0x8B000000 | (reg << 16) | (17 << 5) | reg2,
-                    0xF9400BF0, 0xD51B4210, d0, d1, 0xA8C247F0,
-                    0x14000000 | (((site + 8) - (cave + 15 * 4)) >> 2 & 0x3FFFFFF)]
-        else:
-            # one site serves every jump of its shape: a comparison per branch, each with its own replacement
-            lk = 2 + 4 * n + 1
-            lcommon = lk + 3 * n
-            lskip = lcommon + 2
-            stub = [0] * (lskip + 6)
-            stub[0], stub[1] = 0xD53B4210, 0xF9000BF0
-            for k, (f, t) in enumerate(pairs):
-                i = 2 + 4 * k
+                    0xF9400BF0, 0xD51B4210, d0, d1, 0xA8C247F0, back(15)]
+            place[0] = 0xA9BE47F0                                              # stp x16, x17, [sp, #-32]!
+    else:
+        # one site serves several jumps: a comparison per branch, each with its own replacement
+        two = reg2 is not None
+        cw = 3 if absolute else 2               # the words that put a refused position into x16
+        rw = 4 if (absolute and not two) else 3  # the words of one replacement
+        lk = 2 + (cw + 2) * n
+        lcommon = lk + rw * n
+        lskip = lcommon + (2 if two else 0)
+        stub = [0] * (lskip + 6)
+        stub[0], stub[1] = 0xD53B4210, (0xF9000BF0 if two else 0xF90007F0)
+        for k, (f, t) in enumerate(pairs):
+            i = 2 + (cw + 2) * k
+            if absolute:
+                stub[i:i + 3] = mov3(16, BASE + f)
+            else:
                 stub[i], stub[i + 1] = movz(16, f), movk(16, f)
-                stub[i + 2] = 0xEB00001F | (16 << 16) | (reg << 5)
-                stub[i + 3] = 0x54000000 | (((lk + 3 * k) - (i + 3)) << 5)
-            i = 2 + 4 * n
-            stub[i] = 0x14000000 | (lskip - i)
-            for k, (f, t) in enumerate(pairs):
-                i = lk + 3 * k
+            stub[i + cw] = 0xEB00001F | (16 << 16) | (reg << 5)
+            stub[i + cw + 1] = 0x54000000 | (((lk + rw * k) - (i + cw + 1)) << 5)
+            i = lk + rw * k
+            if absolute:
+                stub[i:i + 3] = mov3(reg, BASE + t)
+            else:
                 stub[i], stub[i + 1] = movz(reg, t), movk(reg, t)
-                stub[i + 2] = 0x14000000 | (lcommon - (i + 2))
+            stub[i + rw - 1] = 0x14000000 | (lcommon - (i + rw - 1))
+        i = 2 + (cw + 2) * n
+        stub[i] = 0x14000000 | (lskip - i)
+        if two:
             stub[lcommon] = 0xCB000000 | (16 << 16) | (reg2 << 5) | 17
             stub[lcommon + 1] = 0x8B000000 | (reg << 16) | (17 << 5) | reg2
-            stub[lskip], stub[lskip + 1] = 0xF9400BF0, 0xD51B4210
-            stub[lskip + 2], stub[lskip + 3] = d0, d1
-            stub[lskip + 4] = 0xA8C247F0
-            stub[lskip + 5] = 0x14000000 | (((site + 8) - (cave + (lskip + 5) * 4)) >> 2 & 0x3FFFFFF)
+        stub[lskip:lskip + 6] = [0xF9400BF0 if two else 0xF94007F0, 0xD51B4210, d0, d1, 0xA8C247F0 if two else 0xF84107F0, back(lskip + 5)]
+        if two:
+            place[0] = 0xA9BE47F0
     return stub, place
 
 
@@ -137,9 +141,12 @@ def words_of(st):
     return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"), st.get("absolute", False))
 
 
+MAX_PAIRS = 3                  # branches at one site: the table of minihook.c has refuse[3] and accept[3]
+
+
 def slot_of(st):
-    """bytes in the cave: 64, or 128 for a site with several branches (room for three)"""
-    return 128 if len(st["pairs"]) > 1 else 64
+    """bytes in the cave: a multiple of 16, at least 64"""
+    return max(64, (len(words_of(st)[0]) * 4 + 15) & ~15)
 
 
 def spec_of(stubs):
@@ -589,10 +596,12 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         same = [st for st in stubs if st["site"] == stub["site"]]
         if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
             step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
-        elif same and same[0].get("reg2") is None and stub["pairs"][0] not in same[0]["pairs"]:
+        elif same and stub["pairs"][0] == (same[0]["pairs"][0][1], same[0]["pairs"][0][0]):
             step["why"] = ("the same jump is come to a second time with the roles swapped (E+0x%x: %x -> %x, the reverse of %x -> %x): "
                            "the test of a loop, whose accepted block returns to it; a stub there would also turn this passage" % (
                                stub["site"], stub["pairs"][0][0], stub["pairs"][0][1], same[0]["pairs"][0][0], same[0]["pairs"][0][1]))
+        elif same and stub["pairs"][0] not in same[0]["pairs"] and len(same[0]["pairs"]) >= MAX_PAIRS:
+            step["why"] = "a fourth jump chooses at one site (E+0x%x): the table has room for three comparisons" % stub["site"]
         if step.get("why"):
             steps.append(step)
             status = "stopped at iteration %d: %s" % (it, step["why"])
@@ -625,10 +634,10 @@ def cmd_merge(o):
         if c["status"] != "converged":
             bad.append(c["chain"])
         for st in c["stubs"]:
-            key = (st["site"], st["reg"], st.get("reg2"))
+            key = (st["site"], st["reg"], st.get("reg2"), bool(st.get("absolute")))
             if key in seen:
                 for pr in st["pairs"]:
-                    if pr[0] not in [x[0] for x in seen[key]["pairs"]]:
+                    if pr[0] not in [x[0] for x in seen[key]["pairs"]] and len(seen[key]["pairs"]) < MAX_PAIRS:
                         seen[key]["pairs"].append(pr)
             else:
                 seen[key] = dict(st)
