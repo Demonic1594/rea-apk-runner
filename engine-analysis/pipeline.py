@@ -663,6 +663,19 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
             os.remove(tag + ".fetch.txt")
             break
         refused, accepted = offset_of(d["other"]), offset_of(d["true"])
+        if steps and "stub" in steps[-1] and d["agreed"] <= steps[-1]["agreed"]:
+            # the last stub did not move the run on: it comes back to an earlier point of the stream. The checks
+            # form a cycle (each one forced, the next one is met again): a stub cannot end that (the permit's
+            # second and third lines are like this after their first check)
+            status = ("stopped at iteration %d: with the stub at E+0x%x the run comes back to fetch %d, where it was before (the checks go round: "
+                      "one forced, the next is met again)" % (it, steps[-1]["stub"]["site"], d["agreed"]))
+            step = {"iteration": it, "agreed": d["agreed"], "refused": refused, "accepted": accepted, "handler": d["handler"],
+                    "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}, "why": status.split(": ", 2)[-1]}
+            steps.append(step)
+            log.append(status)
+            print(status, flush=True)
+            os.remove(tag + ".fetch.txt")
+            break
         step = {"iteration": it, "agreed": d["agreed"], "refused": refused, "accepted": accepted, "handler": d["handler"],
                 "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}}
         if not (in_stream(refused) and in_stream(accepted)):
