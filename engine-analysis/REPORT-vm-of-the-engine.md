@@ -786,10 +786,10 @@ decided twice in one place: the signature of the lease is tested at three separa
 true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
 shows the load (`engine-analysis/patchkit-findsite.py`).
 
-**The patch.** Nineteen stubs (twenty branches), all in the engine's own code, all put in by the native library
-of the build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits where the
-machine holds the position a conditional jump chose: if it is that jump's refused position, it is replaced by the
-accepted one; the flags, the registers the stub uses and the two displaced instructions are kept.
+**The patch.** Thirteen stubs, all in the engine's own code, all put in by the native library of the build once the
+engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits right after the instruction where a
+conditional jump chooses its next position: if the register holds that jump's refused position, it is replaced by
+the accepted one; the flags, the register the stub uses and the two displaced instructions are kept.
 
 | where | register | refused -> accepted | what |
 |---|---|---|---|
@@ -805,24 +805,20 @@ accepted one; the flags, the registers the stub uses and the two displaced instr
 | `E+0x2ed742c` | x23 | `28900bf` -> `288fff6` | permit: the header |
 | `E+0x2619858` | x5 | `2c28fe7` -> `2c28f29` | permit: a late check, 1 |
 | `E+0x2f787b4` | x24 | `2a84058` -> `2a83f8e` | permit: a late check, 2 |
-| `E+0x316c838` | x21 | `32c604e` -> `32c5f83` | the age of the authorisation: `nativeAuthorizationValid`, and the first test of it in `nativeQueue` (section 9) |
-| `E+0x2e13168` | x10 | `29d503b` -> `29d4f83` | `nativeQueue`: the age, second test |
-| `E+0x2e13168` | x10 | `28ebe65` -> `28ebda4` | `nativeBeginExecution`: the age, third test |
-| `E+0x2ba02b8` | x28 | `2974a26` -> `2974beb` | `nativeBeginExecution`: the age, first test |
-| `E+0x32ae808` | x10 | `2d280b1` -> `297ef3c` | `nativeBeginExecution`: the age, second test |
-| `E+0x29c253c` | x14 | `2cffb38` -> `2cffa6f` | `nativeQueue`: the age, third test |
-| `E+0x2d43510` | x12 | `2fee262` -> `2bac8fe` | `nativeQueue`: the age, fourth test |
-| `E+0x2c6978c` | x11 | `2c5b199` -> `2c5b0cc` | `nativeQueue`: the age, fifth test |
+| `E+0x316c838` | x21 | `32c604e` -> `32c5f83` | the expiry of the capability in `nativeAuthorizationValid` (section 9) |
 
 (`engine-analysis/patchkit-stubgen.py` writes them for the emulator; `engine-analysis/capture/minihook.c` writes
-them in the application, and `/tmp/opencode/stubcheck.py` refuses any difference between the two.)
+them in the application; `engine-analysis/stubcheck.py` refuses any difference between the two.)
 
-**Two kinds of jump.** In the first thirteen the two candidates are offsets in the bytecode, and the stub replaces
-the offset the register holds. In the others the candidates are absolute addresses: the register that fetches
-the next field keeps the absolute address, and only its offset (the key every field is decoded with) passes
-through a register of its own. There the stub compares the offset, replaces it, and makes the pointer anew (the
-pointer minus the refused offset is the engine's base; base plus the accepted offset). And one site of that kind
-(`E+0x2e13168`) is the way out of every jump of its shape, so it carries one comparison per branch.
+**The tests of the age are loops; they are not stubbed.** The engine also tests the age of the authorisation in
+the two natives of a script (`nativeBeginExecution` three times, `nativeQueue` five). Each of those tests is a
+loop: a jump tests a condition, the accepted block runs once and jumps back to the same jump, which then falls
+through. Six stubs were made for them by hand (at the jump and at the instruction that goes to the chosen
+position), and in the emulator they made both natives answer as with a fresh lease when every clock was 200
+seconds ahead. But a stub there cannot tell the first passage from the second: in a genuine run it turns the
+legitimate second passage too, and the block runs twice (measured: `nativeBeginExecution`'s stream leaves the
+genuine one at fetch 43,425; still two parts, in 1,013,312 blocks instead of 1,032,674). So they are not in the
+build; the application keeps the lease fresh instead, and with a lease that has run out those two natives refuse.
 
 **In the emulator.**
 - `nativeAuthorize` with one bit of the lease's signature flipped: answers true, 49,878,701 blocks, and the
@@ -831,11 +827,11 @@ pointer minus the refused offset is the engine's base; base plus the accepted of
   flipped: the script runs to the end as in the true run (27.49 million blocks). A permit that is not
   well-formed text is refused before any of this, so the permit made at home has to be well-formed, with the real
   echo of the challenge.
-- With every clock 200 seconds ahead (the lease has run out): `nativeAuthorizationValid` answers true, and
-  `nativeBeginExecution` answers its challenge in exactly the number of blocks of the fresh run (three tests of
-  the age, all passed), and `nativeQueue` accepts the script in the same number of blocks as the fresh run
-  (five tests of the age, all passed).
-- With the stubs and nothing changed, every native answers what it answered before.
+- The genuine runs with the thirteen stubs: `nativeQueue` follows exactly the stream of the run without any stub
+  (27,491,132 blocks against 27,483,689: the detours), and `nativeAuthorizationValid` takes the same number of
+  blocks.
+- With every clock 200 seconds ahead: `nativeAuthorizationValid` answers true; `nativeBeginExecution` answers
+  nothing and `nativeQueue` refuses.
 
 **In the application.** Two files turn it on, both in `KawaiiDebug`:
 - `offline-auth`: the sign-in is made at home. The engine's challenge is asked for
@@ -851,16 +847,25 @@ pointer minus the refused offset is the engine's base; base plus the accepted of
 **On the phone.** With both files the sign-in is made at home ("a lease was made around the engine's challenge
 ...; nativeAuthorize -> true"), the application considers the session authorised, the runtime attaches
 (`bootstrap + nativeInstall`), and `nativeAuthorizationValid` answers true minutes later, with no request to any
-server. The first build of 11 December, 23:49 UTC refused every script two minutes after the sign-in: the two
+server. The first offline build of 11 December refused every script two minutes after the sign-in: the two
 natives of a script test the age of the authorisation themselves, and nothing renewed it. Since the build of 12
-December, 00:14 UTC (the renewals above) every script is accepted: "exec: nativeQueue ACCEPTED". With
-`patch-engine` alone the vendor's own flow works as before. The account is only text to the engine: with the
-last character of the account ID changed (an ID the vendor never issued) the lease is accepted and scripts run.
+December, 00:14 UTC (the renewals above) every script is accepted: "exec: nativeQueue ACCEPTED". The account is
+only text to the engine: with the last character of the account ID changed (an ID the vendor never issued) the
+lease is accepted and scripts run. With `patch-engine` alone the vendor's own flow works as before.
 
 Three things were learned the hard way: the one-word patch of section 9 made the engine's bootstrap refuse to
 start (that op makes every conditional jump of its kind), hence a stub; the application keeps its own deadline
-for the session, which only its server flow used to set; and a stub on the offset register of the second kind of
-jump changes nothing, since the pointer still fetches where it pointed.
+for the session, which only its server flow used to set; and a stub is only as good as the proof that the genuine
+path is unchanged, which is a comparison of streams, not of lengths.
 
-**Not done:** clocks further ahead than 200 seconds were not tried; the rest of the runtime's own re-checks
-while a script runs.
+**The one tap.** `engine-analysis/pipeline.py`, run by `.github/workflows/stub-pipeline.yml`, finds the stubs of a
+version again without a hand: the genuine run of each native with its log of the stream; then one chain per
+experiment (a bit of the lease's signature, a bit of each line of the permit, every clock 200 seconds ahead), each
+followed until its run returns what the true run returns; then the table for the emulator and for `minihook.c`,
+and the genuine runs once more with the stubs, which must follow the same stream to the end. A new vendor version
+needs its capture, its profile in `emu.py`, its natives in `pipeline.py` and its names in `vendornames.py`; the
+rest is one dispatch. On 1.9.3 the chains of the age stop by themselves at the second passage of their loop.
+
+**Not done:** a surgical way through the tests of the age (it would have to tell the first passage of the loop
+from the second: by a flag of the state the block changes); the rest of the runtime's own re-checks while a script
+runs.
