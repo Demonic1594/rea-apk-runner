@@ -275,10 +275,10 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
     instruction belongs to this jump alone (the instruction that finally goes to the position is shared by every
     jump of its shape: a stub there would turn other jumps too), so the stub goes right after it.
     Returns (stub, None) or (None, why)."""
-    with open(true_trace, encoding="utf-8", errors="replace") as f:
-        A = [l.rstrip("\n").split("\t") for l in f]
-    with open(other_trace, encoding="utf-8", errors="replace") as f:
-        B = [l.rstrip("\n").split("\t") for l in f]
+    def window(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return [c for c in (l.rstrip("\n").split("\t") for l in f) if len(c) >= 5]     # not the line of the base
+    A, B = window(true_trace), window(other_trace)
 
     def regs(text):
         d = {}
