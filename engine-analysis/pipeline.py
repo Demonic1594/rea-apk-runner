@@ -60,6 +60,7 @@ CHAIN_SPEC = {               # what a chain does to the genuine run
     "time-queue": {"native": "queue", "shift": 200, "what": "the age of the authorisation (nativeQueue)"},
 }
 PERMIT_LINES = 6              # the chains permit-queue-1 .. permit-queue-N flip one bit of one line each
+CAPTURE_NAME = {"valid": "authorizationvalid"}     # the capture's files are named cap-<pid>-<call>-<this>
 
 
 # -------------------------------------------------------------------------------------------- the stubs' words
@@ -362,7 +363,7 @@ class Emu:
 
     def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None):
         cap = os.path.join(self.o.capture, self.o.pid)
-        stem = os.path.join(cap, "cap-%s-%s-%s" % (self.o.pid, self.o.call, native))
+        stem = os.path.join(cap, "cap-%s-%s-%s" % (self.o.pid, self.o.call, CAPTURE_NAME.get(native, native)))
         cmd = [sys.executable, os.path.join(self.o.emu, "ctx.py"), stem, "--profile", self.o.version,
                "--dumps", os.path.join(cap, "dumps"), "--maps", os.path.join(cap, "maps.txt"),
                "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", hex(NATIVES[self.o.version][native]),
@@ -455,6 +456,10 @@ def cmd_truth(o):
     if o.native == "queue":
         kw["tamper"] = "1:show:400"            # only shows the permit: its lines are where the permit chains flip a bit
     res = Emu(o).run(o.native, os.path.join(o.out, o.native), **kw)
+    if not os.path.exists(log):
+        with open(os.path.join(o.out, o.native) + ".out", encoding="utf-8", errors="replace") as f:
+            tail = [l.rstrip() for l in f if l.strip()][-12:]
+        sys.exit("the run of %s wrote no log of the stream (%s):\n%s" % (o.native, res["stopped"], "\n".join(tail)))
     truth = {"native": o.native, "version": o.version, "pid": o.pid, "call": o.call, **res}
     if res.get("text"):
         t = res["text"].strip("'\"")
