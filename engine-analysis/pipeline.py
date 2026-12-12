@@ -44,6 +44,7 @@ except ImportError:          # a run's plan only reads the tables below
     md = None
 
 BASE = 0x7aacebf000            # where the emulator loads the engine
+MEET = 8                       # instructions in a row by which two paths are known to have met again
 CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
 PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
 
@@ -304,19 +305,25 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
 
     n = min(len(A), len(B))
     ia = ib = run = 0
+    where = None                                    # the places of the true run's window, by eight instructions in a row
     while ia < n and ib < n:
         if A[ia][1] != B[ib][1]:
-            met = False
-            for span in range(0, 10):                    # where the two paths meet again: at most a few instructions on
-                for ja in range(0, span + 1):            # either side (a stub skips two to four words in one run only)
-                    jb = span - ja
-                    if ia + ja + 4 <= n and ib + jb + 4 <= n and all(A[ia + ja + t][1] == B[ib + jb + t][1] for t in range(4)):
-                        ia, ib, met, run = ia + ja, ib + jb, True, 0
-                        break
-                if met:
+            # the paths part here: data the experiment changed (a digit parsed another way), or a stub of an earlier
+            # iteration (it skips a few words in one run only). They are brought together at the first place where
+            # both run the same eight instructions in a row
+            if where is None:
+                where = {}
+                for j in range(0, n - MEET):
+                    where.setdefault(tuple(B[j + t][1] for t in range(MEET)), []).append(j)
+            met = None
+            for x in range(ia, n - MEET):
+                js = [j for j in where.get(tuple(A[x + t][1] for t in range(MEET)), ()) if j >= ib]
+                if js:
+                    met = (x, js[0])
                     break
-            if not met:
+            if met is None:
                 return None, "the two paths part at line %d (E+%s against E+%s) and do not meet again in the window" % (ia, A[ia][1], B[ib][1])
+            ia, ib, run = met[0], met[1], 0
             continue
         run += 1
         if run >= 1:                                     # on a path the two runs share, not in data the experiment changed
@@ -383,13 +390,12 @@ def the_site(A, B, i, r, refused, accepted, engine):
         if s_ - i > 40:
             return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
         s_ += 1
-    # from the site to the first fetch of the experiment's window: the register compared keeps its value, and the
-    # pointer is not loaded anew with the refused position (the stub's fix would be lost)
+    # from the site to the first fetch of the experiment's window: the pointer is not loaded anew with the refused
+    # position (the stub's fix would be lost). The register compared may well be written again: the machine's code
+    # passes its value on and then uses the register for something else (the thirteenth stub by hand is like that)
     f = next((j for j in range(s_, n) if B[j][5][:1] == "F"), n)
     for j in range(s_, f):
         w = regs(B[j][4])
-        if r in w:
-            return None, "x%d is written after the site (line %d)" % (r, j)
         if pointer is not None and pointer in w and w[pointer] == BASE + refused and pointer not in regs(B[j][3]):
             return None, "x%d is loaded anew with the refused position after the site (line %d)" % (pointer, j)
     if not (0 <= accepted <= 0xFFFFFFFF):
