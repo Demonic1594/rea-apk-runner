@@ -342,7 +342,7 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
         stub[3] = 0xf2a00000u | (((fr >> 16) & 0xffffu) << 5) | 16u; /* movk x16, #mid, lsl #16 */
         stub[4] = 0xf2c00000u | (((fr >> 32) & 0xffffu) << 5) | 16u; /* movk x16, #hi, lsl #32 */
         stub[5] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);        /* cmp x<reg>, x16 */
-        stub[6] = 0x54000061u;                                        /* b.ne over the three words below */
+        stub[6] = 0x54000081u;                                        /* b.ne over the three words below */
         stub[7] = 0xd2800000u | ((ac & 0xffffu) << 5) | sp->reg;
         stub[8] = 0xf2a00000u | (((ac >> 16) & 0xffffu) << 5) | sp->reg;
         stub[9] = 0xf2c00000u | (((ac >> 32) & 0xffffu) << 5) | sp->reg;

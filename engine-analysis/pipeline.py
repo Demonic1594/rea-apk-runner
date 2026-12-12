@@ -86,7 +86,7 @@ def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
     place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]      # str x16, [sp, #-16]! ; b to the stub
     if absolute:
         f, t = pairs[0]
-        stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5)]
+        stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (4 << 5)]   # over three words
         stub += mov3(reg, BASE + t) + [0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0,
                                        0x14000000 | (((site + 8) - (cave + 15 * 4)) >> 2 & 0x3FFFFFF)]
     elif reg2 is None:
@@ -326,7 +326,7 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                     if s - i > 40:
                         return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
                     s += 1
-                stub = {"site": pc_a(A, s), "reg": r, "reg2": None, "absolute": absolute, "pairs": [(vo, vt)], "words": ws,
+                stub = {"site": pc_a(A, s), "reg": r, "reg2": None, "absolute": absolute, "pairs": [(vo - BASE, vt - BASE) if absolute else (vo, vt)], "words": ws,
                         "kind": 3 if absolute else 1, "made_at": pc_a(A, i), "fetch_line": i}
                 return stub, None
     return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register" % n
@@ -485,6 +485,9 @@ def cmd_chain(o):
     native = spec.get("native", "queue")
     truth = load_truth(o, native)
     emu, engine = Emu(o), Engine(o.engine or os.path.join(o.capture, o.pid, "engine"))
+    # a run that goes round in circles (a stub on the wrong jump) must not eat the job: about thirty instructions
+    # per block of the genuine run is three times what it needs
+    o.max_instructions = min(o.max_instructions, max(4000000, 30 * (truth.get("blocks") or 0)))
     tamper, shift, what = spec.get("tamper"), spec.get("shift", 0), spec.get("what", "")
     if o.chain.startswith("permit-"):
         n = int(o.chain.split("-")[-1])

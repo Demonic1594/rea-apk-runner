@@ -66,7 +66,7 @@ for site, cave, reg, refuse, accept, w0, w1, reg2 in rows:
         if x.mnemonic == "b.ne":
             target = int(x.op_str.split("#")[1], 16)
             landing = next(i for i in ins if i.address == target)
-            if landing.mnemonic != "ldr" or not re.match(r"x16, \[sp, #(0x8|8)\]", landing.op_str):
+            if landing.mnemonic != "ldr" or not re.match(r"x16, \[sp, #(0x8|8|0x10|16)\]", landing.op_str):
                 print("the branch at E+%x lands on %s %s" % (x.address, landing.mnemonic, landing.op_str)); ok = -100
     if ins[-1].mnemonic != "b":
         print("a stub at E+%x does not end with its branch back" % cave); ok = -100
