@@ -417,7 +417,7 @@ def common(a):
     a.add_argument("--android-id", default=None)
     a.add_argument("--boot-epoch", default="1796896276.987")
     a.add_argument("--cert", default="kawaii")
-    a.add_argument("--max-instructions", type=int, default=400000000)
+    a.add_argument("--max-instructions", type=int, default=600000000)     # nativeAuthorize needs about 420 million
     a.add_argument("--run-timeout", type=int, default=200 * 60)
 
 
