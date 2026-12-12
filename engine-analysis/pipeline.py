@@ -410,14 +410,14 @@ class Emu:
     def __init__(self, o):
         self.o = o
 
-    def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None):
+    def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None, limit=None):
         cap = os.path.join(self.o.capture, self.o.pid)
         stem = os.path.join(cap, "cap-%s-%s-%s" % (self.o.pid, self.o.call, CAPTURE_NAME.get(native, native)))
         cmd = [sys.executable, os.path.join(self.o.emu, "ctx.py"), stem, "--profile", self.o.version,
                "--dumps", os.path.join(cap, "dumps"), "--maps", os.path.join(cap, "maps.txt"),
                "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", hex(NATIVES[self.o.version][native]),
                "--brief", "--quiet", "--no-io", "--time-shift", str(shift), "--cert", self.o.cert,
-               "--max-instructions", str(self.o.max_instructions)]
+               "--max-instructions", str(limit or self.o.max_instructions)]
         if self.o.uid is not None:
             cmd += ["--uid", str(self.o.uid)]
         if self.o.android_id:
@@ -676,10 +676,13 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         first = max(0, d["agreed"] - o.look_back)
         trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
         live_at = "%d:%d" % (first, o.window)
+        # a window run needs only the instructions up to the jump and the window after it: about a hundred per
+        # fetch of the stream (the engine needs 75), so a jump near the start of a native costs minutes, not a run
+        limit = min(o.max_instructions, 100 * (d["agreed"] + 1500) + o.window + 4000000)
         emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at)
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at, limit=limit)
         emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at)
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at, limit=limit)
         os.remove(tag + ".fetch.txt")
         stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
         os.remove(trace_o)
