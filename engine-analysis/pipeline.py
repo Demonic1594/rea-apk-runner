@@ -500,6 +500,38 @@ def cmd_chain(o):
         with open(o.with_stubs) as f:
             stubs = with_caves([dict(s) for s in json.load(f)["stubs"]], o.cave)
     steps, status, log = [], "converged", []
+    try:
+        status = the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log) or status
+    except Exception as e:                  # the chain's files must be there whatever happened
+        import traceback
+        status = "stopped by an error: %s: %s" % (type(e).__name__, e)
+        log.extend(traceback.format_exc().strip().split("\n")[-4:])
+        print(status, flush=True)
+        print("\n".join(log[-4:]), flush=True)
+    if not log:
+        log.append(status)
+    caves_zero = all(engine.is_zero(st["cave"], len(words_of(st)[0]) * 4) for st in stubs) if engine.pieces else None
+    out = {"chain": o.chain, "native": native, "tamper": tamper, "shift": shift, "status": status, "steps": steps, "log": log,
+           "stubs": stubs, "caves_zero": caves_zero, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}}
+    with open(os.path.join(o.out, "chain.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    with open(os.path.join(o.out, "chain.md"), "w") as f:
+        f.write("# chain %s\n\n%s\n\n| iteration | the stream agrees for | refused | accepted | stub | register | outcome |\n|---|---|---|---|---|---|---|\n" % (o.chain, status))
+        for s in steps:
+            st = s.get("stub")
+            f.write("| %d | %s | `%x` | `%x` | %s | %s | x0=%s |\n" % (
+                s["iteration"], s["agreed"], s["refused"], s["accepted"],
+                ("`E+0x%x`" % st["site"]) if st else "none: " + s.get("why", ""),
+                ("x%d%s" % (st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "")) if st else "",
+                s["outcome"]["x0"]))
+        f.write("\n```\n" + "\n".join(log) + "\n```\n")
+    print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
+
+
+def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log):
+    """the iterations of a chain. It changes `stubs`, `steps` and `log`, and returns how it stopped by itself
+    (None when the iterations ran out: for ... else below)"""
+    status = None
     for it in range(1, o.max_iterations + 1):
         tag = os.path.join(o.out, "%s-%d" % (o.chain, it))
         res = emu.run(native, tag, patch=spec_of(stubs) or None, tamper=tamper, shift=shift, fetchlog=tag + ".fetch.txt")
@@ -577,24 +609,7 @@ def cmd_chain(o):
             d["agreed"], refused, accepted, stub["site"], stub["reg"], "/x%d" % stub["reg2"] if stub.get("reg2") is not None else "", stub["kind"]), flush=True)
     else:
         status = "still not converged after %d iterations" % o.max_iterations
-    if not log:
-        log.append(status)
-    caves_zero = all(engine.is_zero(st["cave"], len(words_of(st)[0]) * 4) for st in stubs) if engine.pieces else None
-    out = {"chain": o.chain, "native": native, "tamper": tamper, "shift": shift, "status": status, "steps": steps, "log": log,
-           "stubs": stubs, "caves_zero": caves_zero, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}}
-    with open(os.path.join(o.out, "chain.json"), "w") as f:
-        json.dump(out, f, indent=1)
-    with open(os.path.join(o.out, "chain.md"), "w") as f:
-        f.write("# chain %s\n\n%s\n\n| iteration | the stream agrees for | refused | accepted | stub | register | outcome |\n|---|---|---|---|---|---|---|\n" % (o.chain, status))
-        for s in steps:
-            st = s.get("stub")
-            f.write("| %d | %s | `%x` | `%x` | %s | %s | x0=%s |\n" % (
-                s["iteration"], s["agreed"], s["refused"], s["accepted"],
-                ("`E+0x%x`" % st["site"]) if st else "none: " + s.get("why", ""),
-                ("x%d%s" % (st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "")) if st else "",
-                s["outcome"]["x0"]))
-        f.write("\n```\n" + "\n".join(log) + "\n```\n")
-    print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
+    return status
 
 
 def cmd_merge(o):
