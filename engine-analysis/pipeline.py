@@ -343,6 +343,21 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                 absolute = vo > BASE
                 if absolute != (vt > BASE):
                     return None, "the two runs hold the position in different forms at line %d" % i
+                pointer = None
+                if not absolute:
+                    # The register holds the position as an offset while another register holds the same position as
+                    # an address and is the one the stream is fetched through (the go-to of the machine: `sub xN, xP,
+                    # xBase`). There the offset is the key the fields are decoded with: replacing it alone would make
+                    # the stream fetch the refused position and decode it with the key of the accepted one. So the
+                    # pointer is replaced too (the second kind).
+                    state = dict(regs(B[i][3]))          # what the instruction read: the pointer is among them
+                    state.update(wb)
+                    near = [q for q, u in state.items() if q != 32 and q != r and abs(u - (BASE + refused)) <= 64]
+                    f = next((j for j in range(i + 1, min(n, i + 400)) if "F" in B[j][5][:1]), None)
+                    if near and f is not None:
+                        m = re.search(r"\[(x\d+)", B[f][2])
+                        if m and int(m.group(1)[1:]) in near:
+                            pointer = int(m.group(1)[1:])
                 s = i + 1
                 while True:                         # the two displaced words run in the cave: they must not be PC-relative
                     if s + 1 >= n or pc_a(A, s + 1) != pc_a(A, s) + 4 or pc_a(B, s + 1) != pc_a(B, s) + 4:
@@ -359,8 +374,8 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                     if s - i > 40:
                         return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
                     s += 1
-                stub = {"site": pc_a(A, s), "reg": r, "reg2": None, "absolute": absolute, "pairs": [(vo - BASE, vt - BASE) if absolute else (vo, vt)], "words": ws,
-                        "kind": 3 if absolute else 1, "made_at": pc_a(A, i), "fetch_line": i}
+                stub = {"site": pc_a(A, s), "reg": r, "reg2": pointer, "absolute": absolute, "pairs": [(vo - BASE, vt - BASE) if absolute else (vo, vt)], "words": ws,
+                        "kind": 3 if absolute else (2 if pointer is not None else 1), "made_at": pc_a(A, i), "fetch_line": i}
                 return stub, None
     return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register" % n
 
@@ -646,8 +661,9 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
             status = "stopped at iteration %d: %s" % (it, step["why"])
             os.remove(tag + ".fetch.txt")
             break
-        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice
-        first = max(0, d["agreed"] - 80)
+        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice,
+        # and it may be many fetches before the position is gone to
+        first = max(0, d["agreed"] - o.look_back)
         trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
         live_at = "%d:%d" % (first, o.window)
         emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
@@ -789,6 +805,7 @@ def main():
     a.add_argument("--out", required=True)
     a.add_argument("--max-iterations", type=int, default=8)
     a.add_argument("--window", type=int, default=600000, help="instructions recorded around the jump")
+    a.add_argument("--look-back", type=int, default=1500, help="fetches of the stream before the jump that the window starts at")
     a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)
     a.add_argument("--with-stubs", default=None, help="a stubs.json to start from")
     a = sub.add_parser("merge", help="the stubs of every chain in one table")
