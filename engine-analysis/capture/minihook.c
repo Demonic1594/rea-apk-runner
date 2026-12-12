@@ -265,32 +265,43 @@ static void *waitForEngine(void *unused) {
    1. The expiry of the authorisation capability in nativeAuthorizationValid is one of them (the thirteenth): a
       one-word patch there (`ldr x10, [x9, x8]` -> `mov x10, xzr`) made every conditional jump of that kind take its
       first entry, and the engine's bootstrap refused to start.
-   2. Thirteen stubs (STUB_PATCHES below): at the instruction where the machine copies the stream address a
+   2. The stubs (STUB_PATCHES below): eighteen sites, nineteen branches: at the instruction where the machine copies the stream address a
       conditional jump chose, this branch's refused address is replaced by its accepted one: the lease's signature in
       nativeAuthorize (three gates), the server's permit in nativeQueue (nine), the expiry of the capability. So the
       licence passes
       whatever the vendor's server says. (engine-analysis/patchkit-stubgen.py writes the same words for the emulator,
       and section 9 of engine-analysis/REPORT-vm-of-the-engine.md says how each was found.)                        */
 #define PATCH_FLAG "/storage/emulated/0/KawaiiDebug/patch-engine"
-struct StubPatch { unsigned long site, cave; uint32_t reg, refuse, accept, words[2]; const char *what; };
+struct StubPatch { unsigned long site, cave; uint32_t reg, refuse[3], accept[3], npairs, words[2]; const char *what; uint32_t reg2; };
 /* site: the instruction of the machine where the stream address a conditional jump chose is copied (reg: the
    register it is in there); refuse: this branch's refused address, accept: its accepted one; words: the two the
    branch and its save displace (the second may read the flags: they are kept). cave: 64 zeroed bytes in the
-   protected segment, per stub. engine-analysis/patchkit-stubgen.py has the same for the emulator. */
+   protected segment, per stub. engine-analysis/patchkit-stubgen.py has the same for the emulator.
+   reg2 (below 31): in some copies of the jump the chosen address stays absolute in the register that is the
+   pointer of the stream, and the register the site compares only holds its offset (the key the fields are
+   decoded with). There the pointer is made anew too (base + the accepted offset), in a stub that takes x17
+   as a second scratch register (the site saves both); its two displaced words must not be PC-relative,
+   since they run in the cave. Such a site serves every jump of its shape, so it carries one comparison per
+   branch (npairs, refuse[]/accept[]). */
 static const struct StubPatch STUB_PATCHES[] = {
-    {0x33ca940, 0x2459100, 2, 0x2ee5a79, 0x2ee5b42, {0xaa4d8055, 0xd3407c1c}, "the lease's signature, gate 1 (nativeAuthorize)"},
-    {0x31204fc, 0x2459140, 10, 0x31bd644, 0x31bd57d, {0x8b0a0021, 0xab1301bf}, "the lease's signature, gate 2 (nativeAuthorize)"},
-    {0x360fec0, 0x2459200, 4, 0x2802c33, 0x2802b6c, {0xf800e364, 0x1a1403b8}, "the lease's signature, gate 3 (nativeAuthorize)"},
-    {0x2ed742c, 0x2459180, 23, 0x28900bf, 0x288fff6, {0xaa0f02f4, 0x9a8dd5b9}, "the server's permit, gate 1 (nativeQueue)"},
-    {0x2619858, 0x24591c0, 5, 0x2c28fe7, 0x2c28f29, {0xf800a365, 0x8b54677b}, "the server's permit, gate 2 (nativeQueue)"},
-    {0x2f787b4, 0x2459240, 24, 0x2a84058, 0x2a83f8e, {0xaa158306, 0x1a809402}, "the server's permit, gate 3 (nativeQueue)"},
-    {0x324b064, 0x2459280, 29, 0x2ebbee7, 0x2ebbe1d, {0x1ad924b9, 0x5ac00a67}, "the server's permit: its session line (nativeQueue)"},
-    {0x332565c, 0x24592c0, 24, 0x2a50869, 0x2b9e8cc, {0x9a130375, 0xf90004d8}, "the server's permit: the echo of the challenge (nativeQueue)"},
-    {0x34891a8, 0x2459300, 0, 0x29ce1e5, 0x29ce2a8, {0x1a9bb177, 0xea2c0182}, "the server's permit: its third line (nativeQueue)"},
-    {0x3104d04, 0x2459340, 21, 0x272edd1, 0x272ee8e, {0xf8387af5, 0xaa1d03e4}, "the server's permit: its expiry (nativeQueue)"},
-    {0x34349c4, 0x2459380, 30, 0x2e1cae8, 0x2e1cba4, {0x1ac22553, 0x112a655a}, "the server's permit: the echo of the challenge, tested again (nativeQueue)"},
-    {0x304bf28, 0x24593c0, 10, 0x32aa046, 0x32aa116, {0x2a1e03ed, 0xea2600b8}, "the server's permit: the expiry, tested again (nativeQueue)"},
-    {0x316c838, 0x2459400, 21, 0x32c604e, 0x32c5f83, {0x1a8d25a1, 0x8a16000d}, "the expiry of the authorisation capability (nativeAuthorizationValid)"},
+    {0x33ca940, 0x2459100, 2, {0x2ee5a79}, {0x2ee5b42}, 1, {0xaa4d8055, 0xd3407c1c}, "the lease's signature, gate 1 (nativeAuthorize)", 0xffu},
+    {0x31204fc, 0x2459140, 10, {0x31bd644}, {0x31bd57d}, 1, {0x8b0a0021, 0xab1301bf}, "the lease's signature, gate 2 (nativeAuthorize)", 0xffu},
+    {0x360fec0, 0x2459200, 4, {0x2802c33}, {0x2802b6c}, 1, {0xf800e364, 0x1a1403b8}, "the lease's signature, gate 3 (nativeAuthorize)", 0xffu},
+    {0x2ed742c, 0x2459180, 23, {0x28900bf}, {0x288fff6}, 1, {0xaa0f02f4, 0x9a8dd5b9}, "the server's permit, gate 1 (nativeQueue)", 0xffu},
+    {0x2619858, 0x24591c0, 5, {0x2c28fe7}, {0x2c28f29}, 1, {0xf800a365, 0x8b54677b}, "the server's permit, gate 2 (nativeQueue)", 0xffu},
+    {0x2f787b4, 0x2459240, 24, {0x2a84058}, {0x2a83f8e}, 1, {0xaa158306, 0x1a809402}, "the server's permit, gate 3 (nativeQueue)", 0xffu},
+    {0x324b064, 0x2459280, 29, {0x2ebbee7}, {0x2ebbe1d}, 1, {0x1ad924b9, 0x5ac00a67}, "the server's permit: its session line (nativeQueue)", 0xffu},
+    {0x332565c, 0x24592c0, 24, {0x2a50869}, {0x2b9e8cc}, 1, {0x9a130375, 0xf90004d8}, "the server's permit: the echo of the challenge (nativeQueue)", 0xffu},
+    {0x34891a8, 0x2459300, 0, {0x29ce1e5}, {0x29ce2a8}, 1, {0x1a9bb177, 0xea2c0182}, "the server's permit: its third line (nativeQueue)", 0xffu},
+    {0x3104d04, 0x2459340, 21, {0x272edd1}, {0x272ee8e}, 1, {0xf8387af5, 0xaa1d03e4}, "the server's permit: its expiry (nativeQueue)", 0xffu},
+    {0x34349c4, 0x2459380, 30, {0x2e1cae8}, {0x2e1cba4}, 1, {0x1ac22553, 0x112a655a}, "the server's permit: the echo of the challenge, tested again (nativeQueue)", 0xffu},
+    {0x304bf28, 0x24593c0, 10, {0x32aa046}, {0x32aa116}, 1, {0x2a1e03ed, 0xea2600b8}, "the server's permit: the expiry, tested again (nativeQueue)", 0xffu},
+    {0x316c838, 0x2459400, 21, {0x32c604e}, {0x32c5f83}, 1, {0x1a8d25a1, 0x8a16000d}, "the expiry of the authorisation capability (nativeAuthorizationValid, and the first test of it in nativeQueue)", 0xffu},
+    {0x2e13168, 0x2459500, 10, {0x29d503b, 0x28ebe65}, {0x29d4f83, 0x28ebda4}, 2, {0xd28d55fd, 0xf2a8419d}, "the second test of the time of the authorisation (nativeQueue), and the third (nativeBeginExecution)", 6},
+    {0x2ba02b8, 0x2459440, 28, {0x2974a26}, {0x2974beb}, 1, {0xd28e2347, 0xf2abf7a7}, "the first test of the time of the authorisation (nativeBeginExecution)", 12u},
+    {0x32ae808, 0x2459480, 10, {0x2d280b1}, {0x297ef3c}, 1, {0x528376e1, 0x72a26621}, "the second test of the time of the authorisation (nativeBeginExecution)", 21u},
+    {0x29c253c, 0x2459580, 14, {0x2cffb38}, {0x2cffa6f}, 1, {0xd29fb387, 0xf2a5c227}, "the third test of the time of the authorisation (nativeQueue)", 8u},
+    {0x2d43510, 0x24595c0, 12, {0x2fee262}, {0x2bac8fe}, 1, {0xd283577c, 0xf2abc77c}, "the fourth test of the time of the authorisation (nativeQueue; the cell holds the address four bytes past the target, the go-to takes four off)", 14u},
 };
 static unsigned gStubDone = 0;
 static int gPatchLeft = (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
@@ -302,55 +313,107 @@ static int unprotect(uintptr_t page, long pagesz) {
 /* 0: the engine's words are not there yet (encrypted), -1: not this engine, 1: done */
 static int patchStub(unsigned long base, const struct StubPatch *sp) {
     long pagesz = sysconf(_SC_PAGESIZE);
-    uint32_t stub[14], place[2];
+    uint32_t stub[40], place[2];
     volatile uint32_t *s = (volatile uint32_t *) (base + sp->site), *c = (volatile uint32_t *) (base + sp->cave);
     uintptr_t ps = (uintptr_t) s & ~((uintptr_t) pagesz - 1), pc = (uintptr_t) c & ~((uintptr_t) pagesz - 1), pc2 = pc + (uintptr_t) pagesz;
-    int i;
+    int i, k, n = (int) sp->npairs, two = sp->reg2 < 31, nw = 14, lk, lcommon, lskip;
     if (pagesz <= 0) return -1;
     for (i = 0; i < 2; i++) if (s[i] != sp->words[i]) {
-        if (s[0] == 0xf81f0ff0u) return 1;                   /* already there (another thread of ours, or a second call) */
+        if (s[0] == 0xf81f0ff0u || s[0] == 0xa9be47f0u) return 1;   /* already there (another thread of ours, or a second call) */
         return 0;
     }
-    for (i = 0; i < 16; i++) if (c[i] != 0) {
+    /* the site saves x16 (and x17) below the stack pointer and branches to the cave; the stub keeps the flags
+       (under the stack pointer, next to them), replaces the refused address by the accepted one, and runs the two
+       displaced words */
+    stub[0] = 0xd53b4210u;                                            /* mrs x16, nzcv */
+    stub[2] = 0xd2800000u | ((sp->refuse[0] & 0xffffu) << 5) | 16u;   /* movz x16, #lo */
+    stub[3] = 0xf2a00000u | ((sp->refuse[0] >> 16) << 5) | 16u;      /* movk x16, #hi, lsl #16 */
+    stub[4] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
+    place[1] = 0x14000000u | ((((long) sp->cave) - ((long) sp->site + 4)) >> 2 & 0x3ffffffu);            /* b to the stub */
+    if (!two) {
+        /* the chosen address is an offset in the register at the site: compared and replaced */
+        stub[1] = 0xf90007f0u;                                        /* str x16, [sp, #8] */
+        stub[5] = 0x54000061u;                                        /* b.ne over the two words below */
+        stub[6] = 0xd2800000u | ((sp->accept[0] & 0xffffu) << 5) | sp->reg;   /* movz x<reg>, #lo */
+        stub[7] = 0xf2a00000u | ((sp->accept[0] >> 16) << 5) | sp->reg;      /* movk x<reg>, #hi, lsl #16 */
+        stub[8] = 0xf94007f0u;                                        /* ldr x16, [sp, #8] */
+        stub[9] = 0xd51b4210u;                                        /* msr nzcv, x16 */
+        stub[10] = sp->words[0];                                      /* the two displaced words */
+        stub[11] = sp->words[1];
+        stub[12] = 0xf84107f0u;                                       /* ldr x16, [sp], #16 */
+        stub[13] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + 13 * 4)) >> 2 & 0x3ffffffu);   /* b back */
+        place[0] = 0xf81f0ff0u;                                       /* str x16, [sp, #-16]! */
+        nw = 14;
+    } else {
+        /* The chosen address stays absolute in the register that is the pointer of the stream; the register
+           compared holds its offset only. The pointer is made anew: the base (the pointer minus the refused
+           offset, in x17) plus the accepted offset. One site serves every jump of this shape, so there is a
+           comparison per branch (npairs), each with its own replacement. */
+        stub[1] = 0xf9000bf0u;                                        /* str x16, [sp, #16] */
+        if (n == 1) {
+            stub[5] = 0x540000a1u;                                    /* b.ne over the four words below */
+            stub[6] = 0xd2800000u | ((sp->accept[0] & 0xffffu) << 5) | sp->reg;   /* movz x<reg>, #lo */
+            stub[7] = 0xf2a00000u | ((sp->accept[0] >> 16) << 5) | sp->reg;      /* movk x<reg>, #hi, lsl #16 */
+            stub[8] = 0xcb000000u | (16u << 16) | (sp->reg2 << 5) | 17u;  /* sub x17, x<reg2>, x16   (the engine's base) */
+            stub[9] = 0x8b000000u | (sp->reg << 16) | (17u << 5) | sp->reg2;   /* add x<reg2>, x17, x<reg> */
+            stub[10] = 0xf9400bf0u;                                   /* ldr x16, [sp, #16] */
+            stub[11] = 0xd51b4210u;                                   /* msr nzcv, x16 */
+            stub[12] = sp->words[0];                                  /* the two displaced words */
+            stub[13] = sp->words[1];
+            nw = 16;
+            lskip = 10;
+        } else {
+            lk = 2 + 4 * n + 1;                                       /* the replacements: three words each */
+            lcommon = lk + 3 * n;                                     /* the pointer, made anew */
+            lskip = lcommon + 2;                                      /* the flags back, the two words, the registers back */
+            for (k = 0; k < n; k++) {
+                i = 2 + 4 * k;
+                stub[i] = 0xd2800000u | ((sp->refuse[k] & 0xffffu) << 5) | 16u;
+                stub[i + 1] = 0xf2a00000u | ((sp->refuse[k] >> 16) << 5) | 16u;
+                stub[i + 2] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
+                stub[i + 3] = 0x54000000u | ((unsigned) ((lk + 3 * k) - (i + 3)) << 5);   /* b.eq to the replacement */
+                stub[lk + 3 * k] = 0xd2800000u | ((sp->accept[k] & 0xffffu) << 5) | sp->reg;
+                stub[lk + 3 * k + 1] = 0xf2a00000u | ((sp->accept[k] >> 16) << 5) | sp->reg;
+                stub[lk + 3 * k + 2] = 0x14000000u | (unsigned) (lcommon - (lk + 3 * k + 2));   /* b to the pointer */
+            }
+            stub[2 + 4 * n] = 0x14000000u | (unsigned) (lskip - (2 + 4 * n));        /* b over the replacements */
+            stub[lcommon] = 0xcb000000u | (16u << 16) | (sp->reg2 << 5) | 17u;       /* sub x17, x<reg2>, x16 */
+            stub[lcommon + 1] = 0x8b000000u | (sp->reg << 16) | (17u << 5) | sp->reg2;   /* add x<reg2>, x17, x<reg> */
+            stub[lskip] = 0xf9400bf0u;                                   /* ldr x16, [sp, #16] */
+            stub[lskip + 1] = 0xd51b4210u;                               /* msr nzcv, x16 */
+            stub[lskip + 2] = sp->words[0];                              /* the two displaced words */
+            stub[lskip + 3] = sp->words[1];
+            nw = lskip + 6;
+        }
+        stub[nw - 2] = 0xa8c247f0u;                                   /* ldp x16, x17, [sp], #32 */
+        stub[nw - 1] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + (nw - 1) * 4)) >> 2 & 0x3ffffffu);   /* b back */
+        place[0] = 0xa9be47f0u;                                       /* stp x16, x17, [sp, #-32]! */
+    }
+    for (i = 0; i < nw; i++) if (c[i] != 0) {
         logf("patch: engine+0x%lx is not the zeroed cave a stub was written for - %s is left alone", sp->cave, sp->what);
         return -1;
     }
-    /* the site saves x16 below the stack pointer and branches to the cave; the stub keeps the flags next to x16,
-       replaces the refused address by the accepted one, and runs the two displaced words */
-    stub[0] = 0xd53b4210u;                                            /* mrs x16, nzcv */
-    stub[1] = 0xf90007f0u;                                            /* str x16, [sp, #8] */
-    stub[2] = 0xd2800000u | ((sp->refuse & 0xffffu) << 5) | 16u;      /* movz x16, #lo */
-    stub[3] = 0xf2a00000u | ((sp->refuse >> 16) << 5) | 16u;         /* movk x16, #hi, lsl #16 */
-    stub[4] = 0xeb00001fu | (16u << 16) | (sp->reg << 5);            /* cmp x<reg>, x16 */
-    stub[5] = 0x54000001u | (3u << 5);                                /* b.ne +3 */
-    stub[6] = 0xd2800000u | ((sp->accept & 0xffffu) << 5) | sp->reg; /* movz x<reg>, #lo */
-    stub[7] = 0xf2a00000u | ((sp->accept >> 16) << 5) | sp->reg;     /* movk x<reg>, #hi, lsl #16 */
-    stub[8] = 0xf94007f0u;                                            /* ldr x16, [sp, #8] */
-    stub[9] = 0xd51b4210u;                                            /* msr nzcv, x16 */
-    stub[10] = sp->words[0];                                          /* the two displaced words */
-    stub[11] = sp->words[1];
-    stub[12] = 0xf84107f0u;                                           /* ldr x16, [sp], #16 */
-    stub[13] = 0x14000000u | ((((long) sp->site + 8) - ((long) sp->cave + 13 * 4)) >> 2 & 0x3ffffffu);   /* b back */
-    place[0] = 0xf81f0ff0u;                                           /* str x16, [sp, #-16]! */
-    place[1] = 0x14000000u | ((((long) sp->cave) - ((long) sp->site + 4)) >> 2 & 0x3ffffffu);            /* b to the stub */
-    if (unprotect(pc, pagesz) != 0 || unprotect(pc2, pagesz) != 0) {  /* 64 bytes may straddle two pages */
+    if (unprotect(pc, pagesz) != 0 || unprotect(pc2, pagesz) != 0 || unprotect(pc + 2 * (uintptr_t) pagesz, pagesz) != 0) {   /* a stub may straddle pages */
         mprotect((void *) pc, (size_t) pagesz, PROT_READ | PROT_EXEC); mprotect((void *) pc2, (size_t) pagesz, PROT_READ | PROT_EXEC);
+        mprotect((void *) (pc + 2 * (uintptr_t) pagesz), (size_t) pagesz, PROT_READ | PROT_EXEC);
         logf("patch: the cave's pages could not be made writable (%s)", sp->what);
         return -1;
     }
     if (unprotect(ps, pagesz) != 0) {
         mprotect((void *) pc, (size_t) pagesz, PROT_READ | PROT_EXEC); mprotect((void *) pc2, (size_t) pagesz, PROT_READ | PROT_EXEC);
+        mprotect((void *) (pc + 2 * (uintptr_t) pagesz), (size_t) pagesz, PROT_READ | PROT_EXEC);
         logf("patch: the page of engine+0x%lx could not be made writable (%s)", sp->site, sp->what);
         return -1;
     }
-    for (i = 0; i < 14; i++) c[i] = stub[i];
-    __builtin___clear_cache((char *) c, (char *) (c + 14));
+    for (i = 0; i < nw; i++) c[i] = stub[i];
+    __builtin___clear_cache((char *) c, (char *) (c + nw));
     for (i = 0; i < 2; i++) s[i] = place[i];
     __builtin___clear_cache((char *) s, (char *) (s + 2));
     mprotect((void *) ps, (size_t) pagesz, PROT_READ | PROT_EXEC);
     mprotect((void *) pc, (size_t) pagesz, PROT_READ | PROT_EXEC);
     mprotect((void *) pc2, (size_t) pagesz, PROT_READ | PROT_EXEC);
-    logf("patch: pid %d, %s is made to pass (stub at engine+0x%lx, branch at engine+0x%lx)", (int) getpid(), sp->what, sp->cave, sp->site);
+    mprotect((void *) (pc + 2 * (uintptr_t) pagesz), (size_t) pagesz, PROT_READ | PROT_EXEC);
+    logf("patch: pid %d, %s is made to pass (stub at engine+0x%lx, %d word(s), branch at engine+0x%lx)", (int) getpid(), sp->what, sp->cave, nw, sp->site);
     return 1;
 }
 

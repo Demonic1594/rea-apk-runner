@@ -786,10 +786,10 @@ decided twice in one place: the signature of the lease is tested at three separa
 true run's; the first fetch at another stream address is the jump; a window of the instruction record around it
 shows the load (`engine-analysis/patchkit-findsite.py`).
 
-**The patch.** Thirteen stubs, all in the engine's own code, all put in by the native library of the
-build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits at the instruction
-after a select's load: if the register holds that jump's refused address, it is replaced by the accepted one;
-the flags, the register the stub uses and the two displaced instructions are kept.
+**The patch.** Eighteen stubs (nineteen branches), all in the engine's own code, all put in by the native library
+of the build once the engine is decrypted (the file `KawaiiDebug/patch-engine`). Each stub sits where the
+machine holds the position a conditional jump chose: if it is that jump's refused position, it is replaced by the
+accepted one; the flags, the registers the stub uses and the two displaced instructions are kept.
 
 | where | register | refused -> accepted | what |
 |---|---|---|---|
@@ -805,20 +805,36 @@ the flags, the register the stub uses and the two displaced instructions are kep
 | `E+0x2ed742c` | x23 | `28900bf` -> `288fff6` | permit: the header |
 | `E+0x2619858` | x5 | `2c28fe7` -> `2c28f29` | permit: a late check, 1 |
 | `E+0x2f787b4` | x24 | `2a84058` -> `2a83f8e` | permit: a late check, 2 |
-| `E+0x316c838` | x21 | `32c604e` -> `32c5f83` | the expiry of the capability (section 9) |
+| `E+0x316c838` | x21 | `32c604e` -> `32c5f83` | the age of the authorisation: `nativeAuthorizationValid`, and the first test of it in `nativeQueue` (section 9) |
+| `E+0x2e13168` | x10 | `29d503b` -> `29d4f83` | `nativeQueue`: the age, second test |
+| `E+0x2e13168` | x10 | `28ebe65` -> `28ebda4` | `nativeBeginExecution`: the age, third test |
+| `E+0x2ba02b8` | x28 | `2974a26` -> `2974beb` | `nativeBeginExecution`: the age, first test |
+| `E+0x32ae808` | x10 | `2d280b1` -> `297ef3c` | `nativeBeginExecution`: the age, second test |
+| `E+0x29c253c` | x14 | `2cffb38` -> `2cffa6f` | `nativeQueue`: the age, third test |
+| `E+0x2d43510` | x12 | `2fee262` -> `2bac8fe` | `nativeQueue`: the age, fourth test |
 
 (`engine-analysis/patchkit-stubgen.py` writes them for the emulator; `engine-analysis/capture/minihook.c` writes
-them in the application.)
+them in the application, and `/tmp/opencode/stubcheck.py` refuses any difference between the two.)
+
+**Two kinds of jump.** In the first thirteen the two candidates are offsets in the bytecode, and the stub replaces
+the offset the register holds. In the others the candidates are absolute addresses: the register that fetches
+the next field keeps the absolute address, and only its offset (the key every field is decoded with) passes
+through a register of its own. There the stub compares the offset, replaces it, and makes the pointer anew (the
+pointer minus the refused offset is the engine's base; base plus the accepted offset). And one site of that kind
+(`E+0x2e13168`) is the way out of every jump of its shape, so it carries one comparison per branch.
 
 **In the emulator.**
 - `nativeAuthorize` with one bit of the lease's signature flipped: answers true, 49,878,701 blocks, and the
   capability is installed exactly as on the phone. Without the patch it answers false at 41,499,522.
 - `nativeQueue` with one bit of the permit's header, session line, script line or the echo of the challenge
-  flipped: the script runs to the end as in the true run (27.49 million blocks). With the expiry flipped, a
-  third test of the time near the end still refuses; and a permit that is not well-formed text is refused
-  before any of this, so the permit made at home has to be well-formed, with the real echo of the challenge
-  and fresh times.
-- `nativeAuthorizationValid` with every clock a day ahead: true.
+  flipped: the script runs to the end as in the true run (27.49 million blocks). A permit that is not
+  well-formed text is refused before any of this, so the permit made at home has to be well-formed, with the real
+  echo of the challenge.
+- With every clock 200 seconds ahead (the lease has run out): `nativeAuthorizationValid` answers true, and
+  `nativeBeginExecution` answers its challenge in exactly the number of blocks of the fresh run (three tests of
+  the age, all passed). `nativeQueue` passes its first four tests of the age and still refuses at the fifth
+  (25.2 million blocks in).
+- With the stubs and nothing changed, every native answers what it answered before.
 
 **In the application.** Two files turn it on, both in `KawaiiDebug`:
 - `offline-auth`: the sign-in is made at home. The engine's challenge is asked for
@@ -826,17 +842,24 @@ them in the application.)
   and the challenge's second part from the answer, now, now + 120, a fresh session line) and handed to
   `nativeAuthorize` with 64 zero bytes as the signature. The vendor's own sign-in flow is answered with nothing,
   so it asks neither the engine nor its server; and the application's own deadline for the session is put an hour
-  ahead.
+  ahead. Since the authorisation lives only as long as the lease says, a new lease is made whenever the last one
+  is 40 seconds old: at the application's renewals, and right before a script.
 - `patch-engine`: the engine is patched as above, the native revoke is never called, and a script runs through
   `NoKey.execute`: the challenge is asked for, a permit is written around it, `nativeQueue` is called.
 
-**On the phone (the build of 11 December, 23:49 UTC).** With both files: the sign-in is made at home
-("a lease was made around the engine's challenge ...; nativeAuthorize -> true"), the application considers the
-session authorised, the runtime attaches (`bootstrap + nativeInstall`), and `nativeAuthorizationValid` answers
-true minutes later, with no request to any server. With `patch-engine` alone the vendor's own flow works as
-before. Two things were learned the hard way: the one-word patch of section 9 made the engine's bootstrap refuse
-to start (that op makes every conditional jump of its kind), hence the thirteenth stub; and the application keeps
-its own deadline for the session, which only its server flow used to set.
+**On the phone.** With both files the sign-in is made at home ("a lease was made around the engine's challenge
+...; nativeAuthorize -> true"), the application considers the session authorised, the runtime attaches
+(`bootstrap + nativeInstall`), and `nativeAuthorizationValid` answers true minutes later, with no request to any
+server. The first build of 11 December, 23:49 UTC refused every script two minutes after the sign-in: the two
+natives of a script test the age of the authorisation themselves, and nothing renewed it. Since the build of 12
+December, 00:14 UTC (the renewals above) every script is accepted: "exec: nativeQueue ACCEPTED". With
+`patch-engine` alone the vendor's own flow works as before.
 
-**Not done:** a script in the offline mode has not been run yet (it needs a game); the third test of the permit's
-time; the rest of the runtime's own re-checks while a script runs.
+Three things were learned the hard way: the one-word patch of section 9 made the engine's bootstrap refuse to
+start (that op makes every conditional jump of its kind), hence a stub; the application keeps its own deadline
+for the session, which only its server flow used to set; and a stub on the offset register of the second kind of
+jump changes nothing, since the pointer still fetches where it pointed.
+
+**Not done:** the fifth test of the age in `nativeQueue` (25.2 million blocks in) and whatever follows it: the
+application keeps the lease fresh instead, so it is not met; the rest of the runtime's own re-checks while a
+script runs.
