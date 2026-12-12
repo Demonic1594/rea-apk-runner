@@ -33,6 +33,7 @@ import json
 import os
 import re
 import struct
+import signal
 import subprocess
 import sys
 import time
@@ -407,11 +408,24 @@ class Emu:
         d = os.path.dirname(tag)
         if d:
             os.makedirs(d, exist_ok=True)
+        # The run is watched: one that logs more of the stream than the genuine run does goes round in circles (a
+        # stub turned a jump the genuine run takes the other way), and such a run grows until the runner is put
+        # down (that ended two chains of each of the first full runs): it is killed at once.
+        log, limit = kw.get("fetchlog"), getattr(self.o, "fetch_log_limit", 0)
         with open(tag + ".out", "w") as out:
-            try:
-                rc = subprocess.run(cmd, stdout=out, stderr=subprocess.DEVNULL, timeout=self.o.run_timeout).returncode
-            except subprocess.TimeoutExpired:
-                rc = "timeout"
+            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
+            rc = None
+            while rc is None:
+                try:
+                    rc = proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    if time.time() - t0 > self.o.run_timeout:
+                        rc = "killed: the run went past its time"
+                    elif limit and log and os.path.exists(log) and os.path.getsize(log) > limit:
+                        rc = "killed: it fetched more of the stream than the genuine run does: it goes round in circles"
+                    if rc is not None:
+                        os.killpg(proc.pid, signal.SIGKILL)      # the emulator and anything it started
+                        proc.wait()
         res = {"rc": rc, "seconds": round(time.time() - t0), "stopped": None, "x0": None, "blocks": None, "strings": []}
         with open(tag + ".out", encoding="utf-8", errors="replace") as f:
             for l in f:
@@ -530,8 +544,9 @@ def cmd_chain(o):
     truth = load_truth(o, native)
     emu, engine = Emu(o), Engine(o.engine or os.path.join(o.capture, o.pid, "engine"))
     # a run that goes round in circles (a stub on the wrong jump) must not eat the job, nor grow until the runner
-    # is put down: about twenty instructions per block of the genuine run is a little over twice what it needs
-    o.max_instructions = min(o.max_instructions, max(4000000, 20 * (truth.get("blocks") or 0)))
+    # is put down: about eleven instructions per block of the genuine run is a little over what it needs
+    o.max_instructions = min(o.max_instructions, max(4000000, 11 * (truth.get("blocks") or 0)))
+    o.fetch_log_limit = int(1.3 * os.path.getsize(truth["log"]))      # the genuine run's own log, and a little more
     tamper, shift, what = spec.get("tamper"), spec.get("shift", 0), spec.get("what", "")
     if o.chain.startswith("permit-"):
         n = int(o.chain.split("-")[-1])
@@ -575,6 +590,108 @@ def write_chain(o, native, tamper, shift, status, steps, log, stubs, truth, engi
         f.write("\n```\n" + "\n".join(log) + "\n```\n")
     if not quiet:
         print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
+
+
+def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log):
+    """the iterations of a chain. It changes `stubs`, `steps` and `log`, and returns how it stopped by itself
+    (None when the iterations ran out: for ... else below)"""
+    status = None
+    for it in range(1, o.max_iterations + 1):
+        tag = os.path.join(o.out, "%s-%d" % (o.chain, it))
+        res = emu.run(native, tag, patch=spec_of(stubs) or None, tamper=tamper, shift=shift, fetchlog=tag + ".fetch.txt")
+        if res["stopped"] is None:
+            if str(res["rc"]).startswith("killed") and steps and "stub" in steps[-1]:
+                status = ("stopped at iteration %d: with the stub at E+0x%x the run %s - a jump is forced that the genuine run "
+                          "takes the other way (the second passage of a loop, or another jump through the same choice)" % (
+                              it, steps[-1]["stub"]["site"], str(res["rc"]).split(": ", 1)[1]))
+            else:
+                status = "the emulator did not finish the run (rc %s, %d s)" % (res["rc"], res["seconds"])
+            break
+        d = diverge(truth["log"], tag + ".fetch.txt")
+        if steps and "stub" in steps[-1] and res["stopped"] not in (None, "returned_to_the_caller:_x0_=_0x%x" % (res["x0"] or 0)) and res["stopped"].startswith(("instruction_limit", "unmapped", "max_")):
+            # the stub made the run go round in circles (or off the rails): the jump is the test of a loop, whose
+            # accepted block comes back to it, and the stub turns that passage too (section 10 of the report)
+            status = "stopped at iteration %d: with the stub at E+0x%x the run %s - the test of a loop, which a stub cannot force once" % (
+                it, steps[-1]["stub"]["site"], "goes round in circles" if res["stopped"].startswith("instruction_limit") else "ends in " + res["stopped"])
+            log.append(status)
+            os.remove(tag + ".fetch.txt")
+            break
+        log.append("iteration %d: %s x0=%s blocks=%s (%d s); the stream agrees for %s" % (
+            it, res["stopped"], res["x0"], res["blocks"], res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
+        print(log[-1], flush=True)
+        if Emu.same_end(truth, res):
+            # it returns what the true run returns: what the stream still does differently (if anything) is data
+            os.remove(tag + ".fetch.txt")
+            break
+        if d is None:
+            status = "the stream agrees to the end of the true run, but the run ends differently (x0=%s against %s)" % (res["x0"], truth["x0"])
+            os.remove(tag + ".fetch.txt")
+            break
+        refused, accepted = offset_of(d["other"]), offset_of(d["true"])
+        step = {"iteration": it, "agreed": d["agreed"], "refused": refused, "accepted": accepted, "handler": d["handler"],
+                "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}}
+        if not (in_stream(refused) and in_stream(accepted)):
+            step["why"] = "the jump goes outside the stream"
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, step["why"])
+            os.remove(tag + ".fetch.txt")
+            break
+        if comes_back(truth["log"], d["agreed"]):
+            # the accepted block of this jump returns to it: a stub would turn that second passage too, and the run
+            # with the stub would go round in circles (and grow until the runner is put down: that is what ended the
+            # chains of the age in the first two full runs)
+            step["why"] = ("the test of a loop: the positions of the stream fetched just before this jump are fetched again later "
+                           "in the genuine run (the accepted block returns to the test); a stub there would also turn that passage")
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, step["why"])
+            os.remove(tag + ".fetch.txt")
+            break
+        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice
+        first = max(0, d["agreed"] - 80)
+        trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
+        live_at = "%d:%d" % (first, o.window)
+        emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at)
+        emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
+                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at)
+        os.remove(tag + ".fetch.txt")
+        stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
+        os.remove(trace_o)
+        os.remove(trace_t)
+        if stub is None:
+            step["why"] = why
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, why)
+            break
+        stub["what"] = "%s: test %d of the chain %s" % (what, it, o.chain)
+        stub["chain"] = o.chain
+        same = [st for st in stubs if st["site"] == stub["site"]]
+        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
+            step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
+        elif same and stub["pairs"][0] == (same[0]["pairs"][0][1], same[0]["pairs"][0][0]):
+            step["why"] = ("the same jump is come to a second time with the roles swapped (E+0x%x: %x -> %x, the reverse of %x -> %x): "
+                           "the test of a loop, whose accepted block returns to it; a stub there would also turn this passage" % (
+                               stub["site"], stub["pairs"][0][0], stub["pairs"][0][1], same[0]["pairs"][0][0], same[0]["pairs"][0][1]))
+        elif same and stub["pairs"][0] not in same[0]["pairs"] and len(same[0]["pairs"]) >= MAX_PAIRS:
+            step["why"] = "a fourth jump chooses at one site (E+0x%x): the table has room for three comparisons" % stub["site"]
+        if step.get("why"):
+            steps.append(step)
+            status = "stopped at iteration %d: %s" % (it, step["why"])
+            break
+        if same:
+            if stub["pairs"][0] not in same[0]["pairs"]:
+                same[0]["pairs"].append(stub["pairs"][0])
+        else:
+            stubs.append(stub)
+        stubs[:] = with_caves(stubs, o.cave)       # in place: the caller's list is the one written down
+        step["stub"] = stub
+        steps.append(step)
+        print("  jump at fetch %d: %x -> %x; stub at E+0x%x (x%d%s, kind %d)" % (
+            d["agreed"], refused, accepted, stub["site"], stub["reg"], "/x%d" % stub["reg2"] if stub.get("reg2") is not None else "", stub["kind"]), flush=True)
+        write_chain(o, native, tamper, shift, "in progress (iteration %d done)" % it, steps, log, stubs, truth, engine, quiet=True)
+    else:
+        status = "still not converged after %d iterations" % o.max_iterations
+    return status
 
 
 def cmd_merge(o):
