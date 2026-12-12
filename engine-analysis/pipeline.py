@@ -507,6 +507,14 @@ def cmd_chain(o):
             status = "the emulator did not finish the run (rc %s, %d s)" % (res["rc"], res["seconds"])
             break
         d = diverge(truth["log"], tag + ".fetch.txt")
+        if steps and "stub" in steps[-1] and res["stopped"] not in (None, "returned_to_the_caller:_x0_=_0x%x" % (res["x0"] or 0)) and res["stopped"].startswith(("instruction_limit", "unmapped", "max_")):
+            # the stub made the run go round in circles (or off the rails): the jump is the test of a loop, whose
+            # accepted block comes back to it, and the stub turns that passage too (section 10 of the report)
+            status = "stopped at iteration %d: with the stub at E+0x%x the run %s - the test of a loop, which a stub cannot force once" % (
+                it, steps[-1]["stub"]["site"], "goes round in circles" if res["stopped"].startswith("instruction_limit") else "ends in " + res["stopped"])
+            log.append(status)
+            os.remove(tag + ".fetch.txt")
+            break
         log.append("iteration %d: %s x0=%s blocks=%s (%d s); the stream agrees for %s" % (
             it, res["stopped"], res["x0"], res["blocks"], res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
         print(log[-1], flush=True)
@@ -550,7 +558,9 @@ def cmd_chain(o):
         if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
             step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
         elif same and same[0].get("reg2") is None and stub["pairs"][0] not in same[0]["pairs"]:
-            step["why"] = "a second branch at a site of the first kind (E+0x%x): only the second kind has several comparisons" % stub["site"]
+            step["why"] = ("the same jump is come to a second time with the roles swapped (E+0x%x: %x -> %x, the reverse of %x -> %x): "
+                           "the test of a loop, whose accepted block returns to it; a stub there would also turn this passage" % (
+                               stub["site"], stub["pairs"][0][0], stub["pairs"][0][1], same[0]["pairs"][0][0], same[0]["pairs"][0][1]))
         if step.get("why"):
             steps.append(step)
             status = "stopped at iteration %d: %s" % (it, step["why"])
