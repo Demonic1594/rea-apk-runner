@@ -270,6 +270,30 @@ def diverge(true_log, other_log):
     return None
 
 
+def comes_back(log, index, k=6):
+    """whether the jump the genuine run takes at fetch number `index` is the test of a loop: the k positions of
+    the stream it fetched just before that jump are fetched again later in the genuine run (the accepted block
+    returns to the test). Read from the genuine run's log alone, so that no run with the stub has to be made."""
+    from collections import deque
+    last, head, n = deque(maxlen=k), deque(maxlen=k), 0
+    want = None
+    with open(log, encoding="utf-8", errors="replace") as f:
+        for l in f:
+            p = fetch_fields(l)
+            if p is None:
+                continue
+            n += 1
+            if want is None:
+                last.append(p[-1])
+                if n > index:
+                    want = tuple(last)
+            else:
+                head.append(p[-1])
+                if tuple(head) == want:
+                    return True
+    return False
+
+
 def offset_of(field):
     """'E+0x2c5b0cc' -> 0x2c5b0cc"""
     return int(field.split("x")[-1], 16)
@@ -504,9 +528,9 @@ def cmd_chain(o):
     native = spec.get("native", "queue")
     truth = load_truth(o, native)
     emu, engine = Emu(o), Engine(o.engine or os.path.join(o.capture, o.pid, "engine"))
-    # a run that goes round in circles (a stub on the wrong jump) must not eat the job: about thirty instructions
-    # per block of the genuine run is three times what it needs
-    o.max_instructions = min(o.max_instructions, max(4000000, 30 * (truth.get("blocks") or 0)))
+    # a run that goes round in circles (a stub on the wrong jump) must not eat the job, nor grow until the runner
+    # is put down: about twenty instructions per block of the genuine run is a little over twice what it needs
+    o.max_instructions = min(o.max_instructions, max(4000000, 20 * (truth.get("blocks") or 0)))
     tamper, shift, what = spec.get("tamper"), spec.get("shift", 0), spec.get("what", "")
     if o.chain.startswith("permit-"):
         n = int(o.chain.split("-")[-1])
@@ -528,7 +552,12 @@ def cmd_chain(o):
         print("\n".join(log[-4:]), flush=True)
     if not log:
         log.append(status)
-    caves_zero = all(engine.is_zero(st["cave"], len(words_of(st)[0]) * 4) for st in stubs) if engine.pieces else None
+    write_chain(o, native, tamper, shift, status, steps, log, stubs, truth, engine)
+
+
+def write_chain(o, native, tamper, shift, status, steps, log, stubs, truth, engine, quiet=False):
+    """the chain's files: chain.json (read by the merge) and chain.md (read by a person)"""
+    caves_zero = all(engine.is_zero(st["cave"], slot_of(st)) for st in stubs) if engine.pieces else None
     out = {"chain": o.chain, "native": native, "tamper": tamper, "shift": shift, "status": status, "steps": steps, "log": log,
            "stubs": stubs, "caves_zero": caves_zero, "truth": {k: truth[k] for k in ("stopped", "x0", "blocks")}}
     with open(os.path.join(o.out, "chain.json"), "w") as f:
@@ -543,93 +572,8 @@ def cmd_chain(o):
                 ("x%d%s" % (st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "")) if st else "",
                 s["outcome"]["x0"]))
         f.write("\n```\n" + "\n".join(log) + "\n```\n")
-    print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
-
-
-def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log):
-    """the iterations of a chain. It changes `stubs`, `steps` and `log`, and returns how it stopped by itself
-    (None when the iterations ran out: for ... else below)"""
-    status = None
-    for it in range(1, o.max_iterations + 1):
-        tag = os.path.join(o.out, "%s-%d" % (o.chain, it))
-        res = emu.run(native, tag, patch=spec_of(stubs) or None, tamper=tamper, shift=shift, fetchlog=tag + ".fetch.txt")
-        if res["stopped"] is None:
-            status = "the emulator did not finish the run (rc %s, %d s)" % (res["rc"], res["seconds"])
-            break
-        d = diverge(truth["log"], tag + ".fetch.txt")
-        if steps and "stub" in steps[-1] and res["stopped"] not in (None, "returned_to_the_caller:_x0_=_0x%x" % (res["x0"] or 0)) and res["stopped"].startswith(("instruction_limit", "unmapped", "max_")):
-            # the stub made the run go round in circles (or off the rails): the jump is the test of a loop, whose
-            # accepted block comes back to it, and the stub turns that passage too (section 10 of the report)
-            status = "stopped at iteration %d: with the stub at E+0x%x the run %s - the test of a loop, which a stub cannot force once" % (
-                it, steps[-1]["stub"]["site"], "goes round in circles" if res["stopped"].startswith("instruction_limit") else "ends in " + res["stopped"])
-            log.append(status)
-            os.remove(tag + ".fetch.txt")
-            break
-        log.append("iteration %d: %s x0=%s blocks=%s (%d s); the stream agrees for %s" % (
-            it, res["stopped"], res["x0"], res["blocks"], res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
-        print(log[-1], flush=True)
-        if Emu.same_end(truth, res):
-            # it returns what the true run returns: what the stream still does differently (if anything) is data
-            os.remove(tag + ".fetch.txt")
-            break
-        if d is None:
-            status = "the stream agrees to the end of the true run, but the run ends differently (x0=%s against %s)" % (res["x0"], truth["x0"])
-            os.remove(tag + ".fetch.txt")
-            break
-        refused, accepted = offset_of(d["other"]), offset_of(d["true"])
-        step = {"iteration": it, "agreed": d["agreed"], "refused": refused, "accepted": accepted, "handler": d["handler"],
-                "outcome": {"stopped": res["stopped"], "x0": res["x0"], "blocks": res["blocks"], "strings": res["strings"]}}
-        if not (in_stream(refused) and in_stream(accepted)):
-            step["why"] = "the jump goes outside the stream"
-            steps.append(step)
-            status = "stopped at iteration %d: %s" % (it, step["why"])
-            os.remove(tag + ".fetch.txt")
-            break
-        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice
-        first = max(0, d["agreed"] - 80)
-        trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
-        live_at = "%d:%d" % (first, o.window)
-        emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at)
-        emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at)
-        os.remove(tag + ".fetch.txt")
-        stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
-        os.remove(trace_o)
-        os.remove(trace_t)
-        if stub is None:
-            step["why"] = why
-            steps.append(step)
-            status = "stopped at iteration %d: %s" % (it, why)
-            break
-        stub["what"] = "%s: test %d of the chain %s" % (what, it, o.chain)
-        stub["chain"] = o.chain
-        same = [st for st in stubs if st["site"] == stub["site"]]
-        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
-            step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
-        elif same and stub["pairs"][0] == (same[0]["pairs"][0][1], same[0]["pairs"][0][0]):
-            step["why"] = ("the same jump is come to a second time with the roles swapped (E+0x%x: %x -> %x, the reverse of %x -> %x): "
-                           "the test of a loop, whose accepted block returns to it; a stub there would also turn this passage" % (
-                               stub["site"], stub["pairs"][0][0], stub["pairs"][0][1], same[0]["pairs"][0][0], same[0]["pairs"][0][1]))
-        elif same and stub["pairs"][0] not in same[0]["pairs"] and len(same[0]["pairs"]) >= MAX_PAIRS:
-            step["why"] = "a fourth jump chooses at one site (E+0x%x): the table has room for three comparisons" % stub["site"]
-        if step.get("why"):
-            steps.append(step)
-            status = "stopped at iteration %d: %s" % (it, step["why"])
-            break
-        if same:
-            if stub["pairs"][0] not in same[0]["pairs"]:
-                same[0]["pairs"].append(stub["pairs"][0])
-        else:
-            stubs.append(stub)
-        stubs[:] = with_caves(stubs, o.cave)       # in place: the caller's list is the one written down
-        step["stub"] = stub
-        steps.append(step)
-        print("  jump at fetch %d: %x -> %x; stub at E+0x%x (x%d%s, kind %d)" % (
-            d["agreed"], refused, accepted, stub["site"], stub["reg"], "/x%d" % stub["reg2"] if stub.get("reg2") is not None else "", stub["kind"]), flush=True)
-    else:
-        status = "still not converged after %d iterations" % o.max_iterations
-    return status
+    if not quiet:
+        print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
 
 
 def cmd_merge(o):
