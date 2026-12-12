@@ -633,49 +633,61 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
 
 
 def cmd_merge(o):
+    """every chain's stubs in one table: the emulator's --patch, the rows for minihook.c and for
+    engine-analysis/patchkit-stubgen.py. Only the stubs of the chains that converged go into the table: the others
+    are listed, for the record (a jump they forced was not the whole story)"""
     files = sorted(glob.glob(os.path.join(o.chains, "**", "chain.json"), recursive=True))
     if not files:
         sys.exit("no chain.json under %s" % o.chains)
     os.makedirs(o.out, exist_ok=True)
-    stubs, report, bad, seen = [], [], [], {}
+    stubs, report, bad, seen, unused = [], [], [], {}, []
     for p in files:
         with open(p) as f:
             c = json.load(f)
         report.append("- `%s`: %s" % (c["chain"], c["status"]))
         if c["status"] != "converged":
             bad.append(c["chain"])
+            unused += ["  - E+0x%x (x%d%s): %s - %s" % (st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "",
+                                                       ", ".join("%x -> %x" % pr for pr in st["pairs"]), st.get("what", "")) for st in fix_stubs(c["stubs"])]
+            continue
         for st in fix_stubs(c["stubs"]):
             key = (st["site"], st["reg"], st.get("reg2"), bool(st.get("absolute")))
             if key in seen:
                 for pr in st["pairs"]:
                     if pr[0] not in [x[0] for x in seen[key]["pairs"]] and len(seen[key]["pairs"]) < MAX_PAIRS:
                         seen[key]["pairs"].append(pr)
+                    if st.get("what") and st["what"] not in seen[key]["what"].split("; "):
+                        seen[key]["what"] += "; " + st["what"]
             else:
                 seen[key] = dict(st)
                 stubs.append(seen[key])
     stubs = with_caves(stubs, o.cave)
     engine = Engine(o.engine)
-    not_zero = ["0x%x" % st["cave"] for st in stubs if engine.pieces and not engine.is_zero(st["cave"], len(words_of(st)[0]) * 4)]
+    not_zero = ["0x%x" % st["cave"] for st in stubs if engine.pieces and not engine.is_zero(st["cave"], slot_of(st))]
     with open(os.path.join(o.out, "stubs.json"), "w") as f:
         json.dump({"version": o.version, "stubs": stubs, "chains": report, "not_converged": bad, "caves_not_zero": not_zero}, f, indent=1)
     with open(os.path.join(o.out, "stubs.spec"), "w") as f:
         f.write(spec_of(stubs))
     with open(os.path.join(o.out, "minihook-lines.c"), "w") as f:
-        f.write("\n".join(minihook_lines(stubs)) + "\n")
+        f.write("\n".join(minihook_lines(stubs)) + ("\n" if stubs else ""))
     with open(os.path.join(o.out, "stubgen-lines.py"), "w") as f:
-        f.write("\n".join(stubgen_lines(stubs)) + "\n")
+        f.write("\n".join(stubgen_lines(stubs)) + ("\n" if stubs else ""))
     lines = ["# the stubs of %s" % o.version, "",
-             "%d stub(s), %d branch(es). The caves start at E+0x%x." % (len(stubs), sum(len(s["pairs"]) for s in stubs), o.cave), ""] + report + [""]
+             "%d stub(s), %d branch(es), from the chains that converged. The caves start at E+0x%x." % (
+                 len(stubs), sum(len(s["pairs"]) for s in stubs), o.cave), ""] + report + [""]
     lines += ["| where | register | refused -> accepted | kind | what |", "|---|---|---|---|---|"]
     for st in stubs:
-        lines.append("| `E+0x%x` | x%d%s | %s | %d | %s |" % (
+        lines.append("| `E+0x%x` | x%d%s | %s | %s | %s |" % (
             st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "",
-            ", ".join("`%x -> %x`" % pr for pr in st["pairs"]), st["kind"], st["what"]))
+            ", ".join("`%x -> %x`" % pr for pr in st["pairs"]), "address" if st.get("absolute") else ("offset and pointer" if st.get("reg2") is not None else "offset"),
+            st.get("what", "")))
     if bad:
-        lines += ["", "**Not converged:** %s." % ", ".join(bad)]
+        lines += ["", "**Not converged** (their stubs are not in the table): %s." % ", ".join(bad)]
+        if unused:
+            lines += ["", "Found there, for the record:"] + unused
     if not_zero:
         lines += ["", "**The cave is not zero at:** %s (move --cave)." % ", ".join(not_zero)]
-    lines += ["", "For `engine-analysis/capture/minihook.c`:", "", "```"] + minihook_lines(stubs) + ["```", ""]
+    lines += ["", "The genuine runs with this table are checked by the next job (verify): same end, same stream.", ""]
     with open(os.path.join(o.out, "report.md"), "w") as f:
         f.write("\n".join(lines))
     print("\n".join(lines))
