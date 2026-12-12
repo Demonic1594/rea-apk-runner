@@ -482,9 +482,10 @@ def cmd_truth(o):
 
 
 def load_truth(o, native):
-    p = os.path.join(o.truth, "truth.json")
-    if not os.path.exists(p):                 # several truth directories side by side: <truth>/<native>/truth.json
-        p = os.path.join(o.truth, native, "truth.json")
+    found = sorted(glob.glob(os.path.join(o.truth, "**", "truth.json"), recursive=True))
+    if not found:
+        sys.exit("no truth.json under %s" % o.truth)
+    p = found[0]                              # where the truth job's sealed directory was opened
     with open(p) as f:
         t = json.load(f)
     t["log"] = os.path.join(os.path.dirname(p), os.path.basename(t["log"]))
