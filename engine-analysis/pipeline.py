@@ -280,8 +280,10 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
     """where the jump chooses, from two windows of the instructions (--live) that start at the same fetch: the true
     run's and the experiment's. The paths are the same until the instruction that puts the chosen position into a
     register: after it the true run holds the accepted position there, the experiment the refused one. That
-    instruction belongs to this jump alone (the instruction that finally goes to the position is shared by every
-    jump of its shape: a stub there would turn other jumps too), so the stub goes right after it.
+    instruction is this jump's own (the instruction that finally goes to the position is every jump's of that
+    shape), so the stub goes right after it. The paths may part earlier in the window (data that the experiment
+    changed, or the stubs of the iterations before, which take a different number of instructions in the two
+    runs): they are brought together again where they meet.
     Returns (stub, None) or (None, why)."""
     def window(path):
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -297,62 +299,105 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                     d[int(r)] = int(v, 16)
         return d
 
-    def pc(j):
-        return int(L[j][1], 16)
-
     def near(v, x):
         return abs(v - x) <= 64
 
     n = min(len(A), len(B))
-    for i in range(n):
-        if A[i][1] != B[i][1]:
-            return None, "the two paths part at line %d (E+%s against E+%s) before the position was chosen there" % (i, A[i][1], B[i][1])
-        wa, wb = regs(A[i][4]), regs(B[i][4])
-        for r in wa:
-            if r == 32 or r not in wb or wa[r] == wb[r]:
-                continue
-            vt, vo = wa[r], wb[r]                   # the true run's value, the experiment's
-            if (near(vo, refused) or near(vo, BASE + refused)) and (near(vt, accepted) or near(vt, BASE + accepted)):
-                if i + 1 >= n or pc_a(A, i + 1) != pc_a(A, i) + 4 or pc_a(B, i + 1) != pc_a(B, i) + 4:
-                    return None, "the instruction that chose the position (E+%s) is followed by a branch" % A[i][1]
-                absolute = vo > BASE
-                if absolute != (vt > BASE):
-                    return None, "the two runs hold the position in different forms at line %d" % i
-                pointer = None
-                if not absolute:
-                    # The register holds the position as an offset while another register holds the same position as
-                    # an address and is the one the stream is fetched through (the go-to of the machine: `sub xN, xP,
-                    # xBase`). There the offset is the key the fields are decoded with: replacing it alone would make
-                    # the stream fetch the refused position and decode it with the key of the accepted one. So the
-                    # pointer is replaced too (the second kind).
-                    state = dict(regs(B[i][3]))          # what the instruction read: the pointer is among them
-                    state.update(wb)
-                    near = [q for q, u in state.items() if q != 32 and q != r and abs(u - (BASE + refused)) <= 64]
-                    f = next((j for j in range(i + 1, min(n, i + 400)) if "F" in B[j][5][:1]), None)
-                    if near and f is not None:
-                        m = re.search(r"\[(x\d+)", B[f][2])
-                        if m and int(m.group(1)[1:]) in near:
-                            pointer = int(m.group(1)[1:])
-                s = i + 1
-                while True:                         # the two displaced words run in the cave: they must not be PC-relative
-                    if s + 1 >= n or pc_a(A, s + 1) != pc_a(A, s) + 4 or pc_a(B, s + 1) != pc_a(B, s) + 4:
-                        return None, "the instructions after E+%s do not run on one from the other" % A[i][1]
-                    for j in range(i + 1, s + 1):
-                        if r in regs(A[j][4]) or r in regs(B[j][4]):
-                            return None, "x%d is written before a usable site after E+%s" % (r, A[i][1])
-                    ws = engine.words(pc_a(A, s), 2)
-                    if ws is None or len(ws) < 2:
-                        return None, "the engine's memory has no words at E+%s" % A[s][1]
-                    bad = pc_relative(ws[0], pc_a(A, s)) or pc_relative(ws[1], pc_a(A, s) + 4)
-                    if not bad:
+    ia = ib = run = 0
+    while ia < n and ib < n:
+        if A[ia][1] != B[ib][1]:
+            met = False
+            for span in range(0, 10):                    # where the two paths meet again: at most a few instructions on
+                for ja in range(0, span + 1):            # either side (a stub skips two to four words in one run only)
+                    jb = span - ja
+                    if ia + ja + 4 <= n and ib + jb + 4 <= n and all(A[ia + ja + t][1] == B[ib + jb + t][1] for t in range(4)):
+                        ia, ib, met, run = ia + ja, ib + jb, True, 0
                         break
-                    if s - i > 40:
-                        return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
-                    s += 1
-                stub = {"site": pc_a(A, s), "reg": r, "reg2": pointer, "absolute": absolute, "pairs": [(vo - BASE, vt - BASE) if absolute else (vo, vt)], "words": ws,
-                        "kind": 3 if absolute else (2 if pointer is not None else 1), "made_at": pc_a(A, i), "fetch_line": i}
-                return stub, None
-    return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register" % n
+                if met:
+                    break
+            if not met:
+                return None, "the two paths part at line %d (E+%s against E+%s) and do not meet again in the window" % (ia, A[ia][1], B[ib][1])
+            continue
+        run += 1
+        if run >= 1:                                     # on a path the two runs share, not in data the experiment changed
+            wa, wb = regs(A[ia][4]), regs(B[ib][4])
+            for r in wa:
+                if r == 32 or r not in wb or wa[r] == wb[r]:
+                    continue
+                vt, vo = wa[r], wb[r]                   # the true run's value, the experiment's
+                if (near(vo, refused) or near(vo, BASE + refused)) and (near(vt, accepted) or near(vt, BASE + accepted)):
+                    A, B, i = A[ia:], B[ib:], 0           # from here the two windows are read with one index
+                    return the_site(A, B, i, r, refused, accepted, engine)
+        ia += 1
+        ib += 1
+    return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register while the paths run together" % n
+
+
+def the_site(A, B, i, r, refused, accepted, engine):
+    """the rest, once the instruction that chooses is found at line i of both windows (register r)"""
+    def regs(text):
+        d = {}
+        for part in text.split(","):
+            if "=" in part:
+                q, v = part.split("=", 1)
+                if q.strip().isdigit():
+                    d[int(q)] = int(v, 16)
+        return d
+
+    n = min(len(A), len(B))
+    wa, wb = regs(A[i][4]), regs(B[i][4])
+    vt, vo = wa[r], wb[r]
+    absolute = vo > BASE
+    if absolute != (vt > BASE):
+        return None, "the two runs hold the position in different forms at line %d" % i
+    pointer = None
+    if not absolute:
+        # The register holds the position as an offset while another register holds the same position as an
+        # address and is the one the stream is fetched through (the go-to of the machine: `sub xN, xP, xBase`).
+        # There the offset is the key the fields are decoded with: replacing it alone would make the stream fetch
+        # the refused position and decode it with the key of the accepted one. So the pointer is replaced too.
+        state = dict(regs(B[i][3]))          # what the instruction read: the pointer is among them
+        state.update(wb)
+        hold = [q for q, u in state.items() if q != 32 and q != r and abs(u - (BASE + refused)) <= 64]
+        f = next((j for j in range(i + 1, min(n, i + 400)) if B[j][5][:1] == "F"), None)
+        if hold and f is not None:
+            m = re.search(r"\[(x\d+)", B[f][2])
+            if m and int(m.group(1)[1:]) in hold:
+                pointer = int(m.group(1)[1:])
+    if i + 1 >= n or pc_a(A, i + 1) != pc_a(A, i) + 4 or pc_a(B, i + 1) != pc_a(B, i) + 4:
+        return None, "the instruction that chose the position (E+%s) is followed by a branch" % A[i][1]
+    # the site: right after it, or further on while the two displaced words would not mean the same in the cave
+    s_ = i + 1
+    while True:
+        if s_ + 1 >= n or pc_a(A, s_ + 1) != pc_a(A, s_) + 4 or pc_a(B, s_ + 1) != pc_a(B, s_) + 4 or (s_ > i + 1 and (pc_a(A, s_) != pc_a(A, s_ - 1) + 4 or pc_a(B, s_) != pc_a(B, s_ - 1) + 4)):
+            return None, "the instructions after E+%s do not run on one from the other" % A[i][1]
+        for j in range(i + 1, s_ + 1):
+            if r in regs(A[j][4]) or r in regs(B[j][4]) or (pointer is not None and (pointer in regs(A[j][4]) or pointer in regs(B[j][4]))):
+                return None, "x%d or x%d is written before a usable site after E+%s" % (r, pointer or -1, A[i][1])
+        ws = engine.words(pc_a(A, s_), 2)
+        if ws is None or len(ws) < 2:
+            return None, "the engine's memory has no words at E+%s" % A[s_][1]
+        bad = pc_relative(ws[0], pc_a(A, s_)) or pc_relative(ws[1], pc_a(A, s_) + 4)
+        if not bad:
+            break
+        if s_ - i > 40:
+            return None, "no pair of instructions that can run in the cave after E+%s (the first is %s)" % (A[i][1], bad)
+        s_ += 1
+    # from the site to the first fetch of the experiment's window: the register compared keeps its value, and the
+    # pointer is not loaded anew with the refused position (the stub's fix would be lost)
+    f = next((j for j in range(s_, n) if B[j][5][:1] == "F"), n)
+    for j in range(s_, f):
+        w = regs(B[j][4])
+        if r in w:
+            return None, "x%d is written after the site (line %d)" % (r, j)
+        if pointer is not None and pointer in w and w[pointer] == BASE + refused and pointer not in regs(B[j][3]):
+            return None, "x%d is loaded anew with the refused position after the site (line %d)" % (pointer, j)
+    if not (0 <= accepted <= 0xFFFFFFFF):
+        return None, "the accepted position does not fit"
+    stub = {"site": pc_a(A, s_), "reg": r, "reg2": pointer, "absolute": absolute,
+            "pairs": [(vo - BASE, vt - BASE) if absolute else (vo, vt)], "words": ws,
+            "kind": 3 if absolute else (2 if pointer is not None else 1), "made_at": pc_a(A, i), "fetch_line": f}
+    return stub, None
 
 
 def pc_a(L, j):
