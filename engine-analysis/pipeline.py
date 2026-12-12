@@ -275,8 +275,8 @@ def comes_back(log, index, k=6):
     the stream it fetched just before that jump are fetched again later in the genuine run (the accepted block
     returns to the test). Read from the genuine run's log alone, so that no run with the stub has to be made."""
     from collections import deque
-    last, head, n = deque(maxlen=k), deque(maxlen=k), 0
-    want = None
+    last, n = deque(maxlen=k), 0
+    want, head = None, None
     with open(log, encoding="utf-8", errors="replace") as f:
         for l in f:
             p = fetch_fields(l)
@@ -287,6 +287,7 @@ def comes_back(log, index, k=6):
                 last.append(p[-1])
                 if n > index:
                     want = tuple(last)
+                    head = deque(maxlen=len(want))
             else:
                 head.append(p[-1])
                 if tuple(head) == want:
