@@ -44,8 +44,8 @@ on:
         description: 'the android id presented to the engine on the phone (empty: the secret KAWAII_ANDROID_ID)'
         default: ''
       max_iterations:
-        description: 'the most stubs one chain looks for'
-        default: '8'
+        description: 'the most stubs one chain looks for (six keep a chain of deep jumps inside the limit of its job)'
+        default: '6'
 
 permissions:
   contents: read
@@ -298,6 +298,7 @@ jobs:
 
   verify:
     needs: [plan, merge]
+    if: always() && needs.merge.result == 'success'     # also when a chain was cancelled at the limit of its job
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy:
