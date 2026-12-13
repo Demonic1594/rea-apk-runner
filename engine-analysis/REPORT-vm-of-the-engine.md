@@ -864,8 +864,34 @@ experiment (a bit of the lease's signature, a bit of each line of the permit, ev
 followed until its run returns what the true run returns; then the table for the emulator and for `minihook.c`,
 and the genuine runs once more with the stubs, which must follow the same stream to the end. A new vendor version
 needs its capture, its profile in `emu.py`, its natives in `pipeline.py` and its names in `vendornames.py`; the
-rest is one dispatch. On 1.9.3 the chains of the age stop by themselves at the second passage of their loop.
+rest is one dispatch.
+
+How a chain finds a jump: the experiment's run and the genuine one are compared fetch by fetch; where the two
+streams part is the jump. Then two windows of the instructions, one of each run, start 1,500 fetches earlier
+at the same fetch; where the paths part before the jump (a digit parsed another way, a stub of an iteration
+before) they are brought together again, and the first instruction on a shared path after which one run holds
+the refused position and the other the accepted one is the jump's own. The stub goes right after it: with the
+position as an offset in the register, as an address, or as an offset next to the register the stream is fetched
+through (then the pointer is made anew too: an offset alone would make the stream fetch the refused position
+with the key of the accepted one).
+
+On 1.9.3 (the fifth full run, 12 December 17:48 UTC; the first four taught the paragraph above):
+
+| chain | outcome |
+|---|---|
+| `sig-authorize` | converged in 3: the three gates of the lease's signature |
+| `permit-queue-1` (header) | converged in 3 |
+| `permit-queue-4` (the echo) | converged in 4 |
+| `permit-queue-5` (the issue time) | converged in 3 |
+| `time-valid` | converged in 2: `E+0x316c838`, the thirteenth stub by hand, to the byte |
+| `permit-queue-2`, `-3`, `-6` (session line, script line, expiry) | the first check of each is found (three of the by-hand stubs, to the byte), then five checks that go round: one forced, the next is met again. Not needed: the application writes those lines right |
+| `time-begin` | the test of a loop: the accepted block returns to it |
+| `time-queue` | four tests passed, then a stub that acts on a passage that is not its own |
+
+The table of the converged chains has nine stubs; five of them are by-hand stubs to the byte, and the others sit
+at another copy of the same choice. With it the genuine runs of all four natives follow the same stream as with
+no stub (compared 13 December 00:40 UTC), and the build keeps the thirteen by hand, which cover more.
 
 **Not done:** a surgical way through the tests of the age (it would have to tell the first passage of the loop
-from the second: by a flag of the state the block changes); the rest of the runtime's own re-checks while a script
-runs.
+from the second: by a flag of the state the block changes); the five checks after the permit's session line,
+script line and expiry, which go round; the rest of the runtime's own re-checks while a script runs.
