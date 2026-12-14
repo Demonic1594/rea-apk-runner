@@ -164,6 +164,21 @@ jobs:
             ./java/test/run.sh > java/test/run.log 2>&1 || { grep -n "FAIL\|Exception\|error:" java/test/run.log | head -n 20; exit 1; }
             tail -n 1 java/test/run.log
           fi
+          # classes2.dex: from 1.9.4 on it is made from the vendor build's own file (the inputs carry the patched
+          # classes2.dex of 1.9.2, which is also 1.9.3's; 1.9.4's differs)
+          case "$VERSION" in
+            1.9.[4-9]|1.[1-9][0-9].*)
+              echo "######## 2b. classes2 of this vendor build: bh.b1.h0() no longer kills the process"
+              case "$VERSION" in 1.9.1) BASE2=base.apk;; 1.9.2) BASE2=base_new.apk;; 1.9.3) BASE2=base_newest.apk;; *) BASE2=base_194.apk;; esac
+              rm -rf c2 && mkdir -p c2
+              python3 -c "import zipfile,sys; open('/tmp/dl/classes2.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$BASE2" classes2.dex
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/classes2.dex c2 > out/baksmali2.log 2>&1 || { tail -n 20 out/baksmali2.log; exit 1; }
+              echo "classes2 smali files: $(find c2 -name '*.smali' | wc -l)"
+              "$PY" patch_classes2.py c2
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c2 out/classes2.patched.dex 27 > out/assemble2.log 2>&1 || { tail -n 20 out/assemble2.log; exit 1; }
+              ls -la out/classes2.patched.dex | awk '{print $5, $9}'
+              ;;
+          esac
           for set in $PATCH_SETS; do
             case "$set" in
               nokey) unset KAWAII_SIGNEDIN ;;
