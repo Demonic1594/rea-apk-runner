@@ -303,6 +303,25 @@ def diverge(true_log, other_log):
     return None
 
 
+def use_base(o, native=None):
+    """the engine sits in the emulator where it sat on the phone (ctx.py reads it from the capture): BASE follows, or
+    the two forms of a position (an offset in the stream, an address = the base plus the offset) are not told apart
+    (1.9.4's last verdict of a permit line chooses as an address: with the default BASE the stub replaced the offset
+    alone and the run went off the rails)"""
+    global BASE
+    cap = os.path.join(o.capture, o.pid)
+    for n in ([native] if native else []) + [None]:
+        p = os.path.join(cap, "cap-%s-%s-%s.ctx.json" % (o.pid, o.call, CAPTURE_NAME.get(n, n) if n else "*"))
+        hits = sorted(glob.glob(p))
+        if hits:
+            try:
+                BASE = int(json.load(open(hits[0]))["base"], 16)
+                return BASE
+            except Exception:
+                pass
+    return BASE
+
+
 def offset_of(field):
     """'E+0x2c5b0cc' -> 0x2c5b0cc"""
     return int(field.split("x")[-1], 16)
@@ -362,6 +381,7 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                 return best[1], best[2]
         return None
 
+    last = None
     while ia < n and ib < n:
         if A[ia][1] != B[ib][1]:
             # the paths part here: data the experiment changed (a digit parsed another way), or a stub of an earlier
@@ -379,11 +399,16 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
                     continue
                 vt, vo = wa[r], wb[r]                   # the true run's value, the experiment's
                 if (near(vo, refused) or near(vo, BASE + refused)) and (near(vt, accepted) or near(vt, BASE + accepted)):
-                    A, B, i = A[ia:], B[ib:], 0           # from here the two windows are read with one index
-                    return the_site(A, B, i, r, refused, accepted, engine)
+                    # from here the two windows are read with one index. The position passes through several registers
+                    # (a pointer loaded from the slot, its copies, then the offset made of it: 1.9.4's last verdict of a
+                    # permit line): when no stub can be made of this one, the scan goes on to the next
+                    stub, why = the_site(A[ia:], B[ib:], 0, r, refused, accepted, engine)
+                    if stub is not None:
+                        return stub, None
+                    last = why
         ia += 1
         ib += 1
-    return None, "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register while the paths run together" % n
+    return None, last or "the two windows agree to their end (%d lines): no instruction there puts the refused position in a register while the paths run together" % n
 
 
 def the_site(A, B, i, r, refused, accepted, engine):
@@ -625,6 +650,7 @@ def copy_into(src, dst):
 def cmd_truth(o):
     """the genuine run of a native, with its log of the stream"""
     os.makedirs(o.out, exist_ok=True)
+    use_base(o, o.native)
     log = os.path.join(o.out, "%s.fetch.txt" % o.native)
     kw = {"fetchlog": log}
     if o.native == "queue":
@@ -676,6 +702,7 @@ def cmd_chain(o):
     os.makedirs(o.out, exist_ok=True)
     spec = CHAIN_SPEC.get(o.chain, {})
     native = spec.get("native", "queue")
+    use_base(o, native)
     truth = load_truth(o, native)
     emu, engine = Emu(o), Engine(o.engine or os.path.join(o.capture, o.pid, "engine"))
     # a run that goes round in circles (a stub on the wrong jump) must not eat the job, nor grow until the runner
@@ -725,6 +752,43 @@ def write_chain(o, native, tamper, shift, status, steps, log, stubs, truth, engi
         f.write("\n```\n" + "\n".join(log) + "\n```\n")
     if not quiet:
         print("chain %s: %s (%d stub(s))" % (o.chain, status, len(stubs)), flush=True)
+
+
+def at_the_jump(o, native, tag, truth, emu, engine, patch, tamper, shift, refused, accepted, agreed):
+    """for a jump the two runs reach at different fetches: the experiment goes round some arithmetic more times first
+    (its data is changed), so its instruction stream parts from the true run's long before the jump and meets it
+    again only at the jump (1.9.4: the last verdict of a permit line). Two windows that start a few steps before the
+    step that chooses, in each run where that step is: in the true run the step before the first one that goes to
+    the accepted position; in the experiment the first step with that handler after the parting."""
+    def by_index(path):
+        d = {}
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = fetch_fields(line)
+                if p and int(p[0]) >= agreed:
+                    d[int(p[0])] = p
+        return d
+    tlog, elog = by_index(truth["log"]), by_index(tag + "-other.fetch.txt")
+    want = "E+0x%x" % accepted
+    tacc = min((i for i, p in tlog.items() if p[-1] == want), default=None)
+    if tacc is None or tacc - 1 not in tlog:
+        return None, "the true run's stream never goes to the accepted position after the parting"
+    handler = tlog[tacc - 1][1]
+    estar = min((i for i, p in elog.items() if p[1] == handler), default=None)
+    if estar is None:
+        return None, "the experiment's stream never runs the step that chooses (%s) after the parting" % handler
+    k = 6
+    trace_o, trace_t = tag + ".jump-other.txt", tag + ".jump-true.txt"
+    limit = min(o.max_instructions, 100 * (max(tacc, estar) + 1500) + o.window + 4000000)
+    emu.run(native, tag + "-jump-other", patch=patch, tamper=tamper, shift=shift, fetchlog=tag + "-jump.fetch.txt",
+            fetch_first=estar - k, live=trace_o, live_at="%d:%d" % (estar - k, o.window), limit=limit)
+    emu.run(native, tag + "-jump-true", patch=patch, fetchlog=tag + "-jump.fetch.txt", fetch_first=tacc - 1 - k,
+            live=trace_t, live_at="%d:%d" % (tacc - 1 - k, o.window), limit=limit)
+    stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
+    for f in (trace_o, trace_t, tag + "-jump.fetch.txt"):
+        if os.path.exists(f):
+            os.remove(f)
+    return stub, (why + " (the windows were taken at the jump itself: fetch %d of the true run, %d of the experiment)" % (tacc - 1, estar)) if stub is None else None
 
 
 def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, log):
@@ -793,13 +857,15 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         # fetch of the stream (the engine needs 75), so a jump near the start of a native costs minutes, not a run
         limit = min(o.max_instructions, 100 * (d["agreed"] + 1500) + o.window + 4000000)
         emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_o, live_at=live_at, limit=limit)
+                fetchlog=tag + "-other.fetch.txt", fetch_first=first, live=trace_o, live_at=live_at, limit=limit)
         emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
                 fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at, limit=limit)
-        os.remove(tag + ".fetch.txt")
         stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
-        os.remove(trace_o)
-        os.remove(trace_t)
+        if stub is None and "do not meet again" in why:
+            stub, why = at_the_jump(o, native, tag, truth, emu, engine, spec_of(stubs) or None, tamper, shift, refused, accepted, d["agreed"])
+        for f in (trace_o, trace_t, tag + ".fetch.txt", tag + "-other.fetch.txt"):
+            if os.path.exists(f):
+                os.remove(f)
         if stub is None:
             step["why"] = why
             steps.append(step)
@@ -841,6 +907,7 @@ def cmd_merge(o):
     """every chain's stubs in one table: the emulator's --patch, the rows for minihook.c and for
     engine-analysis/patchkit-stubgen.py. Only the stubs of the chains that converged go into the table: the others
     are listed, for the record (a jump they forced was not the whole story)"""
+    use_base(o)
     files = sorted(glob.glob(os.path.join(o.chains, "**", "chain.json"), recursive=True))
     if not files:
         sys.exit("no chain.json under %s" % o.chains)
@@ -900,6 +967,7 @@ def cmd_merge(o):
 
 def cmd_verify(o):
     """the genuine run with the merged stubs: it must end as its truth did"""
+    use_base(o, o.native)
     os.makedirs(o.out, exist_ok=True)
     with open(o.stubs) as f:
         spec = f.read().strip()

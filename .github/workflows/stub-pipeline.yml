@@ -47,7 +47,7 @@ on:
         description: 'the most stubs one chain looks for (six keep a chain of deep jumps inside the limit of its job)'
         default: '6'
       resume:
-        description: 'a former run of this version: its chain-<chain> artifacts start the chains asked here from the stubs found there (a chain that ran out of iterations goes on), and its chains not asked here are merged with this run''s. Empty: none'
+        description: 'former run(s) of this version, comma separated, oldest first: their chain-<chain> artifacts start the chains asked here from the stubs found there (a chain that ran out of iterations goes on; the newest run that has the chain wins), and their chains not asked here are merged with this run''s. Empty: none'
         default: ''
       verify:
         description: 'the natives whose genuine runs are verified with the merged table, comma separated (default: the natives of the chains asked and, with resume, of the chains it brings)'
@@ -267,8 +267,11 @@ jobs:
           CHAIN: ${{ matrix.chain }}
         run: |
           set -euo pipefail
-          mkdir -p work/prev
-          gh run download "$RESUME" -R "$GITHUB_REPOSITORY" -n "chain-$CHAIN" -D work/prev || echo "run $RESUME has no chain-$CHAIN"
+          rm -rf work/prev && mkdir -p work/prev
+          for r in $(echo "$RESUME" | tr ',' ' '); do
+            rm -rf work/prev-run && mkdir -p work/prev-run
+            gh run download "$r" -R "$GITHUB_REPOSITORY" -n "chain-$CHAIN" -D work/prev-run 2>/dev/null && cp work/prev-run/chain.json work/prev/chain.json && echo "run $r has chain-$CHAIN" || echo "run $r has no chain-$CHAIN (yet)"
+          done
           if [ -f work/prev/chain.json ]; then
             echo "with=--with-stubs work/prev/chain.json" >> "$GITHUB_OUTPUT"
             echo "this chain goes on from the stubs of run $RESUME:"
@@ -324,11 +327,15 @@ jobs:
           RESUME: ${{ inputs.resume }}
         run: |
           set -euo pipefail
-          mkdir -p work/chains work/chains-prev
-          gh run download "$RESUME" -R "$GITHUB_REPOSITORY" -p "chain-*" -D work/chains-prev || echo "run $RESUME has no chain artifacts"
-          for d in work/chains-prev/*/; do
-            n=$(basename "$d")
-            if [ -e "work/chains/$n" ]; then echo "$n: this run's result is used"; else mv "$d" work/chains/; echo "$n: taken from run $RESUME"; fi
+          mkdir -p work/chains
+          for r in $(echo "$RESUME" | tr ',' ' '); do
+            rm -rf work/chains-prev && mkdir -p work/chains-prev
+            gh run download "$r" -R "$GITHUB_REPOSITORY" -p "chain-*" -D work/chains-prev || echo "run $r has no chain artifacts"
+            for d in work/chains-prev/*/; do
+              n=$(basename "$d")
+              if [ -e "work/chains/$n" ] && [ ! -f "work/chains/$n/from-resume" ]; then echo "$n: this run's result is used"
+              else rm -rf "work/chains/$n" && mkdir -p "work/chains/$n" && cp "$d"/chain.* "work/chains/$n"/ && touch "work/chains/$n/from-resume" && echo "$n: taken from run $r"; fi
+            done
           done
       - name: One table
         env:
