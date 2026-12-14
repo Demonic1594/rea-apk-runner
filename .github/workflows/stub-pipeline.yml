@@ -401,11 +401,21 @@ jobs:
           mkdir -p "work/cap192/$PID/dumps"
           ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
-      - name: The truth of that native (the artifact of the truth job)
-        uses: actions/download-artifact@v4
-        with:
-          name: truth-${{ matrix.native }}
-          path: work/dl-truth
+      - name: The truth of that native (this run's, or a former run's when that native's truth was not made here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+          NATIVE_: ${{ matrix.native }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl-truth
+          found=""
+          for r in "$GITHUB_RUN_ID" $(echo "$RESUME" | tr ',' ' ' | tac); do
+            rm -rf work/dl-truth-run && mkdir -p work/dl-truth-run
+            if gh run download "$r" -R "$GITHUB_REPOSITORY" -n "truth-$NATIVE_" -D work/dl-truth-run 2>/dev/null; then cp -R work/dl-truth-run/. work/dl-truth/ && found="$r" && break; fi
+          done
+          [ -n "$found" ] || { echo "no truth-$NATIVE_ in this run or in the former ones"; exit 1; }
+          echo "the truth of $NATIVE_ comes from run $found"
       - name: The stubs (the artifact of the merge job)
         uses: actions/download-artifact@v4
         with:

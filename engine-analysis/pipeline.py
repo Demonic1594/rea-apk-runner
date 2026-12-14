@@ -309,9 +309,11 @@ def use_base(o, native=None):
     (1.9.4's last verdict of a permit line chooses as an address: with the default BASE the stub replaced the offset
     alone and the run went off the rails)"""
     global BASE
+    if not getattr(o, "capture", None) or not getattr(o, "pid", None):
+        return BASE                                      # (merge has no capture of its own: its tables need only lengths and caves)
     cap = os.path.join(o.capture, o.pid)
     for n in ([native] if native else []) + [None]:
-        p = os.path.join(cap, "cap-%s-%s-%s.ctx.json" % (o.pid, o.call, CAPTURE_NAME.get(n, n) if n else "*"))
+        p = os.path.join(cap, "cap-%s-%s-%s.ctx.json" % (o.pid, getattr(o, "call", "1"), CAPTURE_NAME.get(n, n) if n else "*"))
         hits = sorted(glob.glob(p))
         if hits:
             try:
