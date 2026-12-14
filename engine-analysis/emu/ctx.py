@@ -171,10 +171,13 @@ def main():
     lazy = 0
     eager = [(a, n) for a, n, data, name, binfile in pieces if data is not None]
     overlay = []                                        # a full snapshot was taken after the stack and the data pieces were written:
+    ownstack = [(a, a + n) for a, n, data, name, binfile in pieces if data is not None and "-stack" in name]
     for a, n, data, name, binfile in pieces:           # where the two cover the same memory, the snapshot is the later copy
         if data is None and "-heap" in name and any(a < b + m and b < a + n for b, m in eager):
-            with open(binfile, "rb") as bf:
-                overlay.append((a, n, bf.read()))
+            if any(a < b + m and b < a + n for b, m in ownstack):
+                continue                               # ... but not over the thread's own stack: its piece was written at the call, the
+            with open(binfile, "rb") as bf:            # thread is held in the capture, and a collector passing in between only moves
+                overlay.append((a, n, bf.read()))      # the objects (the later copy then points to where they no longer are: 1.9.4, begin 1)
     for a, n, data, name, binfile in pieces:
         if data is None:
             e.lazy.append((a, a + n, binfile, 0))        # the saved memory: a window at a time, when touched
