@@ -49,6 +49,7 @@ on:
 
 permissions:
   contents: read
+  actions: read          # a chain job asks for the state of the truth job of its own native
 
 jobs:
   plan:
@@ -160,7 +161,7 @@ jobs:
           if-no-files-found: error
 
   chain:
-    needs: [plan, truth]
+    needs: [plan]           # each chain waits for the truth of its own native alone (the step "Wait for the truth of that native"), not for the slowest
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy:
@@ -192,6 +193,22 @@ jobs:
           print("asset=" + cap["asset"])
           print("pid=" + cap["pid"])
           PY
+      - name: Wait for the truth of that native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_: ${{ steps.which.outputs.native }}
+        run: |
+          set -euo pipefail
+          waited=0
+          while true; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "truth ('"$NATIVE_"')") | "\(.status) \(.conclusion // "")"' | head -n 1)
+            case "$state" in
+              "completed success") echo "the truth of $NATIVE_ is there (waited $waited s)"; break ;;
+              "completed "*) echo "the truth job of $NATIVE_ ended as '$state' without its artifact"; exit 1 ;;
+            esac
+            if [ "$waited" -ge 18000 ]; then echo "the truth of $NATIVE_ did not come in 5 hours ('$state')"; exit 1; fi
+            sleep 20; waited=$((waited + 20))
+          done
       - name: The emulator and the capture
         env:
           GH_TOKEN: ${{ github.token }}

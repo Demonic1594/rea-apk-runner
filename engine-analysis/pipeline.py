@@ -82,15 +82,23 @@ def mov3(r, v):
     return [movz(r, v), 0xF2A00000 | (((v >> 16) & 0xFFFF) << 5) | r, 0xF2C00000 | (((v >> 32) & 0xFFFF) << 5) | r]
 
 
-def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
+def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False, middle=False):
     """the words of one stub (those of engine-analysis/patchkit-stubgen.py, which wrote the first by hand): in its
     cave, and the two that replace the site's own. pairs: [(refused, accepted)] of the stream's positions, one per
     branch that chooses at this site. Kinds: the position as an offset in the register (reg2 None); as an address,
     the engine's base plus the position (absolute: the stub carries BASE, three words per position); the offset in
     the register while the pointer of the stream keeps the address (reg2: the pointer, made anew in the stub).
-    With one branch each kind keeps its first layout; with several, one comparison per branch."""
-    back = lambda last: 0x14000000 | (((site + 8) - (cave + last * 4)) >> 2 & 0x3FFFFFF)
+    With one branch each kind keeps its first layout; with several, one comparison per branch.
+    middle: the site is the instruction that chooses the position itself and the one after it (nothing after it can
+    run in the cave: a call follows at once); in the stub the first displaced word runs before the comparison (it is
+    the load that reads the refused position), the flags as it left them are kept, and the second word runs after the
+    replacement. Offset kind only. middle 2: the instruction after the choosing one is a branch (it would not mean
+    the same in the cave): only the choosing one is displaced, the site holds the branch to the stub alone, and the
+    stub goes back to the instruction after it, which runs where it is."""
+    back = lambda last: 0x14000000 | (((site + (4 if middle == 2 else 8)) - (cave + last * 4)) >> 2 & 0x3FFFFFF)
     place = [0xF81F0FF0, 0x14000000 | ((cave - (site + 4)) >> 2 & 0x3FFFFFF)]      # str x16, [sp, #-16]! ; b to the stub
+    if middle == 2:
+        place = [0x14000000 | ((cave - site) >> 2 & 0x3FFFFFF)]                  # b to the stub (the one word of the site)
     n = len(pairs)
     stub = None
     if n == 1:
@@ -98,6 +106,12 @@ def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
         if absolute:
             stub = [0xD53B4210, 0xF90007F0] + mov3(16, BASE + f) + [0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (4 << 5)]
             stub += mov3(reg, BASE + t) + [0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0, back(15)]
+        elif middle == 2:
+            stub = [0xF81F0FF0, d0, 0xD53B4210, 0xF81F0FF0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
+                    movz(reg, t), movk(reg, t), 0xF84107F0, 0xD51B4210, 0xF84107F0, back(13)]      # x16's frame too: the site is the branch alone
+        elif middle:
+            stub = [d0, 0xD53B4210, 0xF81F0FF0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
+                    movz(reg, t), movk(reg, t), 0xF84107F0, 0xD51B4210, d1, 0xF84107F0, back(13)]
         elif reg2 is None:
             stub = [0xD53B4210, 0xF90007F0, movz(16, f), movk(16, f), 0xEB00001F | (16 << 16) | (reg << 5), 0x54000001 | (3 << 5),
                     movz(reg, t), movk(reg, t), 0xF94007F0, 0xD51B4210, d0, d1, 0xF84107F0, back(13)]
@@ -111,38 +125,51 @@ def stub_words(site, cave, reg, pairs, d0, d1, reg2=None, absolute=False):
         two = reg2 is not None
         cw = 3 if absolute else 2               # the words that put a refused position into x16
         rw = 4 if (absolute and not two) else 3  # the words of one replacement
-        lk = 2 + (cw + 2) * n
-        lcommon = lk + rw * n
+        top = 4 if middle == 2 else (3 if middle else 2)   # the prologue; with middle: d0 first, then the flags as d0 left them, kept
+        lk = top + (cw + 2) * n                # the branch over the replacements
+        first = lk + 1                         # the replacements, one per branch
+        lcommon = first + rw * n
         lskip = lcommon + (2 if two else 0)
-        stub = [0] * (lskip + 6)
-        stub[0], stub[1] = 0xD53B4210, (0xF9000BF0 if two else 0xF90007F0)
+        stub = [0] * (lskip + (4 if middle == 2 else (5 if middle else 6)))
+        if middle == 2:
+            stub[0], stub[1], stub[2], stub[3] = 0xF81F0FF0, d0, 0xD53B4210, 0xF81F0FF0     # x16 (the site did not save it), d0, then its flags
+        elif middle:
+            stub[0], stub[1], stub[2] = d0, 0xD53B4210, 0xF81F0FF0      # d0, then its flags in a frame of their own
+        else:
+            stub[0], stub[1] = 0xD53B4210, (0xF9000BF0 if two else 0xF90007F0)
         for k, (f, t) in enumerate(pairs):
-            i = 2 + (cw + 2) * k
+            i = top + (cw + 2) * k
             if absolute:
                 stub[i:i + 3] = mov3(16, BASE + f)
             else:
                 stub[i], stub[i + 1] = movz(16, f), movk(16, f)
             stub[i + cw] = 0xEB00001F | (16 << 16) | (reg << 5)
-            stub[i + cw + 1] = 0x54000000 | (((lk + rw * k) - (i + cw + 1)) << 5)
-            i = lk + rw * k
+            stub[i + cw + 1] = 0x54000000 | (((first + rw * k) - (i + cw + 1)) << 5)
+            i = first + rw * k
             if absolute:
                 stub[i:i + 3] = mov3(reg, BASE + t)
             else:
                 stub[i], stub[i + 1] = movz(reg, t), movk(reg, t)
             stub[i + rw - 1] = 0x14000000 | (lcommon - (i + rw - 1))
-        i = 2 + (cw + 2) * n
+        i = top + (cw + 2) * n
         stub[i] = 0x14000000 | (lskip - i)
         if two:
             stub[lcommon] = 0xCB000000 | (16 << 16) | (reg2 << 5) | 17
             stub[lcommon + 1] = 0x8B000000 | (reg << 16) | (17 << 5) | reg2
-        stub[lskip:lskip + 6] = [0xF9400BF0 if two else 0xF94007F0, 0xD51B4210, d0, d1, 0xA8C247F0 if two else 0xF84107F0, back(lskip + 5)]
+        if middle == 2:
+            stub[lskip:lskip + 4] = [0xF84107F0, 0xD51B4210, 0xF84107F0, back(lskip + 3)]
+        elif middle:
+            stub[lskip:lskip + 5] = [0xF84107F0, 0xD51B4210, d1, 0xF84107F0, back(lskip + 4)]
+        else:
+            stub[lskip:lskip + 6] = [0xF9400BF0 if two else 0xF94007F0, 0xD51B4210, d0, d1, 0xA8C247F0 if two else 0xF84107F0, back(lskip + 5)]
         if two:
             place[0] = 0xA9BE47F0
     return stub, place
 
 
 def words_of(st):
-    return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"), st.get("absolute", False))
+    return stub_words(st["site"], st["cave"], st["reg"], st["pairs"], st["words"][0], st["words"][1], st.get("reg2"), st.get("absolute", False),
+                      st.get("middle", False))
 
 
 MAX_PAIRS = 3                  # branches at one site: the table of minihook.c has refuse[3] and accept[3]
@@ -180,7 +207,7 @@ def minihook_lines(stubs):
     for st in stubs:
         refuse = ", ".join("0x%x" % f for f, t in st["pairs"])
         accept = ", ".join("0x%x" % t for f, t in st["pairs"])
-        reg2 = "0xfeu" if st.get("absolute") else ("%du" % st["reg2"] if st.get("reg2") is not None else "0xffu")
+        reg2 = (("0xfcu" if st.get("middle") == 2 else "0xfdu") if st.get("middle") else "0xfeu") if (st.get("middle") or st.get("absolute")) else ("%du" % st["reg2"] if st.get("reg2") is not None else "0xffu")
         rows.append("    {0x%x, 0x%x, %d, {%s}, {%s}, %d, {0x%08x, 0x%08x}, \"%s\", %s}," % (
             st["site"], st["cave"], st["reg"], refuse, accept, len(st["pairs"]), st["words"][0], st["words"][1], st["what"], reg2))
     return rows
@@ -343,7 +370,55 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
 
 
 def the_site(A, B, i, r, refused, accepted, engine):
-    """the rest, once the instruction that chooses is found at line i of both windows (register r)"""
+    """the rest, once the instruction that chooses is found at line i of both windows (register r): a pair of
+    instructions after it that can run in the cave; when there is none (a call or a branch follows at once, or the
+    register is written again before such a pair), the choosing instruction itself and the one after it (middle)"""
+    stub, why = site_after(A, B, i, r, refused, accepted, engine)
+    if stub is not None:
+        return stub, None
+    if not any(x in why for x in ("do not run on one from the other", "that can run in the cave after", "is written before a usable site")):
+        return None, why
+    stub, why2 = chooser_site(A, B, i, r, refused, accepted, engine)
+    return (stub, None) if stub is not None else (None, "%s; and %s" % (why, why2))
+
+
+def chooser_site(A, B, i, r, refused, accepted, engine):
+    """the instruction that chooses the position and the one after it as the site (1.9.4: the second gate of the
+    lease's signature is `ldr x14, [x19, x13]` that reads the refused or the accepted position from a slot, then
+    `str x14, [x12, x7]` that puts it into the stream's, then a call): both must mean the same in the cave, the
+    register must hold the position as an offset, and nothing may point through it"""
+    n = min(len(A), len(B))
+    wa, wb = regs_(A[i][4]), regs_(B[i][4])
+    vt, vo = wa[r], wb[r]
+    ws = engine.words(pc_a(A, i), 2)
+    if ws is None or len(ws) < 2:
+        return None, "the engine's memory has no words at E+%s" % A[i][1]
+    bad = pc_relative(ws[0], pc_a(A, i))
+    if bad:
+        return None, "the instruction that chose the position (E+%s) would not mean the same in the cave (%s)" % (A[i][1], bad)
+    one = pc_relative(ws[1], pc_a(A, i) + 4) is not None       # the word after it is a branch: it stays where it is
+    if ws != engine.words(pc_a(B, i), 2):
+        return None, "the engine's memory has other words at E+%s in the experiment's window" % B[i][1]
+    if vo > BASE or vt > BASE or not (0 <= refused <= 0xFFFFFFFF and 0 <= accepted <= 0xFFFFFFFF):
+        return None, "the two runs hold the position in another form than an offset at E+%s" % A[i][1]
+    f = next((j for j in range(i + 2, n) if B[j][5][:1] == "F"), n)
+    stub = {"site": pc_a(A, i), "reg": r, "reg2": None, "absolute": False, "pairs": [(vo, vt)], "words": ws, "kind": 1, "middle": 2 if one else 1,
+            "made_at": pc_a(A, i), "fetch_line": f}
+    return stub, None
+
+
+def regs_(text):
+    d = {}
+    for part in text.split(","):
+        if "=" in part:
+            q, v = part.split("=", 1)
+            if q.strip().isdigit():
+                d[int(q)] = int(v, 16)
+    return d
+
+
+def site_after(A, B, i, r, refused, accepted, engine):
+    """a pair of instructions after the one that chooses, that can run in the cave"""
     def regs(text):
         d = {}
         for part in text.split(","):
@@ -716,7 +791,8 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         stub["what"] = "%s: test %d of the chain %s" % (what, it, o.chain)
         stub["chain"] = o.chain
         same = [st for st in stubs if st["site"] == stub["site"]]
-        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))):
+        if same and (same[0]["reg"] != stub["reg"] or same[0].get("reg2") != stub.get("reg2") or bool(same[0].get("absolute")) != bool(stub.get("absolute"))
+                     or bool(same[0].get("middle")) != bool(stub.get("middle"))):
             step["why"] = "two jumps at one site (E+0x%x) with other registers: x%d against x%d" % (stub["site"], same[0]["reg"], stub["reg"])
         elif same and stub["pairs"][0] == (same[0]["pairs"][0][1], same[0]["pairs"][0][0]):
             step["why"] = ("the same jump is come to a second time with the roles swapped (E+0x%x: %x -> %x, the reverse of %x -> %x): "
