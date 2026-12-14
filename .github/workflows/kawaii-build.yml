@@ -128,8 +128,6 @@ jobs:
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
             ./mini/build.sh "$NDK" mini/minihook.so
-            echo "######## 0b. the hook's stub builder against the one tap's: both must write the same words for every row and every kind"
-            /tmp/opencode/venv/bin/python mini/test/stub_words.py mini/minihook.c "$GITHUB_WORKSPACE/engine-analysis/pipeline.py" mini/test || { echo "the hook's stub builder and the one tap's write different words"; exit 1; }
             echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
             rm -rf /tmp/captest && mkdir -p /tmp/captest/lib
             case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.4) BASEAPK=base_194.apk;; *) BASEAPK=base_newest.apk;; esac
@@ -141,6 +139,8 @@ jobs:
             sudo rm -f /etc/apt/sources.list.d/*.list   # the runner's extra repositories (Microsoft's among them) are not needed here, and now and then they refuse to answer
             (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static) > /tmp/captest/apt.log 2>&1 || { sleep 20; (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static) >> /tmp/captest/apt.log 2>&1 || { tail -n 5 /tmp/captest/apt.log; exit 1; }; }
             CAPTEST_UNDER_QEMU=1 qemu-aarch64-static /tmp/captest/captest-arm64 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-arm || { echo "the capture's code fails its test on aarch64"; exit 1; }
+            echo "######## 0c. the hook's stub builder against the one tap's: both must write the same words for every row of the table and every kind (the hook carries ARM64 assembly: built for aarch64, run under qemu like the capture test)"
+            CC="/tmp/opencode/venv/bin/python -m ziglang cc -target aarch64-linux-musl" RUN="qemu-aarch64-static" /tmp/opencode/venv/bin/python mini/test/stub_words.py mini/minihook.c "$GITHUB_WORKSPACE/engine-analysis/pipeline.py" mini/test || { echo "the hook's stub builder and the one tap's write different words"; exit 1; }
             du -sh /tmp/captest/out-arm/engine 2>/dev/null || true
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
             rm -rf /tmp/wireproxy-src
