@@ -46,6 +46,12 @@ on:
       max_iterations:
         description: 'the most stubs one chain looks for (six keep a chain of deep jumps inside the limit of its job)'
         default: '6'
+      resume:
+        description: 'a former run of this version: its chain-<chain> artifacts start the chains asked here from the stubs found there (a chain that ran out of iterations goes on), and its chains not asked here are merged with this run''s. Empty: none'
+        default: ''
+      verify:
+        description: 'the natives whose genuine runs are verified with the merged table, comma separated (default: the natives of the chains asked and, with resume, of the chains it brings)'
+        default: ''
 
 permissions:
   contents: read
@@ -57,6 +63,7 @@ jobs:
     outputs:
       chains: ${{ steps.plan.outputs.chains }}
       natives: ${{ steps.plan.outputs.natives }}
+      verify: ${{ steps.plan.outputs.verify }}
       captures: ${{ steps.plan.outputs.captures }}
     steps:
       - uses: actions/checkout@v5
@@ -64,6 +71,8 @@ jobs:
         env:
           CHAINS: ${{ inputs.chains }}
           CAPS: ${{ inputs.captures }}
+          RESUME: ${{ inputs.resume }}
+          VERIFY: ${{ inputs.verify }}
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -93,11 +102,18 @@ jobs:
                   asset, pid = value.split(":")
                   captures[native.strip()] = {"asset": asset.strip(), "pid": pid.strip()}
           natives = sorted({pipeline.CHAIN_SPEC.get(c, {}).get("native", "queue") for c in chosen})
+          verified = natives + [x.strip() for x in os.environ.get("VERIFY", "").split(",") if x.strip()]
+          if os.environ.get("RESUME", "").strip():            # the chains the former run brings are verified too
+              for c in every:
+                  if c not in chosen:
+                      verified.append(pipeline.CHAIN_SPEC.get(c, {}).get("native", "queue"))
+          verified = sorted(set(verified) & set(captures)) or natives
           missing = [n for n in natives if n not in captures]
           if missing:
               sys.exit("no capture for: %s" % ", ".join(missing))
           print("chains=" + json.dumps(chosen))
           print("natives=" + json.dumps(natives))
+          print("verify=" + json.dumps(verified))
           print("captures=" + json.dumps(captures))
           PY
           cut -c1-400 "$GITHUB_OUTPUT"
@@ -242,6 +258,22 @@ jobs:
           python3 tools/assetcrypt.py decrypt "work/truth-dl/truth-$NATIVE_.tar.enc" work/truth-dl/truth.tar
           tar xf work/truth-dl/truth.tar -C work/truth
           ls -la work/truth | awk '{print $5, $9}'
+      - name: The stubs a former run found for this chain
+        id: prev
+        if: inputs.resume != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+          CHAIN: ${{ matrix.chain }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/prev
+          gh run download "$RESUME" -R "$GITHUB_REPOSITORY" -n "chain-$CHAIN" -D work/prev || echo "run $RESUME has no chain-$CHAIN"
+          if [ -f work/prev/chain.json ]; then
+            echo "with=--with-stubs work/prev/chain.json" >> "$GITHUB_OUTPUT"
+            echo "this chain goes on from the stubs of run $RESUME:"
+            python3 -c "import json; j=json.load(open('work/prev/chain.json')); print(j.get('status')); print(len(j.get('stubs', [])), 'stub(s)')"
+          fi
       - name: The chain
         env:
           CHAIN: ${{ matrix.chain }}
@@ -253,12 +285,13 @@ jobs:
           UID_: ${{ inputs.uid }}
           ANDROID_ID: ${{ inputs.android_id != '' && inputs.android_id || secrets.KAWAII_ANDROID_ID }}
           MAX_ITER: ${{ inputs.max_iterations }}
+          PREV: ${{ steps.prev.outputs.with }}
         run: |
           set -euo pipefail
           mkdir -p "work/chain-$CHAIN"
           python3 engine-analysis/pipeline.py chain --chain "$CHAIN" --version "$VERSION" --capture work/cap192 --emu work/cap192/emu \
             --pid "$PID" --call "$CALL" --uid "$UID_" --android-id "$ANDROID_ID" --boot-epoch "$BOOT" \
-            --truth work/truth --out "work/chain-$CHAIN" --max-iterations "$MAX_ITER"
+            --truth work/truth --out "work/chain-$CHAIN" --max-iterations "$MAX_ITER" $PREV
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -284,6 +317,19 @@ jobs:
           pattern: chain-*
           path: work/chains
           merge-multiple: false
+      - name: The chains of the former run that were not asked here
+        if: inputs.resume != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/chains work/chains-prev
+          gh run download "$RESUME" -R "$GITHUB_REPOSITORY" -p "chain-*" -D work/chains-prev || echo "run $RESUME has no chain artifacts"
+          for d in work/chains-prev/*/; do
+            n=$(basename "$d")
+            if [ -e "work/chains/$n" ]; then echo "$n: this run's result is used"; else mv "$d" work/chains/; echo "$n: taken from run $RESUME"; fi
+          done
       - name: One table
         env:
           VERSION: ${{ inputs.version }}
@@ -321,7 +367,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        native: ${{ fromJSON(needs.plan.outputs.natives) }}
+        native: ${{ fromJSON(needs.plan.outputs.verify) }}
     env:
       ASSET_KEY: ${{ secrets.ASSET_KEY }}
       ASSET: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].asset }}

@@ -45,6 +45,8 @@ except ImportError:          # a run's plan only reads the tables below
 
 BASE = 0x7aacebf000            # where the emulator loads the engine
 MEET = 4                       # instructions in a row by which two paths are known to have met again
+SYNC = 12                      # find_select: instructions in a row that must be the same where two parted paths meet again
+MIN_RUN = 48                   # ... and the number of lines the two runs then keep to the same instructions
 CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
 PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
 
@@ -313,11 +315,12 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
     instruction is this jump's own (the instruction that finally goes to the position is every jump's of that
     shape), so the stub goes right after it. The paths may part earlier in the window (data that the experiment
     changed, or the stubs of the iterations before, which take a different number of instructions in the two
-    runs): they are brought together again where they meet.
+    runs): they are brought together again where they meet (resync).
     Returns (stub, None) or (None, why)."""
     def window(path):
         with open(path, encoding="utf-8", errors="replace") as f:
             return [c for c in (l.rstrip("\n").split("\t") for l in f) if len(c) >= 5]     # not the line of the base
+
     A, B = window(true_trace), window(other_trace)
 
     def regs(text):
@@ -334,22 +337,36 @@ def find_select(true_trace, other_trace, refused, accepted, engine):
 
     n = min(len(A), len(B))
     ia = ib = run = 0
-    where = None                                    # the places of the true run's window, by four instructions in a row
+
+    def resync(ia, ib):
+        """where the two runs meet again after their paths parted: the nearest pair of lines (by the difference of their
+        indexes) from which both run the same SYNC instructions in a row, and then the same instructions for MIN_RUN
+        lines at least. A meeting of four instructions alone is found too easily in this code (the handlers repeat;
+        1.9.4's sixth permit line met at the wrong pass and the choosing instruction was never seen together)."""
+        for span in (96, 2048, 32768):
+            index = {}
+            for j in range(ib, min(n - SYNC, ib + 2 * span)):
+                index.setdefault(tuple(B[j + t][1] for t in range(SYNC)), []).append(j)
+            best = None
+            for x in range(ia, min(n - SYNC, ia + span)):
+                for j in sorted(index.get(tuple(A[x + t][1] for t in range(SYNC)), ()), key=lambda j: abs(j - x)):
+                    k = SYNC
+                    while x + k < n and j + k < n and A[x + k][1] == B[j + k][1]:
+                        k += 1
+                    if k >= MIN_RUN:
+                        return x, j
+                    if best is None or k > best[0] or (k == best[0] and abs(j - x) < abs(best[2] - best[1])):
+                        best = (k, x, j)
+                    break                 # the nearest j of this x: a farther one with the same words is another pass
+            if best and best[0] >= MIN_RUN // 2:
+                return best[1], best[2]
+        return None
+
     while ia < n and ib < n:
         if A[ia][1] != B[ib][1]:
             # the paths part here: data the experiment changed (a digit parsed another way), or a stub of an earlier
-            # iteration (it skips a few words in one run only). They are brought together at the first place where
-            # both run the same four instructions in a row
-            if where is None:
-                where = {}
-                for j in range(0, n - MEET):
-                    where.setdefault(tuple(B[j + t][1] for t in range(MEET)), []).append(j)
-            met = None
-            for x in range(ia, n - MEET):
-                js = [j for j in where.get(tuple(A[x + t][1] for t in range(MEET)), ()) if j >= ib]
-                if js:
-                    met = (x, js[0])
-                    break
+            # iteration (it skips a few words in one run only). They are brought together again where they meet
+            met = resync(ia, ib)
             if met is None:
                 return None, "the two paths part at line %d (E+%s against E+%s) and do not meet again in the window" % (ia, A[ia][1], B[ib][1])
             ia, ib, run = met[0], met[1], 0
