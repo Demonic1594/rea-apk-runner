@@ -128,6 +128,8 @@ jobs:
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
             ./mini/build.sh "$NDK" mini/minihook.so
+            echo "######## 0b. the hook's stub builder against the one tap's: both must write the same words for every row and every kind"
+            /tmp/opencode/venv/bin/python mini/test/stub_words.py mini/minihook.c "$GITHUB_WORKSPACE/engine-analysis/pipeline.py" mini/test || { echo "the hook's stub builder and the one tap's write different words"; exit 1; }
             echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
             rm -rf /tmp/captest && mkdir -p /tmp/captest/lib
             case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.4) BASEAPK=base_194.apk;; *) BASEAPK=base_newest.apk;; esac

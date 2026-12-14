@@ -484,9 +484,8 @@ static int patchStub(unsigned long base, const struct StubPatch *sp) {
             }
             if (mone) {
                 stub[lskip] = 0xf84107f0u;                           /* ldr x16, [sp], #16: the flags d0 left */
-                stub[lskip + 1] = 0xd51b4210u;                       /* msr nzcv, x16 */
-                stub[lskip + 2] = 0xf84107f0u;                       /* ldr x16, [sp], #16: x16 back */
-                nw = lskip + 3;
+                stub[lskip + 1] = 0xd51b4210u;                       /* msr nzcv, x16; then the two words everyone ends with */
+                nw = lskip + 4;
             } else if (middle) {
                 stub[lskip] = 0xf84107f0u;                           /* ldr x16, [sp], #16: the flags d0 left */
                 stub[lskip + 1] = 0xd51b4210u;                       /* msr nzcv, x16 */
