@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'the vendor version of the capture: 1.9.2 or 1.9.3'
+        description: 'the vendor version of the capture: 1.9.2, 1.9.3 or 1.9.4'
         default: '1.9.3'
       chains:
         description: 'the chains to run, comma separated: all | permit | sig-authorize, permit-queue-1, time-valid, time-begin, time-queue, ...'
@@ -128,7 +128,7 @@ jobs:
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
-          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac   # the vendor's APK of that version
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; 1.9.4) APK=base_194.apk;; *) APK=base_new.apk;; esac   # the vendor's APK of that version
           assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
           tar xzf "work/dl/$ASSET" -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192          # the emulator as it is now (it changes more often than the capture)
@@ -203,7 +203,7 @@ jobs:
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
-          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; 1.9.4) APK=base_194.apk;; *) APK=base_new.apk;; esac
           assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
           tar xzf "work/dl/$ASSET" -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192
@@ -324,7 +324,7 @@ jobs:
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
-          case "$VERSION" in 1.9.3) APK=base_newest.apk;; *) APK=base_new.apk;; esac
+          case "$VERSION" in 1.9.3) APK=base_newest.apk;; 1.9.4) APK=base_194.apk;; *) APK=base_new.apk;; esac
           assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
           tar xzf "work/dl/$ASSET" -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192

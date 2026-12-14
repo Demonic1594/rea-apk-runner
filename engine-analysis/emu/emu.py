@@ -104,6 +104,21 @@ PROFILE = {
         "vmcode": (0x2459000, 0x3793000), "code": (0x8000, 0x3794000),
         "data": ((0x2218000, 0x2456000), (0x5ecc0000, 0x60f9000)),
     },
+    # 1.9.4 (14 Dec 14): the same 442 dynamic symbols; every Kawaii native and JNI_OnLoad is 0xC0 further (one
+    # more stub before them), the dynamic tables 0x108e00 further, the image 0x108000 bigger. The packed code
+    # was made anew. (Read from the file's dynamic section and dynsym, both intact on disk; the span from the
+    # capture of pid 27395: the last mapping is rw at 0x5fd8000, 0x229000 long.)
+    "1.9.4": {
+        "size": 0x6201000, "natives": {
+            "bootstrap": 0x123430c, "install": 0x122f8dc, "installcrashguard": 0x122f2bc, "valid": 0x1233b90,
+            "suspend": 0x1233ba8, "revoke": 0x1233c44, "unload": 0x12340a8, "begin": 0x1230498, "queue": 0x1230c60,
+            "authorize": 0x1232adc, "beginauthorization": 0x1231a24,
+        },
+        "rela": [(0x61ff124, 0x2b8), (0x61ff3dc, 0x1350)], "symtab": 0x5fd8eec, "strtab": 0x5fdb85c,
+        "hooked_image": False, "javavm": None, "memcpy": None,
+        "vmcode": (0x2459000, 0x37f4000), "code": (0x8000, 0x37f4000),
+        "data": ((0x2218000, 0x2456000), (0x5fd4000, 0x6201000)),
+    },
 }
 P = PROFILE["1.9.1"]
 

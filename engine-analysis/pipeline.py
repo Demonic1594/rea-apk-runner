@@ -54,6 +54,8 @@ NATIVES = {
               "authorize": 0x12329dc, "beginauthorization": 0x1231924},
     "1.9.3": {"bootstrap": 0x123424c, "install": 0x122f81c, "valid": 0x1233ad0, "begin": 0x12303d8, "queue": 0x1230ba0,
               "authorize": 0x1232a1c, "beginauthorization": 0x1231964},
+    "1.9.4": {"bootstrap": 0x123430c, "install": 0x122f8dc, "valid": 0x1233b90, "begin": 0x1230498, "queue": 0x1230c60,
+              "authorize": 0x1232adc, "beginauthorization": 0x1231a24},
 }
 CHAIN_SPEC = {               # what a chain does to the genuine run
     "sig-authorize": {"native": "authorize", "tamper": "2:0:0", "what": "the signature of the lease (nativeAuthorize)"},
