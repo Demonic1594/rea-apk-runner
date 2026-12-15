@@ -1,0 +1,691 @@
+{
+ "version": "1.9.4",
+ "stubs": [
+  {
+   "site": 38155024,
+   "reg": 8,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     44990337,
+     44990512
+    ]
+   ],
+   "words": [
+    2598052485,
+    2852385037
+   ],
+   "kind": 1,
+   "made_at": 38155020,
+   "fetch_line": 10,
+   "what": "line 5 of the permit (nativeQueue): test 1 of the chain permit-queue-5",
+   "chain": "permit-queue-5",
+   "cave": 38113536
+  },
+  {
+   "site": 38718316,
+   "reg": 14,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43916379,
+     43916180
+    ]
+   ],
+   "words": [
+    2852848610,
+    2854814454
+   ],
+   "kind": 1,
+   "made_at": 38718312,
+   "fetch_line": 18,
+   "what": "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38113600
+  },
+  {
+   "site": 39700416,
+   "reg": 14,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     45907595,
+     45907398
+    ],
+    [
+     48139816,
+     48139613
+    ]
+   ],
+   "words": [
+    450634669,
+    1259144173
+   ],
+   "kind": 1,
+   "made_at": 39700412,
+   "fetch_line": 5,
+   "what": "line 6 of the permit (nativeQueue): test 6 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize",
+   "chain": "permit-queue-6",
+   "cave": 38113664
+  },
+  {
+   "site": 49067156,
+   "reg": 9,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     51351612,
+     38407304
+    ]
+   ],
+   "words": [
+    449129538,
+    288367685
+   ],
+   "kind": 1,
+   "made_at": 49067152,
+   "fetch_line": 11,
+   "what": "the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38113760
+  },
+  {
+   "site": 49272480,
+   "reg": 11,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     50347775,
+     50347970
+    ]
+   ],
+   "words": [
+    2869756415,
+    2857272672
+   ],
+   "kind": 1,
+   "made_at": 49272476,
+   "fetch_line": 3,
+   "what": "line 2 of the permit (nativeQueue): test 8 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 5 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38113824
+  },
+  {
+   "site": 49704480,
+   "reg": 3,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     42545740,
+     42545957
+    ]
+   ],
+   "words": [
+    450504015,
+    4177527939
+   ],
+   "kind": 1,
+   "made_at": 49704476,
+   "fetch_line": 18,
+   "what": "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38113888
+  },
+  {
+   "site": 50145324,
+   "reg": 6,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     47395999,
+     47396180
+    ]
+   ],
+   "words": [
+    2855928666,
+    707265516
+   ],
+   "kind": 1,
+   "made_at": 50145320,
+   "fetch_line": 5,
+   "what": "line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6",
+   "chain": "permit-queue-6",
+   "cave": 38113952
+  },
+  {
+   "site": 50226996,
+   "reg": 14,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     42971843,
+     42972040
+    ]
+   ],
+   "words": [
+    2971070843,
+    3406496751
+   ],
+   "kind": 1,
+   "made_at": 50226992,
+   "fetch_line": 25,
+   "what": "line 2 of the permit (nativeQueue): test 7 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 8 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 4 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38114016
+  },
+  {
+   "site": 51241660,
+   "reg": 9,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43499631,
+     43499436
+    ]
+   ],
+   "words": [
+    2870345855,
+    2853568811
+   ],
+   "kind": 1,
+   "made_at": 51241656,
+   "fetch_line": 3,
+   "what": "the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38114080
+  },
+  {
+   "site": 51455588,
+   "reg": 19,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     44160371,
+     44160578
+    ]
+   ],
+   "words": [
+    3544219077,
+    2332557582
+   ],
+   "kind": 1,
+   "made_at": 51455584,
+   "fetch_line": 23,
+   "what": "line 2 of the permit (nativeQueue): test 6 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 7 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38114144
+  },
+  {
+   "site": 51933060,
+   "reg": 8,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43005741,
+     45047257
+    ]
+   ],
+   "words": [
+    450569533,
+    1241907490
+   ],
+   "kind": 1,
+   "made_at": 51933056,
+   "fetch_line": 10,
+   "what": "line 4 of the permit (nativeQueue): test 2 of the chain permit-queue-4",
+   "chain": "permit-queue-4",
+   "cave": 38114208
+  },
+  {
+   "site": 51999268,
+   "reg": 11,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     48426306,
+     48426529
+    ]
+   ],
+   "words": [
+    4168444683,
+    3083337886
+   ],
+   "kind": 1,
+   "middle": 2,
+   "made_at": 51999268,
+   "fetch_line": 20,
+   "what": "line 2 of the permit (nativeQueue): test 4 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 5 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38114272
+  },
+  {
+   "site": 52055240,
+   "reg": 7,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     55707202,
+     55707013
+    ]
+   ],
+   "words": [
+    450768611,
+    450374606
+   ],
+   "kind": 1,
+   "made_at": 52055236,
+   "fetch_line": 11,
+   "what": "line 2 of the permit (nativeQueue): test 1 of the chain permit-queue-2",
+   "chain": "permit-queue-2",
+   "cave": 38114336
+  },
+  {
+   "site": 52250240,
+   "reg": 10,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     42857010,
+     42857231
+    ],
+    [
+     41239351,
+     41239556
+    ]
+   ],
+   "words": [
+    2470477420,
+    3943367295
+   ],
+   "kind": 1,
+   "made_at": 52250236,
+   "fetch_line": 12,
+   "what": "line 2 of the permit (nativeQueue): test 2 of the chain permit-queue-2; line 3 of the permit (nativeQueue): test 1 of the chain permit-queue-3; line 4 of the permit (nativeQueue): test 2 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38114400
+  },
+  {
+   "site": 52289324,
+   "reg": 27,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     41583094,
+     42643800
+    ],
+    [
+     42372533,
+     42372333
+    ]
+   ],
+   "words": [
+    4177526875,
+    3942973625
+   ],
+   "kind": 1,
+   "made_at": 52289320,
+   "fetch_line": 5,
+   "what": "line 1 of the permit (nativeQueue): test 1 of the chain permit-queue-1; the age of the authorisation (nativeAuthorizationValid): test 1 of the chain time-valid",
+   "chain": "permit-queue-1",
+   "cave": 38114496
+  },
+  {
+   "site": 52593332,
+   "reg": 19,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     48113400,
+     48113200
+    ],
+    [
+     45806084,
+     45805886
+    ],
+    [
+     44932866,
+     44932671
+    ]
+   ],
+   "words": [
+    705298653,
+    4177527891
+   ],
+   "kind": 1,
+   "made_at": 52593328,
+   "fetch_line": 19,
+   "what": "line 2 of the permit (nativeQueue): test 3 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 4 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize",
+   "chain": "permit-queue-2",
+   "cave": 38114592
+  },
+  {
+   "site": 52988952,
+   "reg": 23,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     52893933,
+     52894120
+    ]
+   ],
+   "words": [
+    4160807351,
+    2470477690
+   ],
+   "kind": 1,
+   "made_at": 52988948,
+   "fetch_line": 15,
+   "what": "line 1 of the permit (nativeQueue): test 2 of the chain permit-queue-1; line 2 of the permit (nativeQueue): test 3 of the chain permit-queue-2; line 3 of the permit (nativeQueue): test 2 of the chain permit-queue-3; line 4 of the permit (nativeQueue): test 3 of the chain permit-queue-4; line 5 of the permit (nativeQueue): test 2 of the chain permit-queue-5; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6",
+   "chain": "permit-queue-1",
+   "cave": 38114720
+  },
+  {
+   "site": 53000048,
+   "reg": 28,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     53616616,
+     53616410
+    ]
+   ],
+   "words": [
+    445109050,
+    3670019198
+   ],
+   "kind": 1,
+   "made_at": 53000044,
+   "fetch_line": 6,
+   "what": "line 1 of the permit (nativeQueue): test 3 of the chain permit-queue-1; line 3 of the permit (nativeQueue): test 3 of the chain permit-queue-3; line 5 of the permit (nativeQueue): test 3 of the chain permit-queue-5",
+   "chain": "permit-queue-1",
+   "cave": 38114784
+  },
+  {
+   "site": 53026044,
+   "reg": 4,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43165776,
+     43165567
+    ],
+    [
+     44214322,
+     44214129
+    ]
+   ],
+   "words": [
+    2470477142,
+    3390701731
+   ],
+   "kind": 1,
+   "made_at": 53026040,
+   "fetch_line": 26,
+   "what": "line 2 of the permit (nativeQueue): test 2 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 3 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize",
+   "chain": "permit-queue-2",
+   "cave": 38114848
+  },
+  {
+   "site": 53027476,
+   "reg": 3,
+   "reg2": null,
+   "absolute": true,
+   "pairs": [
+    [
+     46870182,
+     41551378
+    ]
+   ],
+   "words": [
+    1242432174,
+    1259733704
+   ],
+   "kind": 3,
+   "made_at": 53027472,
+   "fetch_line": 50,
+   "what": "line 2 of the permit (nativeQueue): test 1 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38114944
+  },
+  {
+   "site": 53660076,
+   "reg": 2,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43033888,
+     43033663
+    ]
+   ],
+   "words": [
+    445161575,
+    2597923659
+   ],
+   "kind": 1,
+   "made_at": 53660072,
+   "fetch_line": 6,
+   "what": "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38115008
+  },
+  {
+   "site": 54117848,
+   "reg": 7,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     57386608,
+     57386409
+    ]
+   ],
+   "words": [
+    2318926205,
+    708117487
+   ],
+   "kind": 1,
+   "made_at": 54117844,
+   "fetch_line": 33,
+   "what": "line 2 of the permit (nativeQueue): test 5 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 6 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6",
+   "chain": "permit-queue-2",
+   "cave": 38115072
+  },
+  {
+   "site": 54666480,
+   "reg": 7,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     41399142,
+     41398947
+    ]
+   ],
+   "words": [
+    170590998,
+    1898088471
+   ],
+   "kind": 1,
+   "made_at": 54666476,
+   "fetch_line": 25,
+   "what": "the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38115136
+  },
+  {
+   "site": 54958020,
+   "reg": 12,
+   "reg2": null,
+   "absolute": true,
+   "pairs": [
+    [
+     48134865,
+     48134688
+    ]
+   ],
+   "words": [
+    3508683209,
+    2853563783
+   ],
+   "kind": 3,
+   "made_at": 54958016,
+   "fetch_line": 54,
+   "what": "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38115200
+  },
+  {
+   "site": 55082184,
+   "reg": 29,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     50405532,
+     50405317
+    ]
+   ],
+   "words": [
+    1358994907,
+    2317418538
+   ],
+   "kind": 1,
+   "made_at": 55082180,
+   "fetch_line": 28,
+   "what": "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38115264
+  },
+  {
+   "site": 55467028,
+   "reg": 14,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     43875146,
+     43874951
+    ],
+    [
+     44980316,
+     44980117
+    ]
+   ],
+   "words": [
+    4167920238,
+    4163332494
+   ],
+   "kind": 1,
+   "middle": 1,
+   "made_at": 55467028,
+   "fetch_line": 14,
+   "what": "line 6 of the permit (nativeQueue): test 5 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize",
+   "chain": "permit-queue-6",
+   "cave": 38115328
+  },
+  {
+   "site": 56669340,
+   "reg": 23,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     48790809,
+     43041535
+    ]
+   ],
+   "words": [
+    3667903458,
+    3670019733
+   ],
+   "kind": 1,
+   "made_at": 56669336,
+   "fetch_line": 19,
+   "what": "line 6 of the permit (nativeQueue): test 4 of the chain permit-queue-6",
+   "chain": "permit-queue-6",
+   "cave": 38115424
+  },
+  {
+   "site": 56812296,
+   "reg": 27,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     52990132,
+     52989916
+    ]
+   ],
+   "words": [
+    1780613769,
+    2853766134
+   ],
+   "kind": 1,
+   "made_at": 56812292,
+   "fetch_line": 20,
+   "what": "line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4",
+   "chain": "permit-queue-4",
+   "cave": 38115488
+  },
+  {
+   "site": 58062736,
+   "reg": 29,
+   "reg2": null,
+   "absolute": false,
+   "pairs": [
+    [
+     46568470,
+     46568268
+    ]
+   ],
+   "words": [
+    4167264317,
+    1409286284
+   ],
+   "kind": 1,
+   "middle": 1,
+   "made_at": 58062736,
+   "fetch_line": 27,
+   "what": "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize",
+   "chain": "sig-authorize",
+   "cave": 38115552
+  }
+ ],
+ "chains": [
+  "- `permit-queue-1`: converged",
+  "- `permit-queue-2`: converged",
+  "- `permit-queue-3`: converged",
+  "- `permit-queue-4`: converged",
+  "- `permit-queue-5`: converged",
+  "- `permit-queue-6`: converged",
+  "- `sig-authorize`: converged",
+  "- `time-begin`: stopped at iteration 2: the same jump is come to a second time with the roles swapped (E+0x32282b4: 2d0a77c -> 2d0a5ae, the reverse of 2d0a5ae -> 2d0a77c): the test of a loop, whose accepted block returns to it; a stub there would also turn this passage",
+  "- `time-queue`: stopped at iteration 7: with the stub at E+0x24591a4 the run comes back to fetch 2508385, where it was before (the checks go round: one forced, the next is met again)",
+  "- `time-valid`: converged"
+ ],
+ "not_converged": [
+  "time-begin",
+  "time-queue"
+ ],
+ "caves_not_zero": []
+}
