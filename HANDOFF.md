@@ -46,7 +46,7 @@ Release `targets`:
 |---|---|
 | `base.apk`, `base_new.apk`, `base_newest.apk`, `base_194.apk` | the vendor's 1.9.1, 1.9.2, 1.9.3, 1.9.4 |
 | `kawaii-build-inputs.tar.gz` | EVERYTHING the application build needs as source (2152 files): `patch_nokey.py`, `patch_classes2.py`, `vendornames.py`, `check_apks.py`, `build_nokey.py`, `ai_ref.py`, `splice_stubs.py`, `dalvik_lint.py`, `gen_*.py`, `make_nokey.sh`, `java/` (sources, stubs, 118 JVM tests), `mini/` (`minihook.c`, its tests), `ai/kawaii-api-docs.json`, `tools/`. Current = the 1.9.4 state of 15 Dec. |
-| `kawaii-1.9.4-full-fix4.apk` (private, clear) / `.apk.enc` (public) | THE build for the user (15 Dec, the keep-alive build: fix3 declared its service outside `<application>`, which Android ignores without a word; fix4 is the same with that corrected and NOT yet confirmed on a phone when this was written): 208,676,997 bytes, sha256 `4adae621f3d76aa7175cf91aaea1c100d1a7e8162d4170bce98eac15d77ed6bd`. fix2 (confirmed working by the user) is next to it as `kawaii-1.9.4-full-fix2.apk` |
+| `kawaii-1.9.4-full-fix4.apk` (private, clear) / `.apk.enc` (public) | THE build the user runs (15 Dec: the keep-alive build; confirmed on the phone for the background with the screen on, the screen-off case was still being tested): 208,676,997 bytes, sha256 `4adae621f3d76aa7175cf91aaea1c100d1a7e8162d4170bce98eac15d77ed6bd`. fix2 (before the keep-alive), fix3 (its service outside `<application>`) and fix4 are there too |
 | `cap27395-replay-inputs.tar.gz.enc` (public only, 1.27 GB) | the memory capture of the genuine 1.9.4 run (pid 27395): what the pipeline replays |
 | `cap192-emu.tar.gz.enc` | the emulator (`engine-analysis/emu`) with the signer files, as the workflows fetch it |
 | `smali-1.9.3.tar.gz.enc`, `smali-1.9.4.tar.gz.enc` | the disassembled `classes4.dex` trees |
@@ -187,9 +187,10 @@ Actions; the truth is remade in the run for every native that is verified.
   Roblox end a game session after 30 s in the background again) -- absent, i.e. the game stays.
 - adb over wireless debugging lapses: pair again with `bash adbpair.sh CODE` (script in the notes tarball; the
   code comes from the phone's Developer options). Do not rely on it.
-- Installed when this was written: `kawaii-1.9.4-full-fix2.apk` (the user confirmed on 15 Dec: sign-in and
-  scripts work offline, the header is right). `apks/` holds fix3 for them to install. In `KawaiiDebug/_apks/`:
-  fix8 (1.9.3), the 1.9.4 capture build, the first 1.9.4 build, fix2.
+- Installed: `kawaii-1.9.4-full-fix4.apk` (the user confirmed on 15 Dec: the keep-alive's notification is there and
+  a game left 2-3 min in the background with the screen on is still running on return; with the screen off it was
+  still being tested). `apks/` holds fix4. In `KawaiiDebug/_apks/`: fix8 (1.9.3), the 1.9.4 capture build, the
+  first 1.9.4 build, fix2, fix3.
   `KawaiiDebug/capture-out/` (3.8 GB) is the raw capture: it can go once no new capture is needed.
 
 ## 9. What was added to the app on our side (all in the build inputs, `java/src/.../NoKey*.java`)
@@ -202,16 +203,28 @@ from fix2 on no "Upgrade to a paid plan" widget in the panel's header; from fix3
 granted, Android's battery-optimiser dialog, the notification permission, and on some makers a link to their
 autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
 
-## 10. Open items and ideas (none started)
+## 10. Open items and plans (asked for by the user, none started)
 
-- FIRST THING TO ASK THE USER: did fix4 install, is the notification "Kawaii is kept running" there, and does a game stay in the background (Home, 2 minutes, back: still
-  in the game, scripts still running)? None of the keep-alive could be checked here: no phone, no JVM. If the
-  installer rejects the APK, the hand-written manifest is the suspect (patch_manifest.py; androguard and apktool
-  both read it; Android took the permissions of fix3 but its service was outside `<application>`, so from fix4 on the
-  patcher, check_apks and the workflow check the placement too). `nokey.log` has `keep: the foreground service is
-  running` and the `ask:` lines. If the game is still left after 30 s, read `ExperienceSession` in classes2 again
-  (the Roblox of the vendor's next build may differ); if scripts stop only with the screen off, the engine pauses
-  more in the "call" mode than its code suggested (the graphics are paused for certain: the surface is gone).
+- NOT SETTLED: the keep-alive with the screen OFF (the user was testing it when this was written). Ask. If the game
+  is paused with the screen off (the surface is gone, so Roblox pauses the graphics at least), the plan is a
+  "Keep screen on while a game runs" switch and/or a dimmed window (below).
+- PLAN, the first thing to build when asked: the keep-alive as a switch in the panel's Settings -> Environment (next
+  to the vendor's "Anti-AFK", which is the in-game idle kick; ours is Android ending the session). ONE switch for
+  both parts (the service with the wake lock, and Roblox's 30 s timeout: `NoKey.backgroundPlay()`), on by default,
+  effective at once without a restart, saved like the other flags in `KawaiiDebug`; a status row under it ("Battery
+  optimisation: allowed / not allowed - tap to fix", the same for notifications); an entry in the settings search.
+  How the panel's settings are built: the panel is `y4` in 1.9.4 (`console_panel` of `gen_chat_console.find`), the
+  index of its search `w3`; its sections: Workspace, Appearance, Editor, Console, Environment, Security, Window, MCP.
+  P11-P15 of `patch_nokey.py` and `NoKeyEditor` show how our rows and their search entries are added.
+- PLANS, quality of life, most useful first (the user chose to leave them as plans):
+  1. switches for the file flags (`offline-auth`, `patch-engine`) with a "restart needed" note;
+  2. a Diagnostics page: the last ~200 lines of `nokey.log` and `minihook.log` in a console-style viewer, with Copy
+     and Clear;
+  3. auto-rejoin after a kick or a lost connection (a delay, a retry limit; the panel has "Rejoin game" as a quick
+     action): the most valuable and the trickiest, since Roblox does not announce a disconnect to scripts cleanly;
+  4. a Stop button on the keep-alive notification;
+  5. battery limits for the keep-alive ("pause below N % unless charging", "stop after N hours");
+  6. a dimmed app window while a game runs (`WindowManager` screenBrightness), for nights with the screen on.
 
 - The user's friend will set up a self-hosted runner (a laptop, label `kawaii-emu`, dispatch-only). When it is
   there: add the "12 % scheduling" change FIRST (it was discussed in the lost part of the session: ask the user
