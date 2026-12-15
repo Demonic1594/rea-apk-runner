@@ -78,3 +78,9 @@ Nothing that is not for everyone is in the repository, in its history, or in its
   REA's `src/android/JadxRelease.ts`.
 - If a run fails, read the failed step's log (`gh run view --log-failed`) before
   changing anything.
+
+## Where the work stands
+
+`HANDOFF.md` (root) is the handoff of 15 Dec 2026: what exists (the 1.9.4 build and its 29 stubs), where every file is
+(the releases of this repository and of the private one, the phone), the rules the user has set, and the path to a
+new vendor version. Read it before `engine-analysis/REPORT-vm-of-the-engine.md`.
