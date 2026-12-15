@@ -189,8 +189,8 @@ Actions; the truth is remade in the run for every native that is verified.
   code comes from the phone's Developer options). Do not rely on it.
 - Installed: `kawaii-1.9.4-full-fix4.apk` (the user confirmed on 15 Dec: the keep-alive's notification is there and
   a game left 2-3 min in the background with the screen on is still running on return; with the screen off it was
-  still being tested). `apks/` holds fix4. In `KawaiiDebug/_apks/`: fix8 (1.9.3), the 1.9.4 capture build, the
-  first 1.9.4 build, fix2, fix3.
+  not killed in 1-2 min with the screen off). `apks/` holds fix4. The older builds (fix8 of 1.9.3, the 1.9.4 capture
+  build, the first 1.9.4 build, fix2, fix3) are on the releases, not on the phone (KawaiiDebug was cleaned to 318 MB).
   `KawaiiDebug/capture-out/` (3.8 GB) is the raw capture: it can go once no new capture is needed.
 
 ## 9. What was added to the app on our side (all in the build inputs, `java/src/.../NoKey*.java`)
@@ -205,9 +205,23 @@ autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
 
 ## 10. Open items and plans (asked for by the user, none started)
 
-- NOT SETTLED: the keep-alive with the screen OFF (the user was testing it when this was written). Ask. If the game
-  is paused with the screen off (the surface is gone, so Roblox pauses the graphics at least), the plan is a
-  "Keep screen on while a game runs" switch and/or a dimmed window (below).
+- FOUND, and the first thing to work on when asked: the keep-alive keeps the PROCESS and the game SESSION, but
+  scripts do not RUN in the background. The log of 15 Dec (fix4, the user's phone, Android SDK 37) shows the engine
+  asking for the autoexec scripts each time the app went to the background and no script starting until the app was
+  back in the foreground: Roblox's engine does not step while its window is off screen (`Ldi/i0.F` on
+  surfaceDestroyed calls `nativeAppBridgeV2PauseGame()`); the 30 s timer patch only stops the session being ended.
+  So overnight farming does not work yet. The ways forward:
+  1. picture-in-picture, for "in the background with the screen on": the activity stays visible in a floating
+     window, the surface stays, the engine keeps stepping. Android 12+ (the phone is SDK 37):
+     `PictureInPictureUiParams.Builder().setAutoEnterEnabled(true)` on the game activity from
+     `NoKey.watchLifecycle`; the manifest needs `android:supportsPictureInPicture="true"` on
+     `com.roblox.client.ActivityNativeMain` (a new attribute string AND its resource id appended to the resource map
+     in `patch_manifest.py`: an attribute without its id is ignored by Android); gate it to a running game (by
+     reflection: `com.roblox.client.game.c` `i()` via `bh.z.h().f()`), the aspect ratio from the window bounds, a flag
+     to turn it off. NOT known how Roblox behaves in PiP: the first build is a test.
+  2. for the night, with the screen off nothing can keep the game stepping: keep the screen on while a game runs
+     (`FLAG_KEEP_SCREEN_ON`) with the window dimmed (`screenBrightness` near 0), as switches.
+  Auto-rejoin (below) matters only once scripts run unattended.
 - PLAN, the first thing to build when asked: the keep-alive as a switch in the panel's Settings -> Environment (next
   to the vendor's "Anti-AFK", which is the in-game idle kick; ours is Android ending the session). ONE switch for
   both parts (the service with the wake lock, and Roblox's 30 s timeout: `NoKey.backgroundPlay()`), on by default,
