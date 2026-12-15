@@ -22,7 +22,7 @@ GitHub account `Demonic1594` (`gh` is authenticated inside and-code; `GH_TOKEN` 
 
 | What | Where |
 |---|---|
-| Code, workflows, analysis tools (PUBLIC: nothing private may ever go here) | `Demonic1594/rea-apk-runner`, branch `main` (HEAD `c50db25` on 15 Dec). Read its `AGENTS.md` first: it explains the sealed files, the secrets and the rules. |
+| Code, workflows, analysis tools (PUBLIC: nothing private may ever go here) | `Demonic1594/rea-apk-runner`, branch `main`. Read its `AGENTS.md` first: it explains the sealed files, the secrets and the rules. |
 | Private copies: notes, transcripts, keys, clear files | `Demonic1594/rea-apk-runner-private` (PRIVATE). Releases: `backup-2026-12-11` (see below), `targets` (clear, unsealed files), `captures`, `kawaii-vm`, `vm-lab`, `vm-lab2`. |
 | Sealed vendor APKs, captures, build inputs (PUBLIC, encrypted) | `Demonic1594/rea-apk-runner`, release `targets`, `*.enc` only |
 | Actions secrets (set, never print) | `ASSET_KEY`, `KAWAII_ANDROID_ID`, `KEYSTORE_DEBUG`, `KEYSTORE_DEBUG2`, `KEYSTORE_DEBUG3`, `KEYSTORE_DEBUG4`, `KEYSTORE_STORE_PASS`, `KEYSTORE_ALIAS` |
