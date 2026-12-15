@@ -46,7 +46,7 @@ Release `targets`:
 |---|---|
 | `base.apk`, `base_new.apk`, `base_newest.apk`, `base_194.apk` | the vendor's 1.9.1, 1.9.2, 1.9.3, 1.9.4 |
 | `kawaii-build-inputs.tar.gz` | EVERYTHING the application build needs as source (2152 files): `patch_nokey.py`, `patch_classes2.py`, `vendornames.py`, `check_apks.py`, `build_nokey.py`, `ai_ref.py`, `splice_stubs.py`, `dalvik_lint.py`, `gen_*.py`, `make_nokey.sh`, `java/` (sources, stubs, 118 JVM tests), `mini/` (`minihook.c`, its tests), `ai/kawaii-api-docs.json`, `tools/`. Current = the 1.9.4 state of 15 Dec. |
-| `kawaii-1.9.4-full-fix3.apk` (private, clear) / `.apk.enc` (public) | THE build for the user (15 Dec, the keep-alive build: NOT yet confirmed on a phone when this was written): 208,676,997 bytes, sha256 `c0327efd1f6b21f782e3f309ca457c9470306f33debe20ebbff0cf5c98572d6c`. fix2 (confirmed working by the user) is next to it as `kawaii-1.9.4-full-fix2.apk` |
+| `kawaii-1.9.4-full-fix4.apk` (private, clear) / `.apk.enc` (public) | THE build for the user (15 Dec, the keep-alive build: fix3 declared its service outside `<application>`, which Android ignores without a word; fix4 is the same with that corrected and NOT yet confirmed on a phone when this was written): 208,676,997 bytes, sha256 `4adae621f3d76aa7175cf91aaea1c100d1a7e8162d4170bce98eac15d77ed6bd`. fix2 (confirmed working by the user) is next to it as `kawaii-1.9.4-full-fix2.apk` |
 | `cap27395-replay-inputs.tar.gz.enc` (public only, 1.27 GB) | the memory capture of the genuine 1.9.4 run (pid 27395): what the pipeline replays |
 | `cap192-emu.tar.gz.enc` | the emulator (`engine-analysis/emu`) with the signer files, as the workflows fetch it |
 | `smali-1.9.3.tar.gz.enc`, `smali-1.9.4.tar.gz.enc` | the disassembled `classes4.dex` trees |
@@ -120,7 +120,7 @@ seal it, `gh release upload targets … --clobber`, and keep a clear copy in the
 
 `patch_sets=signedin` is the variant in use: the application keeps the vendor's own authorisation and permit
 flow; with the two flag files present it signs in offline (`NoKey.signIn`) and scripts go through
-`NoKey.execute` with the stubs. Last build: run `49583357142` (15 Dec, the keep-alive build, fix3), all checks passed.
+`NoKey.execute` with the stubs. Last build: run `49594357890` (15 Dec, the keep-alive build, fix4), all checks passed.
 
 Facts to keep: the classes of `classes4.dex` are re-obfuscated by the vendor from build to build; the patch is
 written with the 1.9.2 names and `vendornames.py` maps them (`RENAMED`, `RENAMED_MEMBERS`, `UPSELL_WIDGET`).
@@ -204,10 +204,11 @@ autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
 
 ## 10. Open items and ideas (none started)
 
-- FIRST THING TO ASK THE USER: did fix3 install, and does a game stay in the background (Home, 2 minutes, back: still
+- FIRST THING TO ASK THE USER: did fix4 install, is the notification "Kawaii is kept running" there, and does a game stay in the background (Home, 2 minutes, back: still
   in the game, scripts still running)? None of the keep-alive could be checked here: no phone, no JVM. If the
   installer rejects the APK, the hand-written manifest is the suspect (patch_manifest.py; androguard and apktool
-  both read it, Android's own parser was never run on it). `nokey.log` has `keep: the foreground service is
+  both read it; Android took the permissions of fix3 but its service was outside `<application>`, so from fix4 on the
+  patcher, check_apks and the workflow check the placement too). `nokey.log` has `keep: the foreground service is
   running` and the `ask:` lines. If the game is still left after 30 s, read `ExperienceSession` in classes2 again
   (the Roblox of the vendor's next build may differ); if scripts stop only with the screen off, the engine pauses
   more in the "call" mode than its code suggested (the graphics are paused for certain: the surface is gone).
