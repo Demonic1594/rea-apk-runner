@@ -125,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        native: ${{ fromJSON(needs.plan.outputs.natives) }}
+        native: ${{ fromJSON(needs.plan.outputs.verify) }}      # every native a verify job checks, so that each finds this run's truth
     env:
       ASSET_KEY: ${{ secrets.ASSET_KEY }}
       ASSET: ${{ fromJSON(needs.plan.outputs.captures)[matrix.native].asset }}
