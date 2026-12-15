@@ -259,18 +259,19 @@ static void *waitForEngine(void *unused) {
 }
 
 /* =====================================================================================================================
-   Code patches of the engine, for the vendor build at hand (1.9.3). Only with the file KawaiiDebug/patch-engine,
+   Code patches of the engine, for the vendor build at hand (1.9.4). Only with the file KawaiiDebug/patch-engine,
    and each one only where its expected words are found (the protected segment is encrypted until the engine starts,
    so this is tried again and again). Found with the emulator: engine-analysis/REPORT-vm-of-the-engine.md, section 9.
    1. The expiry of the authorisation capability in nativeAuthorizationValid is one of them (the thirteenth): a
       one-word patch there (`ldr x10, [x9, x8]` -> `mov x10, xzr`) made every conditional jump of that kind take its
       first entry, and the engine's bootstrap refused to start.
-   2. The stubs (STUB_PATCHES below): thirteen sites, one branch each: at the instruction where the machine copies the stream address a
-      conditional jump chose, this branch's refused address is replaced by its accepted one: the lease's signature in
-      nativeAuthorize (three gates), the server's permit in nativeQueue (nine), the expiry of the capability. So the
-      licence passes
-      whatever the vendor's server says. (engine-analysis/patchkit-stubgen.py writes the same words for the emulator,
-      and section 9 of engine-analysis/REPORT-vm-of-the-engine.md says how each was found.)
+   2. The stubs (STUB_PATCHES below): 29 sites, 36 branches: at the instruction where the machine copies the stream
+      address a conditional jump chose, this branch's refused address is replaced by its accepted one: the server's
+      permit in nativeQueue (lines 1 to 6): 20 sites, 46 checks; the signature of the lease in nativeAuthorize: 13
+      sites, 13 checks; the expiry of the authorisation capability in nativeAuthorizationValid: 1 site, 1 check. So
+      the licence passes whatever the vendor's server says, and with no server at all. (Found with the emulator, one
+      check at a time: engine-analysis/pipeline.py, and section 9 of engine-analysis/REPORT-vm-of-the-engine.md; the
+      same words are written there for the emulator.)
       Not in the table: the other tests of the age of the authorisation (six were found and tried, in the two natives
       of a script). Each is a loop (the test, a block that runs once and jumps back to the test), and a stub there
       also turns the legitimate second passage: the block runs twice in a genuine run (measured:
@@ -298,19 +299,35 @@ struct StubPatch { unsigned long site, cave; uint32_t reg, refuse[3], accept[3],
    0xfc: the same with one displaced word, when the instruction after the choosing one is a branch: the site
    holds the branch to the stub alone (words[1] is only what must be there), and the stub goes back to it. */
 static const struct StubPatch STUB_PATCHES[] = {
-    {0x33ca940, 0x2459100, 2, {0x2ee5a79}, {0x2ee5b42}, 1, {0xaa4d8055, 0xd3407c1c}, "the lease's signature, gate 1 (nativeAuthorize)", 0xffu},
-    {0x31204fc, 0x2459140, 10, {0x31bd644}, {0x31bd57d}, 1, {0x8b0a0021, 0xab1301bf}, "the lease's signature, gate 2 (nativeAuthorize)", 0xffu},
-    {0x360fec0, 0x2459200, 4, {0x2802c33}, {0x2802b6c}, 1, {0xf800e364, 0x1a1403b8}, "the lease's signature, gate 3 (nativeAuthorize)", 0xffu},
-    {0x2ed742c, 0x2459180, 23, {0x28900bf}, {0x288fff6}, 1, {0xaa0f02f4, 0x9a8dd5b9}, "the server's permit, gate 1 (nativeQueue)", 0xffu},
-    {0x2619858, 0x24591c0, 5, {0x2c28fe7}, {0x2c28f29}, 1, {0xf800a365, 0x8b54677b}, "the server's permit, gate 2 (nativeQueue)", 0xffu},
-    {0x2f787b4, 0x2459240, 24, {0x2a84058}, {0x2a83f8e}, 1, {0xaa158306, 0x1a809402}, "the server's permit, gate 3 (nativeQueue)", 0xffu},
-    {0x324b064, 0x2459280, 29, {0x2ebbee7}, {0x2ebbe1d}, 1, {0x1ad924b9, 0x5ac00a67}, "the server's permit: its session line (nativeQueue)", 0xffu},
-    {0x332565c, 0x24592c0, 24, {0x2a50869}, {0x2b9e8cc}, 1, {0x9a130375, 0xf90004d8}, "the server's permit: the echo of the challenge (nativeQueue)", 0xffu},
-    {0x34891a8, 0x2459300, 0, {0x29ce1e5}, {0x29ce2a8}, 1, {0x1a9bb177, 0xea2c0182}, "the server's permit: its third line (nativeQueue)", 0xffu},
-    {0x3104d04, 0x2459340, 21, {0x272edd1}, {0x272ee8e}, 1, {0xf8387af5, 0xaa1d03e4}, "the server's permit: its expiry (nativeQueue)", 0xffu},
-    {0x34349c4, 0x2459380, 30, {0x2e1cae8}, {0x2e1cba4}, 1, {0x1ac22553, 0x112a655a}, "the server's permit: the echo of the challenge, tested again (nativeQueue)", 0xffu},
-    {0x304bf28, 0x24593c0, 10, {0x32aa046}, {0x32aa116}, 1, {0x2a1e03ed, 0xea2600b8}, "the server's permit: the expiry, tested again (nativeQueue)", 0xffu},
-    {0x316c838, 0x2459400, 21, {0x32c604e}, {0x32c5f83}, 1, {0x1a8d25a1, 0x8a16000d}, "the expiry of the authorisation capability (nativeAuthorizationValid, and the first test of it in nativeQueue)", 0xffu},
+    {0x2463310, 0x2459100, 8, {0x2ae7f81}, {0x2ae8030}, 1, {0x9adb2285, 0xaa03f10d}, "line 5 of the permit (nativeQueue): test 1 of the chain permit-queue-5", 0xffu},
+    {0x24ecb6c, 0x2459140, 14, {0x29e1c5b}, {0x29e1b94}, 1, {0xaa0b03e2, 0xaa2902f6}, "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize", 0xffu},
+    {0x25dc7c0, 0x2459180, 14, {0x2bc7e8b, 0x2de8e28}, {0x2bc7dc6, 0x2de8d5d}, 2, {0x1adc23ad, 0x4b0d03ed}, "line 6 of the permit (nativeQueue): test 6 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize", 0xffu},
+    {0x2ecb494, 0x24591e0, 9, {0x30f903c}, {0x24a0c88}, 1, {0x1ac52c42, 0x11302445}, "the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize", 0xffu},
+    {0x2efd6a0, 0x2459220, 11, {0x3003eff}, {0x3003fc2}, 1, {0xab0d01ff, 0xaa4e8560}, "line 2 of the permit (nativeQueue): test 8 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 5 of the chain permit-queue-6", 0xffu},
+    {0x2f66e20, 0x2459260, 3, {0x289324c}, {0x2893325}, 1, {0x1ada254f, 0xf9000483}, "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize", 0xffu},
+    {0x2fd282c, 0x24592a0, 6, {0x2d3349f}, {0x2d33554}, 1, {0xaa3a035a, 0x2a2803ec}, "line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6", 0xffu},
+    {0x2fe6734, 0x24592e0, 14, {0x28fb2c3}, {0x28fb388}, 1, {0xb116f17b, 0xcb0b03ef}, "line 2 of the permit (nativeQueue): test 7 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 8 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 4 of the chain permit-queue-6", 0xffu},
+    {0x30de2bc, 0x2459320, 9, {0x297c06f}, {0x297bfac}, 1, {0xab16007f, 0xaa16012b}, "the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize", 0xffu},
+    {0x3112664, 0x2459360, 19, {0x2a1d573}, {0x2a1d642}, 1, {0xd3407dc5, 0x8b08010e}, "line 2 of the permit (nativeQueue): test 6 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 7 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6", 0xffu},
+    {0x3186f84, 0x24593a0, 8, {0x290372d}, {0x2af5dd9}, 1, {0x1adb253d, 0x4a060122}, "line 4 of the permit (nativeQueue): test 2 of the chain permit-queue-4", 0xffu},
+    {0x3197224, 0x24593e0, 11, {0x2e2ed42}, {0x2e2ee21}, 1, {0xf8756b0b, 0xb7c8009e}, "line 2 of the permit (nativeQueue): test 4 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 5 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6", 0xfcu},
+    {0x31a4cc8, 0x2459420, 7, {0x3520642}, {0x3520585}, 1, {0x1ade2ee3, 0x1ad82bce}, "line 2 of the permit (nativeQueue): test 1 of the chain permit-queue-2", 0xffu},
+    {0x31d4680, 0x2459460, 10, {0x28df232, 0x2754337}, {0x28df30f, 0x2754404}, 2, {0x93407e6c, 0xeb0b027f}, "line 2 of the permit (nativeQueue): test 2 of the chain permit-queue-2; line 3 of the permit (nativeQueue): test 1 of the chain permit-queue-3; line 4 of the permit (nativeQueue): test 2 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6", 0xffu},
+    {0x31ddf2c, 0x24594c0, 27, {0x27a81f6, 0x2868db5}, {0x28ab158, 0x2868ced}, 2, {0xf900005b, 0xeb0500b9}, "line 1 of the permit (nativeQueue): test 1 of the chain permit-queue-1; the age of the authorisation (nativeAuthorizationValid): test 1 of the chain time-valid", 0xffu},
+    {0x32282b4, 0x2459520, 19, {0x2de26f8, 0x2baf204, 0x2ad9f02}, {0x2de2630, 0x2baf13e, 0x2ad9e3f}, 3, {0x2a0a00dd, 0xf9000453}, "line 2 of the permit (nativeQueue): test 3 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 4 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize", 0xffu},
+    {0x3288c18, 0x24595a0, 23, {0x32718ed}, {0x32719a8}, 1, {0xf800e1b7, 0x93407f7a}, "line 1 of the permit (nativeQueue): test 2 of the chain permit-queue-1; line 2 of the permit (nativeQueue): test 3 of the chain permit-queue-2; line 3 of the permit (nativeQueue): test 2 of the chain permit-queue-3; line 4 of the permit (nativeQueue): test 3 of the chain permit-queue-4; line 5 of the permit (nativeQueue): test 2 of the chain permit-queue-5; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6", 0xffu},
+    {0x328b770, 0x24595e0, 28, {0x3321fe8}, {0x3321f1a}, 1, {0x1a87d33a, 0xdac00c7e}, "line 1 of the permit (nativeQueue): test 3 of the chain permit-queue-1; line 3 of the permit (nativeQueue): test 3 of the chain permit-queue-3; line 5 of the permit (nativeQueue): test 3 of the chain permit-queue-5", 0xffu},
+    {0x3291cfc, 0x2459620, 4, {0x292a850, 0x2a2a832}, {0x292a77f, 0x2a2a771}, 2, {0x93407d56, 0xca1a00a3}, "line 2 of the permit (nativeQueue): test 2 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 3 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 3 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 3 of the chain sig-authorize", 0xffu},
+    {0x3292294, 0x2459680, 3, {0x2cb2ea6}, {0x27a0612}, 1, {0x4a0e02ae, 0x4b1602c8}, "line 2 of the permit (nativeQueue): test 1 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 1 of the chain permit-queue-6", 0xfeu},
+    {0x332c9ac, 0x24596c0, 2, {0x290a520}, {0x290a43f}, 1, {0x1a88a067, 0x9ad92b4b}, "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize", 0xffu},
+    {0x339c5d8, 0x2459700, 7, {0x36ba670}, {0x36ba5a9}, 1, {0x8a38017d, 0x2a3503ef}, "line 2 of the permit (nativeQueue): test 5 of the chain permit-queue-2; line 4 of the permit (nativeQueue): test 6 of the chain permit-queue-4; line 6 of the permit (nativeQueue): test 2 of the chain permit-queue-6", 0xffu},
+    {0x34224f0, 0x2459740, 7, {0x277b366}, {0x277b2a3}, 1, {0x0a2b0316, 0x71228817}, "the signature of the lease (nativeAuthorize): test 2 of the chain sig-authorize", 0xffu},
+    {0x34697c4, 0x2459780, 12, {0x2de7ad1}, {0x2de7a20}, 1, {0xd12241c9, 0xaa15ed87}, "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize", 0xfeu},
+    {0x3487cc8, 0x24597c0, 29, {0x301209c}, {0x3011fc5}, 1, {0x51009ddb, 0x8a21002a}, "the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize", 0xffu},
+    {0x34e5c14, 0x2459800, 14, {0x29d7b4a, 0x2ae585c}, {0x29d7a87, 0x2ae5795}, 2, {0xf86d6a6e, 0xf827698e}, "line 6 of the permit (nativeQueue): test 5 of the chain permit-queue-6; the signature of the lease (nativeAuthorize): test 1 of the chain sig-authorize", 0xfdu},
+    {0x360b49c, 0x2459860, 23, {0x2e87d19}, {0x290c2ff}, 1, {0xda9fc3e2, 0xdac00e95}, "line 6 of the permit (nativeQueue): test 4 of the chain permit-queue-6", 0xffu},
+    {0x362e308, 0x24598a0, 27, {0x32890b4}, {0x3288fdc}, 1, {0x6a220289, 0xaa1903f6}, "line 4 of the permit (nativeQueue): test 1 of the chain permit-queue-4", 0xffu},
+    {0x375f790, 0x24598e0, 29, {0x2c69416}, {0x2c6934c}, 1, {0xf863683d, 0x5400008c}, "the signature of the lease (nativeAuthorize): test 4 of the chain sig-authorize", 0xfdu},
 };
 static unsigned gStubDone = 0;
 static int gPatchLeft = (int) (sizeof STUB_PATCHES / sizeof STUB_PATCHES[0]);
