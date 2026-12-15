@@ -212,6 +212,7 @@ jobs:
               rm -rf out/mt && mkdir -p out/mt
               "$J/java" -jar "$TOOLS/apktool.jar" d --only-manifest -f -o out/mt "/storage/emulated/0/apks/$n" > "out/apktool-manifest-$set.log" 2>&1 || { tail -n 20 "out/apktool-manifest-$set.log"; exit 1; }
               grep -q "su.paramore.kawaiilua.ui.NoKeyKeep" out/mt/AndroidManifest.xml || { echo "apktool does not see the service NoKeyKeep in the manifest"; tail -n 20 "out/apktool-manifest-$set.log"; exit 1; }
+              awk '/<\/application>/{exit} /<service[^>]*NoKeyKeep/{found=1} END{exit !found}' out/mt/AndroidManifest.xml || { echo "apktool sees the service NoKeyKeep outside <application>"; exit 1; }
               grep -o '<service[^>]*NoKeyKeep[^>]*/*>' out/mt/AndroidManifest.xml | head -n 1
               grep -o '<uses-permission[^>]*\(REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\|FOREGROUND_SERVICE_SPECIAL_USE\)[^>]*/>' out/mt/AndroidManifest.xml
             done
