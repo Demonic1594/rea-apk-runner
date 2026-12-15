@@ -207,6 +207,14 @@ jobs:
             echo "######## 7. [$set] independent verification of the APKs"
             "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
             tail -n 3 "out/check_apks-$set.log"
+            echo "######## 8. [$set] the manifest as apktool reads it (a reader of its own; Android's own is the one that counts on the phone)"
+            for n in $names; do
+              rm -rf out/mt && mkdir -p out/mt
+              "$J/java" -jar "$TOOLS/apktool.jar" d --only-manifest -f -o out/mt "/storage/emulated/0/apks/$n" > "out/apktool-manifest-$set.log" 2>&1 || { tail -n 20 "out/apktool-manifest-$set.log"; exit 1; }
+              grep -q "su.paramore.kawaiilua.ui.NoKeyKeep" out/mt/AndroidManifest.xml || { echo "apktool does not see the service NoKeyKeep in the manifest"; tail -n 20 "out/apktool-manifest-$set.log"; exit 1; }
+              grep -o '<service[^>]*NoKeyKeep[^>]*/*>' out/mt/AndroidManifest.xml | head -n 1
+              grep -o '<uses-permission[^>]*\(REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\|FOREGROUND_SERVICE_SPECIAL_USE\)[^>]*/>' out/mt/AndroidManifest.xml
+            done
           done
           sha256sum /storage/emulated/0/apks/kawaii-*.apk
 
