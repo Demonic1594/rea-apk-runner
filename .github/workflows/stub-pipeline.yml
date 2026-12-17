@@ -25,10 +25,11 @@
 #
 # The emulator is engine-analysis/emu of this commit (a change of it is a change of the pipeline's commit, never a stale
 # sealed copy); only its two signer files come from the sealed asset cap192-emu.tar.gz. Its own check and pipeline.py's own
-# check run in every chain job before anything long.
+# check run first in every chain job, while it waits for the truth of its native.
 #
 # The chains that ran out of iterations, or were cut off by the limit of their job, go on in a follow-up run by themselves
-# (input continue): with those chains alone and resume = the former runs and that one.
+# (input continue): with those chains alone and resume = the former runs and that one. A run with resume takes the truth of
+# the newest former run that has it, instead of waiting for a new one.
 name: stub-pipeline
 
 on:
@@ -57,7 +58,7 @@ on:
         default: ''
       max_iterations:
         description: 'the most stubs one chain looks for in this run (a chain that runs out goes on by itself: input continue)'
-        default: '6'
+        default: '12'
       resume:
         description: 'former run(s) of this version, comma separated, oldest first: their chain-<chain> artifacts start the chains asked here from the stubs found there (a chain that ran out of iterations goes on; the newest run that has the chain wins), and their chains not asked here are merged with this run''s. Empty: none'
         default: ''
@@ -231,7 +232,33 @@ jobs:
           print("asset=" + cap["asset"])
           print("pid=" + cap["pid"])
           PY
+      - name: The emulator of this commit, and its own checks
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+          python3 engine-analysis/emu/selftest.py                 # the emulator on a toy engine
+          python3 engine-analysis/pipeline-test.py                # the pipeline against a toy emulator: before anything long
+      - name: The truth of that native from a former run
+        id: former
+        if: inputs.resume != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+          NATIVE_: ${{ steps.which.outputs.native }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/dl-truth
+          for r in $(echo "$RESUME" | tr ',' ' ' | tac); do      # the newest former run first
+            rm -rf work/dl-truth-run && mkdir -p work/dl-truth-run
+            if gh run download "$r" -R "$GITHUB_REPOSITORY" -n "truth-$NATIVE_" -D work/dl-truth-run 2>/dev/null; then
+              mv work/dl-truth-run/* work/dl-truth/
+              echo "found=$r" >> "$GITHUB_OUTPUT"
+              echo "the truth of $NATIVE_ is taken from run $r (its truth is not waited for)"
+              break
+            fi
+          done
       - name: Wait for the truth of that native
+        if: steps.former.outputs.found == ''
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_: ${{ steps.which.outputs.native }}
@@ -262,17 +289,13 @@ jobs:
           assets work/dl "$ASSET" cap192-emu.tar.gz "$APK"
           tar xzf "work/dl/$ASSET" -C work
           tar xzf work/dl/cap192-emu.tar.gz -C work/cap192
+          rm -rf work/cap192/emu
+          cp -R engine-analysis/emu work/cap192/emu            # the emulator of this commit; the two signer files next to it stay those of the asset
           mkdir -p "work/cap192/$PID/dumps"
           ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
-      - name: The emulator of this commit, and its own check
-        run: |
-          set -euo pipefail
-          rm -rf work/cap192/emu
-          cp -R engine-analysis/emu work/cap192/emu            # the two signer files next to it stay those of the asset
-          python3 engine-analysis/emu/selftest.py
-          python3 engine-analysis/pipeline-test.py             # the pipeline against a toy emulator, before anything long
       - name: The truth of that native (the artifact of the truth job)
+        if: steps.former.outputs.found == ''
         uses: actions/download-artifact@v4
         with:
           name: truth-${{ steps.which.outputs.native }}

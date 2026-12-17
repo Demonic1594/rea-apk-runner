@@ -594,20 +594,19 @@ class Emu:
             if not alive:
                 return jobs
             for j in alive:
-                rc = j["proc"].poll()
-                if rc is not None:
-                    j["rc"] = rc
+                try:
+                    j["rc"] = j["proc"].wait(timeout=1)           # returns at once when the run has ended
+                except subprocess.TimeoutExpired:
+                    pass
+                if j["rc"] is not None:
                     continue
                 if time.time() - j["t0"] > self.o.run_timeout:
                     j["rc"] = "killed: the run went past its time"
                 elif j["limit"] and j["log"] and os.path.exists(j["log"]) and os.path.getsize(j["log"]) > j["limit"]:
                     j["rc"] = "killed: it fetched more of the stream than the genuine run does: it goes round in circles"
-                if j["rc"] is None:
-                    continue
-                os.killpg(j["proc"].pid, signal.SIGKILL)          # the emulator and anything it started
-                j["proc"].wait()
-            if any(j["rc"] is None for j in jobs):
-                time.sleep(5)
+                if j["rc"] is not None:
+                    os.killpg(j["proc"].pid, signal.SIGKILL)      # the emulator and anything it started
+                    j["proc"].wait()
 
     def finish(self, job):
         """what the emulator said of the end of a job's run: stopped, x0, blocks, the strings the engine made, its window"""
@@ -1092,7 +1091,7 @@ def main():
     a.add_argument("--chain", required=True)
     a.add_argument("--truth", required=True, help="the directory of the truth of the chain's native")
     a.add_argument("--out", required=True)
-    a.add_argument("--max-iterations", type=int, default=8)
+    a.add_argument("--max-iterations", type=int, default=12)
     a.add_argument("--window", type=int, default=600000, help="instructions recorded around the jump")
     a.add_argument("--look-back", type=int, default=1500, help="fetches of the stream before the jump that the window starts at")
     a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)

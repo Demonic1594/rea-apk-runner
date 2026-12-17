@@ -173,10 +173,15 @@ instruction, so the work is in how many replays a chain makes and in what each d
   window of the next jump when it lies within a window of the last one (a genuine run beside it records the same
   window): a pair of replays instead of three. Otherwise the windows are made at the jump, as before.
 - The emulator is `engine-analysis/emu` of the commit (the sealed `cap192-emu.tar.gz` gives the pipeline only its two
-  signer files). `emu/selftest.py` and `pipeline-test.py` run in every chain job before anything long.
+  signer files). `emu/selftest.py` and `pipeline-test.py` run first in every chain job, while it waits for the truth
+  of its native. With a light field log the emulator process has one block hook less (the emulator's own counts the blocks).
 - Input `continue` (default 2): the chains that ran out of iterations, or were cut off by the limit of their job, go on
   in a follow-up run by themselves. The merge job lists every chain's status in the run's summary, and marks the chains
-  that did not converge.
+  that did not converge. A run with `resume` takes the truth of the newest former run that has one.
+- `max_iterations` defaults to 12 (it was 6): an iteration is about five times cheaper than on 14 Dec, when six kept a
+  chain inside the limit of its job.
+- The pipeline's watcher returns the moment a replay ends. (Its first version polled every five seconds: every replay
+  sat finished for up to five s, and `pipeline-test.py` took 160 s where it takes 16 on the phone now.)
 
 What that gave on 17 Dec (run `50137691586`: 1.9.4, the four chains of run `49230431191` that had converged,
 `continue` 0): the same stubs, chain for chain, and the same table (5 stubs, 6 branches); the whole run 21 min (run 2:

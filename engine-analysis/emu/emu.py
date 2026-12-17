@@ -223,6 +223,7 @@ class Emu:
         self.trace = None
         self.trace_on = False
         self.icount = 0
+        self.nblocks = 0                                  # the blocks run so far (the count ctx.py reports)
         self.blocklog = []
         self.heap = HEAP
         self.jheap = JHEAP
@@ -455,6 +456,7 @@ class Emu:
         self.newstrings = []
         self.lines = []
         self.icount = 0
+        self.nblocks = 0
         self.cb = []
         self.chain = []
         self.stopped = None
@@ -495,6 +497,7 @@ class Emu:
 
     def on_block(self, uc, address, size, ud):
         self.icount += size // 4
+        self.nblocks += 1
         self.lastblocks.append(address)
         if len(self.lastblocks) > 60:
             self.lastblocks.pop(0)

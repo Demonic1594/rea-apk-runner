@@ -349,7 +349,11 @@ def main():
             state["reads"].append((p - base, address - sp, size, val))
             log("ctx: read above sp: E+0x%07x  %-44s  [sp%+#7x] %d byte(s) = 0x%x" % (p - base, text(p), address - sp, size, val))
 
-    e.uc.hook_add(UC_HOOK_BLOCK, on_block)
+    # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
+    # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
+    # emulator's own block hook then counts the blocks.
+    if o.trace or o.tail or o.stop_after or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
+        e.uc.hook_add(UC_HOOK_BLOCK, on_block)
     fetchlog = None
     if o.fetchlog:
         import fetchlog as fetchlogmod
@@ -533,7 +537,7 @@ def main():
             e.stopped = "timed out after 4 h at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
         else:
             e.stopped = "stopped at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
-    log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, state["n"], time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
+    log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, e.nblocks, time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if o.taint:
         taint_file.write(tracker.trailer())
         taint_file.close()
@@ -545,7 +549,8 @@ def main():
         slice_file.write(tracker.slice_head + "".join(tracker.slice_cur))
         slice_file.close()
     result["stopped"] = e.stopped
-    result["blocks"] = state["n"]
+    result["blocks"] = e.nblocks
+    result["instructions"] = e.icount
     result["message"] = None
     try:
         heap = e.rd(emu.HEAP, 0x4000)
