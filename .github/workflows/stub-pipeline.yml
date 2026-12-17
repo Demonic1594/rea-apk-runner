@@ -17,6 +17,18 @@
 #
 # The output is the artifact stubs-<version> (report.md, stubs.json, stubs.spec, minihook-lines.c,
 # stubgen-lines.py). The capture itself is never published: the truth is sealed, and the logs hold no secret.
+#
+# What a run costs, and what is done about it. Every replay is the whole native from its first instruction, so a chain is
+# kept to as few replays as possible: the stream is logged light (the number, the handler and the address of a fetch: all
+# pipeline.py reads), a window opens where it is (the run is stopped at its fetch and taken up with the recording's hooks),
+# the runs of an iteration go side by side, and the windows of the next jump are usually recorded on the way.
+#
+# The emulator is engine-analysis/emu of this commit (a change of it is a change of the pipeline's commit, never a stale
+# sealed copy); only its two signer files come from the sealed asset cap192-emu.tar.gz. Its own check and pipeline.py's own
+# check run in every chain job before anything long.
+#
+# The chains that ran out of iterations, or were cut off by the limit of their job, go on in a follow-up run by themselves
+# (input continue): with those chains alone and resume = the former runs and that one.
 name: stub-pipeline
 
 on:
@@ -44,7 +56,7 @@ on:
         description: 'the android id presented to the engine on the phone (empty: the secret KAWAII_ANDROID_ID)'
         default: ''
       max_iterations:
-        description: 'the most stubs one chain looks for (six keep a chain of deep jumps inside the limit of its job)'
+        description: 'the most stubs one chain looks for in this run (a chain that runs out goes on by itself: input continue)'
         default: '6'
       resume:
         description: 'former run(s) of this version, comma separated, oldest first: their chain-<chain> artifacts start the chains asked here from the stubs found there (a chain that ran out of iterations goes on; the newest run that has the chain wins), and their chains not asked here are merged with this run''s. Empty: none'
@@ -52,6 +64,10 @@ on:
       verify:
         description: 'the natives whose genuine runs are verified with the merged table, comma separated (default: the natives of the chains asked and, with resume, of the chains it brings)'
         default: ''
+      continue:
+        description: 'how many follow-up runs this run may start by itself: the chains that ran out of iterations, or were cut off by the limit of their job, go on in one (resume = the former runs and this one; this number one less). 0: none'
+        default: 2
+        type: number
 
 permissions:
   contents: read
@@ -153,6 +169,12 @@ jobs:
           ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
           python3 -c "import unicorn, capstone; print('unicorn', unicorn.__version__, 'capstone', capstone.__version__)"
+      - name: The emulator of this commit, and its own check
+        run: |
+          set -euo pipefail
+          rm -rf work/cap192/emu
+          cp -R engine-analysis/emu work/cap192/emu            # the two signer files next to it stay those of the asset
+          python3 engine-analysis/emu/selftest.py
       - name: The genuine run
         env:
           CALL: ${{ inputs.call }}
@@ -243,6 +265,13 @@ jobs:
           mkdir -p "work/cap192/$PID/dumps"
           ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+      - name: The emulator of this commit, and its own check
+        run: |
+          set -euo pipefail
+          rm -rf work/cap192/emu
+          cp -R engine-analysis/emu work/cap192/emu            # the two signer files next to it stay those of the asset
+          python3 engine-analysis/emu/selftest.py
+          python3 engine-analysis/pipeline-test.py             # the pipeline against a toy emulator, before anything long
       - name: The truth of that native (the artifact of the truth job)
         uses: actions/download-artifact@v4
         with:
@@ -349,6 +378,24 @@ jobs:
           python3 -m pip install --quiet capstone==5.0.9
           mkdir -p work/stubs
           python3 engine-analysis/pipeline.py merge --chains work/chains --out work/stubs --version "$VERSION" | tee work/stubs/report.log || echo "no chain left its files: nothing to merge" | tee work/stubs/report.log
+          # how each chain ended: in the log as an annotation (a chain that stopped by an error is an error; one that did not converge a warning), in the summary as a table
+          python3 - <<'PY'
+          import glob, json, os
+          chains = []
+          for p in sorted(glob.glob("work/chains/**/chain.json", recursive=True)):
+              with open(p) as f:
+                  chains.append(json.load(f))
+          for c in chains:
+              if c["status"].startswith("stopped by an error"):
+                  print("::error::chain %s: %s" % (c["chain"], c["status"]))
+              elif c["status"] != "converged":
+                  print("::warning::chain %s: %s (%d stub(s) found so far)" % (c["chain"], c["status"], len(c["stubs"])))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write("### the chains\n\n| chain | status | stubs | iterations |\n|---|---|---|---|\n")
+              for c in chains:
+                  s.write("| `%s` | %s | %d | %d |\n" % (c["chain"], c["status"].replace("|", "\\|"), len(c["stubs"]), len(c["steps"])))
+              s.write("\n")
+          PY
           {
             echo "### the stubs of $VERSION"
             echo
@@ -401,6 +448,12 @@ jobs:
           mkdir -p "work/cap192/$PID/dumps"
           ln -sfn "$PWD/work/cap192/$PID/engine" "work/cap192/$PID/dumps/dump-b4"
           python3 -m pip install --quiet unicorn==2.1.4 capstone==5.0.9
+      - name: The emulator of this commit, and its own check
+        run: |
+          set -euo pipefail
+          rm -rf work/cap192/emu
+          cp -R engine-analysis/emu work/cap192/emu            # the two signer files next to it stay those of the asset
+          python3 engine-analysis/emu/selftest.py
       - name: The truth of that native (this run's, or a former run's when that native's truth was not made here)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -448,3 +501,63 @@ jobs:
           name: verify-${{ matrix.native }}
           path: work/verify-*/
           if-no-files-found: ignore
+
+  # The chains that ran out of iterations, or were cut off by the limit of their job, go on by themselves (at most
+  # `continue` times): a follow-up run is started with those chains alone and `resume` = the former runs and this one.
+  # A chain that stopped for a reason does not, nor one of a run cancelled by hand.
+  again:
+    needs: [plan, chain, merge, verify]
+    if: always() && inputs.continue > 0
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write         # to start the follow-up run
+    steps:
+      - uses: actions/checkout@v5
+      - name: The chains of this run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chain-*
+          path: work/chains
+          merge-multiple: false
+          if-no-files-found: ignore
+      - name: Those that go on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/again
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > work/again/jobs.json
+          python3 engine-analysis/pipeline.py again --chains work/chains --jobs work/again/jobs.json --limit-minutes 330 > work/again/chains.json
+          {
+            echo "### the chains that go on in a follow-up run"
+            echo
+            echo '```'
+            cat work/again/chains.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: A follow-up run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CAPTURES: ${{ inputs.captures }}
+          CALL: ${{ inputs.call }}
+          BOOT: ${{ inputs.boot_epoch }}
+          UID_: ${{ inputs.uid }}
+          ANDROID_ID: ${{ inputs.android_id }}
+          MAX_ITER: ${{ inputs.max_iterations }}
+          RESUME_IN: ${{ inputs.resume }}
+          VERIFY: ${{ inputs.verify }}
+          CONTINUE: ${{ inputs.continue }}
+        run: |
+          set -euo pipefail
+          chains=$(python3 -c 'import json; print(",".join(json.load(open("work/again/chains.json"))))')
+          if [ -z "$chains" ]; then echo "no chain goes on"; exit 0; fi
+          resume="$RESUME_IN"
+          [ -z "$resume" ] || resume="$resume,"
+          resume="$resume$GITHUB_RUN_ID"
+          echo "the chains that go on: $chains (resume: $resume; after that run, $((CONTINUE - 1)) more can follow)"
+          gh workflow run stub-pipeline.yml -R "$GITHUB_REPOSITORY" \
+            -f version="$VERSION" -f chains="$chains" -f captures="$CAPTURES" -f call="$CALL" -f boot_epoch="$BOOT" -f uid="$UID_" \
+            -f android_id="$ANDROID_ID" -f max_iterations="$MAX_ITER" -f resume="$resume" -f verify="$VERIFY" \
+            -f continue="$((CONTINUE - 1))"

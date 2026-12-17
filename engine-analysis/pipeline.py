@@ -22,9 +22,22 @@ data, not a decision. The chains:
     time-begin         every clock 200 seconds ahead                       nativeBeginExecution
     time-queue         every clock 200 seconds ahead                       nativeQueue
 
+What a run costs, and what is done about it. Every replay of a native is the whole native from its first instruction (the
+emulator cannot be stopped and taken up again in the middle of a run), so the work of a chain is in how many replays it
+makes and what each does per instruction:
+
+  - the stream is logged light (--fetch-light: the number, the handler and the address of a fetch; all this file reads);
+    the full log reads 36 registers for each fetch and works its key back;
+  - a window (--live-at) opens where it is: the run is stopped at its fetch and taken up with the recording's hooks,
+    so the instructions before it are not called back per instruction and per memory access;
+  - the runs of an iteration go side by side (the experiment beside the genuine stream with the same stubs), and when
+    the stub of the iteration before moved the run on, these two record the windows of the new jump on the way: a pair
+    of replays instead of three.
+
 What a new vendor version still needs by hand: a capture of its genuine runs on the phone (the flag
 KawaiiDebug/capture), its profile in emu.py and its natives below in NATIVES, and its names in vendornames.py.
-Everything after that is this file, run by .github/workflows/stub-pipeline.yml.
+Everything after that is this file, run by .github/workflows/stub-pipeline.yml. The emulator is the one of this
+repository (engine-analysis/emu): engine-analysis/emu/selftest.py is its own check, on the machine that will run.
 """
 import argparse
 import glob
@@ -556,39 +569,51 @@ class Emu:
         if tamper:
             cmd += ["--tamper", tamper]
         if fetchlog:
-            cmd += ["--fetchlog", fetchlog]
+            cmd += ["--fetchlog", fetchlog, "--fetch-light"]      # the number, the handler and the address of a fetch: all a chain reads
         if fetch_first:
             cmd += ["--fetch-first", str(fetch_first)]
         if live:
             cmd += ["--live", live, "--live-at", live_at]
         return cmd
 
-    def run(self, native, tag, **kw):
-        """one replay. Returns what the emulator said of the end: stopped, x0, blocks, the strings the engine made."""
-        cmd = self.command(native, **kw)
-        t0 = time.time()
+    def start(self, native, tag, **kw):
+        """one replay, started: a job for wait() and finish(). Several run well at once (they only read the capture)"""
         d = os.path.dirname(tag)
         if d:
             os.makedirs(d, exist_ok=True)
-        # The run is watched: one that logs more of the stream than the genuine run does goes round in circles (a
-        # stub turned a jump the genuine run takes the other way), and such a run grows until the runner is put
-        # down (that ended two chains of each of the first full runs): it is killed at once.
-        log, limit = kw.get("fetchlog"), getattr(self.o, "fetch_log_limit", 0)
-        with open(tag + ".out", "w") as out:
-            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
-            rc = None
-            while rc is None:
-                try:
-                    rc = proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    if time.time() - t0 > self.o.run_timeout:
-                        rc = "killed: the run went past its time"
-                    elif limit and log and os.path.exists(log) and os.path.getsize(log) > limit:
-                        rc = "killed: it fetched more of the stream than the genuine run does: it goes round in circles"
-                    if rc is not None:
-                        os.killpg(proc.pid, signal.SIGKILL)      # the emulator and anything it started
-                        proc.wait()
-        res = {"rc": rc, "seconds": round(time.time() - t0), "stopped": None, "x0": None, "blocks": None, "strings": []}
+        out = open(tag + ".out", "w")
+        return {"proc": subprocess.Popen(self.command(native, **kw), stdout=out, stderr=subprocess.DEVNULL, start_new_session=True), "out": out, "tag": tag,
+                "t0": time.time(), "log": kw.get("fetchlog"), "limit": getattr(self.o, "fetch_log_limit", 0), "rc": None}
+
+    def wait(self, jobs):
+        """until these jobs have ended, by themselves or killed. The run is watched: one that logs more of the stream than
+        the genuine run does goes round in circles (a stub turned a jump the genuine run takes the other way), and such a
+        run grows until the runner is put down (that ended two chains of each of the first full runs): it is killed at once."""
+        while True:
+            alive = [j for j in jobs if j["rc"] is None]
+            if not alive:
+                return jobs
+            for j in alive:
+                rc = j["proc"].poll()
+                if rc is not None:
+                    j["rc"] = rc
+                    continue
+                if time.time() - j["t0"] > self.o.run_timeout:
+                    j["rc"] = "killed: the run went past its time"
+                elif j["limit"] and j["log"] and os.path.exists(j["log"]) and os.path.getsize(j["log"]) > j["limit"]:
+                    j["rc"] = "killed: it fetched more of the stream than the genuine run does: it goes round in circles"
+                if j["rc"] is None:
+                    continue
+                os.killpg(j["proc"].pid, signal.SIGKILL)          # the emulator and anything it started
+                j["proc"].wait()
+            if any(j["rc"] is None for j in jobs):
+                time.sleep(5)
+
+    def finish(self, job):
+        """what the emulator said of the end of a job's run: stopped, x0, blocks, the strings the engine made, its window"""
+        tag, t0 = job["tag"], job["t0"]
+        job["out"].close()
+        res = {"rc": job["rc"], "seconds": round(time.time() - t0), "stopped": None, "x0": None, "blocks": None, "strings": [], "window": None}
         with open(tag + ".out", encoding="utf-8", errors="replace") as f:
             for l in f:
                 if l.startswith("RESULT"):
@@ -604,7 +629,20 @@ class Emu:
                 m = re.match(r"ctx: tamper: byte-array region \d+ \(\d+ byte\(s\)\): as text (.*)", l)
                 if m:
                     res["text"] = m.group(1).strip()
+                m = re.match(r"ctx: window: fetch (\d+) \.\. (\d+), (\d+) instruction\(s\) recorded", l)
+                if m:
+                    res["window"] = {"from": int(m.group(1)), "to": int(m.group(2)), "instructions": int(m.group(3))}
         return res
+
+    def run(self, native, tag, **kw):
+        """one replay. Returns what the emulator said of the end: stopped, x0, blocks, the strings the engine made."""
+        return self.finish(self.wait([self.start(native, tag, **kw)])[0])
+
+    def together(self, runs):
+        """several replays at once: [(native, tag, the options of the replay), ...] -> what the emulator said of each, in that order"""
+        jobs = [self.start(n, t, **kw) for n, t, kw in runs]
+        self.wait(jobs)
+        return [self.finish(j) for j in jobs]
 
     @staticmethod
     def same_end(a, b):
@@ -782,12 +820,13 @@ def at_the_jump(o, native, tag, truth, emu, engine, patch, tamper, shift, refuse
     k = 6
     trace_o, trace_t = tag + ".jump-other.txt", tag + ".jump-true.txt"
     limit = min(o.max_instructions, 100 * (max(tacc, estar) + 1500) + o.window + 4000000)
-    emu.run(native, tag + "-jump-other", patch=patch, tamper=tamper, shift=shift, fetchlog=tag + "-jump.fetch.txt",
-            fetch_first=estar - k, live=trace_o, live_at="%d:%d" % (estar - k, o.window), limit=limit)
-    emu.run(native, tag + "-jump-true", patch=patch, fetchlog=tag + "-jump.fetch.txt", fetch_first=tacc - 1 - k,
-            live=trace_t, live_at="%d:%d" % (tacc - 1 - k, o.window), limit=limit)
+    emu.together([
+        (native, tag + "-jump-other", {"patch": patch, "tamper": tamper, "shift": shift, "fetchlog": tag + "-jump.fetch.txt", "fetch_first": estar - k,
+                                       "live": trace_o, "live_at": "%d:%d" % (estar - k, o.window), "limit": limit}),
+        (native, tag + "-jump-true", {"patch": patch, "fetchlog": tag + "-jump-true.fetch.txt", "fetch_first": tacc - 1 - k,
+                                      "live": trace_t, "live_at": "%d:%d" % (tacc - 1 - k, o.window), "limit": limit})])
     stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
-    for f in (trace_o, trace_t, tag + "-jump.fetch.txt"):
+    for f in (trace_o, trace_t, tag + "-jump.fetch.txt", tag + "-jump-true.fetch.txt"):
         if os.path.exists(f):
             os.remove(f)
     return stub, (why + " (the windows were taken at the jump itself: fetch %d of the true run, %d of the experiment)" % (tacc - 1, estar)) if stub is None else None
@@ -799,7 +838,20 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
     status = None
     for it in range(1, o.max_iterations + 1):
         tag = os.path.join(o.out, "%s-%d" % (o.chain, it))
-        res = emu.run(native, tag, patch=spec_of(stubs) or None, tamper=tamper, shift=shift, fetchlog=tag + ".fetch.txt")
+        trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
+        # Where this iteration's jump is looked for can often be recorded on the way. The stub of the iteration before moved
+        # the run on, so the next jump lies after the last one: a window that opens one look-back after that one holds it
+        # too, unless the two lie further apart than a window. The experiment's own run then records its window, beside a
+        # run of the genuine stream with the same stubs that records the same window: a pair of runs instead of three. When
+        # the window ends before the jump, the windows are made where the jump is (below).
+        ahead = max(1, steps[-1]["agreed"] - o.look_back + 1) if steps and "stub" in steps[-1] else None
+        runs = [(native, tag, {"patch": spec_of(stubs) or None, "tamper": tamper, "shift": shift, "fetchlog": tag + ".fetch.txt"})]
+        if ahead is not None:
+            runs[0][2].update(live=trace_o, live_at="%d:%d" % (ahead, o.window))
+            runs.append((native, tag + "-window-true", {"patch": spec_of(stubs) or None, "fetchlog": tag + "-true.fetch.txt", "fetch_first": ahead,
+                                                        "live": trace_t, "live_at": "%d:%d" % (ahead, o.window),
+                                                        "limit": min(o.max_instructions, 100 * (ahead + 1500) + o.window + 4000000)}))
+        res, *beside = emu.together(runs)
         if res["stopped"] is None:
             if str(res["rc"]).startswith("killed") and steps and "stub" in steps[-1]:
                 status = ("stopped at iteration %d: with the stub at E+0x%x the run %s - a jump is forced that the genuine run "
@@ -850,22 +902,35 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
             status = "stopped at iteration %d: %s" % (it, step["why"])
             os.remove(tag + ".fetch.txt")
             break
-        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice,
-        # and it may be many fetches before the position is gone to
-        first = max(0, d["agreed"] - o.look_back)
-        trace_o, trace_t = tag + ".trace-other.txt", tag + ".trace-true.txt"
-        live_at = "%d:%d" % (first, o.window)
-        # a window run needs only the instructions up to the jump and the window after it: about a hundred per
-        # fetch of the stream (the engine needs 75), so a jump near the start of a native costs minutes, not a run
-        limit = min(o.max_instructions, 100 * (d["agreed"] + 1500) + o.window + 4000000)
-        emu.run(native, tag + "-window-other", patch=spec_of(stubs) or None, tamper=tamper, shift=shift,
-                fetchlog=tag + "-other.fetch.txt", fetch_first=first, live=trace_o, live_at=live_at, limit=limit)
-        emu.run(native, tag + "-window-true", patch=spec_of(stubs) or None,
-                fetchlog=tag + ".fetch.txt", fetch_first=first, live=trace_t, live_at=live_at, limit=limit)
-        stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
+        # two windows that start at the same fetch of the stream: where the two runs begin to differ is the choice, and it
+        # may be many fetches before the position is gone to
+        stub, why = None, None
+        if beside:
+            ends = [r["window"]["to"] if r["window"] else -1 for r in (res, beside[0])]
+            if min(ends) > d["agreed"]:
+                stub, why = find_select(trace_t, trace_o, refused, accepted, engine)        # the windows the two runs opened on the way
+                log.append("  the windows were recorded on the way: they end at fetch %d and %d (%d s beside the experiment's %d s)" % (
+                    ends[0], ends[1], beside[0]["seconds"], res["seconds"]))
+            else:
+                log.append("  the windows opened on the way end at fetch %d and %d, before the jump at fetch %d: they are made there (%d s and %d s)" % (
+                    ends[0], ends[1], d["agreed"], res["seconds"], beside[0]["seconds"]))
+        if stub is None:
+            # made where the jump is. A window run needs only the instructions up to the jump and the window after it: about
+            # a hundred per fetch of the stream (the engine needs 75), so a jump near the start of a native costs minutes,
+            # not a run
+            first = max(0, d["agreed"] - o.look_back)
+            live_at = "%d:%d" % (first, o.window)
+            limit = min(o.max_instructions, 100 * (d["agreed"] + 1500) + o.window + 4000000)
+            ro, rt = emu.together([
+                (native, tag + "-window-other", {"patch": spec_of(stubs) or None, "tamper": tamper, "shift": shift, "fetchlog": tag + "-other.fetch.txt",
+                                                 "fetch_first": first, "live": trace_o, "live_at": live_at, "limit": limit}),
+                (native, tag + "-window-true", {"patch": spec_of(stubs) or None, "fetchlog": tag + "-true.fetch.txt", "fetch_first": first,
+                                                "live": trace_t, "live_at": live_at, "limit": limit})])
+            log.append("  the windows at fetch %d: %d s and %d s" % (first, ro["seconds"], rt["seconds"]))
+            stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
         if stub is None and "do not meet again" in why:
             stub, why = at_the_jump(o, native, tag, truth, emu, engine, spec_of(stubs) or None, tamper, shift, refused, accepted, d["agreed"])
-        for f in (trace_o, trace_t, tag + ".fetch.txt", tag + "-other.fetch.txt"):
+        for f in (trace_o, trace_t, tag + ".fetch.txt", tag + "-other.fetch.txt", tag + "-true.fetch.txt"):
             if os.path.exists(f):
                 os.remove(f)
         if stub is None:
@@ -988,6 +1053,33 @@ def cmd_verify(o):
     sys.exit(0 if ok else 1)
 
 
+def cmd_again(o):
+    """the chains of this run that go on in a follow-up run, as a JSON list: those that ran out of iterations, and those cut
+    off by the limit of their job (their files still say "in progress"); not those that stopped for a reason, nor those of a
+    run cancelled by hand (a chain's step that ended as cancelled well short of the limit was cancelled, not cut off)"""
+    import datetime
+    jobs = json.load(open(o.jobs)).get("jobs", []) if o.jobs and os.path.exists(o.jobs) else []
+
+    def by_hand(chain):
+        for j in jobs:
+            if j.get("name") != "chain (%s)" % chain:
+                continue
+            for s in j.get("steps", []):
+                if s.get("name") == "The chain" and s.get("conclusion") == "cancelled" and s.get("started_at") and s.get("completed_at"):
+                    t0 = datetime.datetime.fromisoformat(s["started_at"].replace("Z", "+00:00"))
+                    t1 = datetime.datetime.fromisoformat(s["completed_at"].replace("Z", "+00:00"))
+                    return (t1 - t0).total_seconds() < 0.9 * o.limit_minutes * 60      # the step begins a few minutes into its job
+        return False
+
+    go = []
+    for p in sorted(glob.glob(os.path.join(o.chains, "**", "chain.json"), recursive=True)):
+        with open(p) as f:
+            c = json.load(f)
+        if c["status"].startswith("still not converged after") or (c["status"].startswith("in progress") and not by_hand(c["chain"])):
+            go.append(c["chain"])
+    print(json.dumps(go))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1017,8 +1109,12 @@ def main():
     a.add_argument("--truth", required=True)
     a.add_argument("--native", required=True, choices=sorted(NATIVES["1.9.3"]))
     a.add_argument("--out", required=True)
+    a = sub.add_parser("again", help="the chains of a run that go on in a follow-up run (a JSON list)")
+    a.add_argument("--chains", required=True)
+    a.add_argument("--jobs", default=None, help="the jobs of the run (gh api .../actions/runs/<id>/jobs): how a chain's job ended")
+    a.add_argument("--limit-minutes", type=int, default=330, help="the timeout-minutes of a chain's job")
     o = ap.parse_args()
-    {"truth": cmd_truth, "chain": cmd_chain, "merge": cmd_merge, "verify": cmd_verify}[o.cmd](o)
+    {"truth": cmd_truth, "chain": cmd_chain, "merge": cmd_merge, "verify": cmd_verify, "again": cmd_again}[o.cmd](o)
 
 
 if __name__ == "__main__":

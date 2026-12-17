@@ -19,9 +19,17 @@ instruction by instruction (armeval) as soon as the block is over and its memory
 written as a "piece" in the format of `ctx.py --live`, between a "# piece" and an "# end" line, for
 engine-analysis/pieces.py.
 
-Usage (through ctx.py):  --fetchlog OUT [--fetch-first N --fetch-last N] [--firstsight OUT]
+Usage (through ctx.py):  --fetchlog OUT [--fetch-first N --fetch-last N] [--firstsight OUT] [--fetch-light]
 Output of the field log: "fetch  handler(E+..)  size  key_register  key_before  key_after  decoded  address(E+..)";
 a line with "?" is a fetch whose key could not be followed.
+
+--fetch-light writes the same columns with the key's four left empty: a fetch then costs one callback and no
+register is read (the full log reads 36 of them for each fetch and works the key back through the handler's
+blocks). engine-analysis/pipeline.py, which reads only the number, the handler and the address, runs with it.
+
+With --live-at N:L (ctx.py) the run is stopped just before fetch N is counted (stop_before), resumed with the
+recording's hooks in place, and records L instructions from that fetch on: without the window's hooks a run
+is many times faster, and they were called for every instruction and every memory access before.
 """
 import array
 import os
@@ -64,10 +72,13 @@ def end_of_block(uc, a):
 
 
 class FetchLog:
-    def __init__(self, e, out, first=0, last=(1 << 62), pieces=None, paths_in=None, paths_out=None):
+    def __init__(self, e, out, first=0, last=(1 << 62), pieces=None, paths_in=None, paths_out=None, light=False):
         self.e = e
         self.out = out
         self.first, self.last = first, last
+        self.light = light                  # light: only the number, the handler and the address of a fetch are written; no key is followed
+        self.stop_before = None             # the number of the fetch at which the run is stopped before it is counted (the window of ctx.py --live-at)
+        self.on_stop = None                 # ... and what ctx.py asked to be called then (it stops the run and resumes it with the window's hooks)
         lively.bind(arm64_const)
         self.blocks = {}                  # first address of a block -> one number per instruction: the registers it writes, and the register an `eor` names
         self.dcache = {}                  # address -> (mnemonic, operands, reads, writes)
@@ -217,11 +228,24 @@ class FetchLog:
     def on_read(self, uc, access, address, size, value, ud):
         if size not in (1, 2, 4, 8):
             return
-        value = int.from_bytes(self.rd(address, size), "little")      # the hook's own value is not always that of the bytes read
         pc = uc.reg_read(emu.PC)
         m, ops, reads, writes = self.decode(pc, uc)
         if not m.startswith("ld") or not writes:
             return
+        if self.stop_before is not None and self.n == self.stop_before - 1:
+            # this is the fetch at which the window of ctx.py --live-at opens. The run is stopped here, before the fetch
+            # is counted, and resumed with the recording's hooks in place: a load stopped from its own memory hook runs
+            # again, so this fetch is counted and recorded once, as the first instruction of the window.
+            self.stop_before = None
+            self.on_stop()
+            return
+        if self.light:
+            self.n += 1
+            if self.first <= self.n <= self.last:
+                self.out.write("%d\tE+0x%x\t%d\t\t\t\t\tE+0x%x\n" % (self.n, pc - emu.BASE, size, address - emu.BASE))
+                self.written += 1
+            return
+        value = int.from_bytes(self.rd(address, size), "little")      # the hook's own value is not always that of the bytes read
         if self.piece is not None:                     # the run being recorded ends before this fetch
             self.close_piece(uc, pc)
         elif (self.pieces or self.paths_out) and self.prev is not None:   # the path of the run that ends here is now complete

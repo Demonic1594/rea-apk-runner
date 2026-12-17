@@ -92,7 +92,8 @@ def main():
     ap.add_argument("--allreads", action="store_true", help="the reads file lists the thread's stack too")
     ap.add_argument("--slice", default=None, help="with --taint: per fetch, the instructions of its handler that touch field-derived data or decide where to go, to this file")
     ap.add_argument("--live", default=None, help="record every instruction the engine executes with its register values and memory accesses, to this file (for engine-analysis/lively.py)")
-    ap.add_argument("--live-at", default=None, help="N:L with --live: the instructions are recorded from the N-th fetch of the program stream on, L of them (a window around a place of the field log)")
+    ap.add_argument("--live-at", default=None, help="N:L with --live: the instructions are recorded from the N-th fetch of the program stream on, L of them (a window around a place of the field log); the run is stopped at that fetch and resumed with the recording's hooks, so that nothing is called per instruction before it")
+    ap.add_argument("--fetch-light", action="store_true", help="with --fetchlog: write only the number, the handler and the address of each fetch (the four columns of the key stay empty): nothing is read per fetch but the pc, and a run is many times faster")
     ap.add_argument("--addr-taint", action="store_true", help="with --taint: a value loaded through an address a field gave counts as field-derived, so the operation made with a slot's content shows in the slice")
     ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
     ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
@@ -352,7 +353,7 @@ def main():
     fetchlog = None
     if o.fetchlog:
         import fetchlog as fetchlogmod
-        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last, o.firstsight, o.paths_in, o.paths_out)
+        fetchlog = fetchlogmod.FetchLog(e, open(o.fetchlog, "w"), o.fetch_first, o.fetch_last, o.firstsight, o.paths_in, o.paths_out, o.fetch_light)
         fetchlog.install()
         fieldlog[0] = fetchlog
     if o.taint:
@@ -371,6 +372,7 @@ def main():
         e.uc.hook_add(UC_HOOK_MEM_READ, tracker.on_read, begin=0, end=0xffffffffffffffff)
         e.uc.hook_add(UC_HOOK_MEM_WRITE, tracker.on_write, begin=0, end=0xffffffffffffffff)
     live = None
+    window = None                                           # a window (--live-at): emu/window.py
     if o.live:
         import taint as taintmod
         import lively
@@ -379,26 +381,13 @@ def main():
         lmd = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
         lmd.detail = True
         live = lively.Live(lmd, base, open(o.live, "w"), base + P["vmcode"][0], base + P["vmcode"][1])
-        hooks_ = (live.on_code, live.on_read, live.on_write)
         if o.live_at:                                        # a window: from the N-th fetch of the stream on, L instructions
-            n0_, gate_ = int(o.live_at.split(":")[0]), {"on": False, "left": int(o.live_at.split(":")[1])}
-
-            def gated_code(uc, address, size, ud, code_=hooks_[0]):
-                if not gate_["on"]:
-                    if fetchlog.n < n0_:
-                        return
-                    gate_["on"] = True
-                if gate_["left"] <= 0:
-                    return
-                gate_["left"] -= 1
-                code_(uc, address, size, ud)
-
-            def gated_mem(uc, access, address, size, value, ud, fn_=None):
-                if gate_["on"] and gate_["left"] > 0:
-                    fn_(uc, access, address, size, value, ud)
-            e.uc.hook_add(emu.UC_HOOK_CODE, gated_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
-            e.uc.hook_add(UC_HOOK_MEM_READ, lambda uc, access, address, size, value, ud: gated_mem(uc, access, address, size, value, ud, hooks_[1]), begin=0, end=0xffffffffffffffff)
-            e.uc.hook_add(UC_HOOK_MEM_WRITE, lambda uc, access, address, size, value, ud: gated_mem(uc, access, address, size, value, ud, hooks_[2]), begin=0, end=0xffffffffffffffff)
+            if not o.fetchlog:
+                sys.exit("--live-at needs --fetchlog: the window is placed by the number of a fetch")
+            at_, count_ = o.live_at.split(":")
+            import window as windowmod
+            window = windowmod.Window(e.uc, fetchlog, live, base, emu.ENGINE_SIZE, int(at_), int(count_))
+            window.arm()                                     # the run stops at that fetch, and resumes with the recording's hooks
         else:
             e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
             e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff)
@@ -417,16 +406,18 @@ def main():
         p = uc.reg_read(A.UC_ARM64_REG_PC)
         data.write("E+0x%07x  %-50s  [E+0x%x] %d <= 0x%x (write)\n" % (p - base, text(p), address - base, size, value & 0xffffffffffffffff))
 
-    for lo_, hi_ in P["data"]:
-        e.uc.hook_add(UC_HOOK_MEM_READ, on_data_read, begin=base + lo_, end=base + hi_ - 1)
-        e.uc.hook_add(UC_HOOK_MEM_WRITE, on_data_write, begin=base + lo_, end=base + hi_ - 1)
+    if not o.no_io:                       # with --no-io these hooks have nothing to write, and every one of their calls costs a callback
+        for lo_, hi_ in P["data"]:
+            e.uc.hook_add(UC_HOOK_MEM_READ, on_data_read, begin=base + lo_, end=base + hi_ - 1)
+            e.uc.hook_add(UC_HOOK_MEM_WRITE, on_data_write, begin=base + lo_, end=base + hi_ - 1)
     imports = open(os.devnull, "w") if o.no_io else open(o.stem + ".imports.txt", "w")
 
     def on_import_log(uc, address, size, ud):
         imports.write("%s(%s)\n" % (e.imports.get(address, hex(address)), ", ".join("0x%x" % e.reg(i) for i in range(6))))
 
     e.uc.hook_add(emu.UC_HOOK_CODE, on_import_log, begin=emu.IMPORTS, end=emu.IMPORTS + 0xffff)
-    e.uc.hook_add(UC_HOOK_MEM_READ, on_read, begin=sp, end=sp + 0x7fff)
+    if not o.no_io:
+        e.uc.hook_add(UC_HOOK_MEM_READ, on_read, begin=sp, end=sp + 0x7fff)
     # every other read: literals in the code, tables, other memory (not the thread's stack)
     others = open(os.devnull, "w") if o.no_io else open(o.stem + ".reads.txt", "w")
     regs = open(o.regs, "w") if o.regs else None
@@ -451,7 +442,8 @@ def main():
             state["nf"] = state.get("nf", 0) + 1
             regs.write("%d E+0x%x %s\n" % (state["nf"] - 1, p - base, " ".join("%x" % uc.reg_read(r) for r in emu.REGS + [emu.SP])))
 
-    e.uc.hook_add(UC_HOOK_MEM_READ, on_other_read, begin=0, end=0xffffffffffffffff)
+    if not o.no_io or tailreads is not None:     # every other read: without a file and without a tail to keep, its callback does nothing
+        e.uc.hook_add(UC_HOOK_MEM_READ, on_other_read, begin=0, end=0xffffffffffffffff)
     # the engine's calls into Java end the run: the first one is reported
     real_on_jni = e.on_jni
 
@@ -478,7 +470,8 @@ def main():
             p = uc.reg_read(A.UC_ARM64_REG_PC)
             log("ctx: READ OF THE COPY: E+0x%07x  %-60s  [copy%+#x] %d byte(s) = 0x%x" % (p - base, text(p), address - state["copy"][1], size, int.from_bytes(e.rd(address, size), "little")))
 
-    e.uc.hook_add(UC_HOOK_MEM_READ, on_copy_read, begin=0, end=0xffffffffffffffff)
+    if not o.no_io:
+        e.uc.hook_add(UC_HOOK_MEM_READ, on_copy_read, begin=0, end=0xffffffffffffffff)
     # pointers with a tag in the top byte (Java objects): the processor ignores it, the emulator does not - the page is mapped again without the tag
     def any_mapped(plain):
         for lo_, hi_, prot in e.uc.mem_regions():
@@ -526,6 +519,11 @@ def main():
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
+        if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
+            window.open()
+            e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),
+                          count=max(1, o.max_instructions - e.icount))
+            print("ctx: window: " + window.describe(), flush=True)
     except UcError as ex:
         e.stopped = e.stopped or ("error %s at E+0x%x" % (ex, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if e.stopped is None:
@@ -587,7 +585,7 @@ def main():
         log("ctx: %d call(s) of %d kind(s) listed in %s.calls.txt" % (sum(cnt.values()), len(cnt), os.path.basename(o.stem)))
     if fetchlog:
         fetchlog.finish()
-        log("ctx: %d fetch(es), %d decoded, %d not followed" % (fetchlog.n, fetchlog.written, fetchlog.bad))
+        log("ctx: %d fetch(es), %d decoded, %d not followed%s" % (fetchlog.n, fetchlog.written, fetchlog.bad, " (light)" if fetchlog.light else ""))
     if fetchlog:
         if fetchlog.pieces or fetchlog.paths_out:
             if fetchlog.pieces:

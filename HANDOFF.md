@@ -2,9 +2,9 @@
 
 Written 15 Dec 2026, after the session of 14-15 Dec, for an agent that starts in a wiped environment with
 nothing of the earlier sessions on disk. Everything below was verified from the repositories and the phone on
-that day. Where this file says "see NOTES.md", that is the worked log of all the sessions
-(`kawaii-nokey-NOTES.md`, private repository, release `backup-2026-12-11`, `notes-2026-12-15-0330.tar.gz`):
-read its last 150 lines first.
+that day (the stub pipeline: brought up to date on 17 Dec, section 6). Where this file says "see NOTES.md", that is
+the worked log of all the sessions (`kawaii-nokey-NOTES.md`, private repository, release `backup-2026-12-11`,
+`notes-2026-12-15-1700.tar.gz`, the newest; the 0330 and 1600 snapshots are its beginning): read its last 150 lines first.
 
 ## 1. What exists, in one paragraph
 
@@ -32,9 +32,9 @@ Release `backup-2026-12-11` of the private repository holds:
 
 - `session-transcripts-2026-12-12.tar.gz` and `session-transcripts-2026-12-15.tar.gz`: the full transcripts
   (they contain account and device ids: never for the public repository). Each has a README.
-- `notes-*.tar.gz`: `kawaii-nokey-NOTES.md` (the log, newest in `notes-2026-12-15-0330.tar.gz`) and small tools
-  (`window.py`, `look.py`, `verdict*.py`, `teststub.py`, `softpatch.py`, `run.sh`, `splice_stubs.py`, the
-  `stubs-1.9.4` artifact of the final pipeline run).
+- `notes-*.tar.gz`: `kawaii-nokey-NOTES.md` (the log; its newest copy is in `notes-2026-12-15-1700.tar.gz`) and small tools
+  (in `notes-2026-12-15-0330.tar.gz`: `window.py`, `look.py`, `verdict*.py`, `teststub.py`, `softpatch.py`, `run.sh`,
+  `splice_stubs.py`, the `stubs-1.9.4` artifact of the final pipeline run; in `-1600`: the `dexq*.py`).
 - `backup-small-2026-12-15.tar.gz`: `backup/asset-key.txt` (THE key of every sealed file: it exists only here,
   in the Actions secret, and in the phone's backup folder), the five keystores, `kawaii-accounts/` (account and
   device-id files: secrets), `originals/`, `rea-apk-runner-all-refs.bundle`, `kawaii-build-inputs-1.9.3.tar.gz`
@@ -58,7 +58,7 @@ First steps after a wipe:
 
     gh repo clone Demonic1594/rea-apk-runner /workspace/rea-apk-runner     # public code
     gh release download backup-2026-12-11 -R Demonic1594/rea-apk-runner-private -D /tmp/opencode/backup   # notes, the key
-    tar xzf /tmp/opencode/backup/notes-2026-12-15-0330.tar.gz                # NOTES.md: read its end
+    tar xzf /tmp/opencode/backup/notes-2026-12-15-1700.tar.gz                # NOTES.md: read its end
     # the key: backup/asset-key.txt inside backup-small-2026-12-15.tar.gz; export ASSET_KEY from it, never print it
     gh release download targets -R Demonic1594/rea-apk-runner-private -p "kawaii-build-inputs*.tar.gz" -D /tmp/opencode/kbi-dl   # clear build inputs
 
@@ -73,7 +73,7 @@ First steps after a wipe:
 4. Commit and push changes to workflows and pipeline (the repository is theirs). Never commit APKs, evidence or
    anything private: releases only, sealed.
 5. Heavy work (JADX, the emulator, the engine) runs on GitHub Actions, never on the phone: this is an
-   Android/PRoot box (aarch64, no working JVM). Local `rg` is unreliable; Python is the reliable tool.
+   Android/PRoot box (aarch64; JDK 17 starts here, the box's JDK 21 does not). Local `rg` is unreliable; Python is the reliable tool.
 6. Long local processes: `andcode-run start NAME --dir DIR -- CMD` (never `nohup`, `&`, `screen`). Poll Actions
    with sleeps of at most ~15 minutes per command (the user aborts long sleeps).
 7. Keep the phone charging. If and-code dies, resume from the artifacts on GitHub and NOTES.md.
@@ -86,6 +86,12 @@ First steps after a wipe:
   `androguard`, `loguru`, `pyelftools`, `ziglang` (0.17.1: `python -m ziglang cc -target aarch64-linux-musl`
   compiles AND links C for the phone; Alpine clang has no linker), `pyyaml`. `ziglang` in the venv is how the
   hook's C was built and tested locally.
+- Java: `/usr/bin/java` is JDK 17 on this box and it starts (checked 17 Dec: `javac` compiles, a class runs, about
+  2.7 GB of heap); `/usr/lib/jvm/java-21-openjdk` does not ("Failed to mark memory page as executable"). So the local
+  Java checks (`run.sh test`) can run here; whether JADX runs on 17 was not tried.
+- The stub pipeline's own checks, without a capture (both take seconds): `python engine-analysis/emu/selftest.py`
+  (the emulator on a toy engine) and `python engine-analysis/pipeline-test.py` (the pipeline against a toy emulator;
+  needs `capstone`). The chain job runs both before anything long.
 - Useful local checks after re-creating them (scripts are in the notes tarball):
   - `softpatch.py <version> <smali tree>`: `patch_nokey.py` over a copy of a tree, listing every anchor that no
     longer matches (0 soft / 0 hard = the patch applies).
@@ -149,14 +155,34 @@ asked here are merged too), `verify` (natives whose genuine runs are checked wit
 `boot_epoch=1797166116.132`, `uid=10665`.
 
 How it went for 1.9.4 (runs `49230431191`, `49270926089`, `49303104551`, `49331409796`, `49331416763`,
-`49350680062`, `49379144361`, `49412640878`, final merge+verify `49440808302`): each iteration finds ONE more
-check and costs a replay of the whole native: the permit ~26 min, the lease's signature ~15 min; the truth of a
-native 20-32 min; a chain job dies at GitHub's 5-hour limit, so `max_iterations` 4-6 and `resume`. A chain job
-that stops by itself still ends "success": read line 3 of `chain-<name>/chain.md`. `time-begin` and
-`time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the
-application takes a new lease before a script when the last one is 40 s old. Every native is verified with the
-merged table (the genuine run must not change). Artifacts (truth, chains, `stubs-<version>`) live 90 days on
-Actions; the truth is remade in the run for every native that is verified.
+`49350680062`, `49379144361`, `49412640878`, final merge+verify `49440808302`): ten runs with `resume`, because each
+iteration found ONE more check and cost three whole replays with the full log (the permit ~26 min, the lease's
+signature ~15 min; a truth 20-32 min), and a chain job dies at GitHub's 5-hour limit.
+
+What changed on 17 Dec, so that a chain fits in one run. Every replay is still the whole native from its first
+instruction, so the work is in how many replays a chain makes and in what each does per instruction:
+
+- The stream is logged light (`--fetch-light`): a fetch's number, handler and address, which is all `pipeline.py`
+  reads. The full log (`--fetchlog` alone) reads 36 registers per fetch and works its key back; `authz-192.yml` still
+  makes it.
+- A window (`--live-at`) opens where it is: the run is stopped at its fetch and taken up with the recording's hooks
+  (`emu/window.py`). Before, every instruction and every memory access of the whole prefix went through a callback that
+  did nothing.
+- `ctx.py --no-io` no longer installs the five hooks whose only work was writing to `/dev/null`.
+- The runs of an iteration go side by side, and from the second iteration on the experiment's own run records the
+  window of the next jump when it lies within a window of the last one (a genuine run beside it records the same
+  window): a pair of replays instead of three. Otherwise the windows are made at the jump, as before.
+- The emulator is `engine-analysis/emu` of the commit (the sealed `cap192-emu.tar.gz` gives the pipeline only its two
+  signer files). `emu/selftest.py` and `pipeline-test.py` run in every chain job before anything long.
+- Input `continue` (default 2): the chains that ran out of iterations, or were cut off by the limit of their job, go on
+  in a follow-up run by themselves. The merge job lists every chain's status in the run's summary, and marks the chains
+  that did not converge.
+
+A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
+and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application
+takes a new lease before a script when the last one is 40 s old. Every native is verified with the merged table (the
+genuine run must not change). The artifacts live on Actions (truth 4 days, chains 8, `stubs-<version>` 30); the truth is
+remade in the run for every native that is verified.
 
 ## 7. A new vendor version: the path (what 1.9.4 took)
 
@@ -171,8 +197,9 @@ Actions; the truth is remade in the run for every native that is verified.
    installs it, the capture runs once on the phone with the `capture` flag, the output is sealed and uploaded
    as `cap<pid>-replay-inputs.tar.gz.enc`.
 4. The engine's profile for the new library (`engine-analysis/emu/emu.py`: size, the natives' offsets -- they
-   moved by +0xC0 from 1.9.3 to 1.9.4 --, `rela`, symbol tables), `pipeline.py` (`NATIVES`), `ctx.py`; re-make
-   and re-upload `cap192-emu.tar.gz.enc` whenever `engine-analysis/emu` changes.
+   moved by +0xC0 from 1.9.3 to 1.9.4 --, `rela`, symbol tables), `pipeline.py` (`NATIVES`), `ctx.py`. `cap192-emu.tar.gz.enc` is what
+   `authz-192.yml` runs (the pipeline runs `engine-analysis/emu` of its commit): re-make and re-upload it when that
+   workflow must see a change of `engine-analysis/emu`.
 5. Truth jobs, then chains with `resume` until each converges; a final merge run with `verify` of the four
    natives; `splice_stubs.py <minihook-lines.c> <version>` into `mini/minihook.c`; copy it to
    `engine-analysis/capture/minihook.c` and commit.
@@ -241,10 +268,11 @@ autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
   6. a dimmed app window while a game runs (`WindowManager` screenBrightness), for nights with the screen on.
 
 - The user's friend will set up a self-hosted runner (a laptop, label `kawaii-emu`, dispatch-only). When it is
-  there: add the "12 % scheduling" change FIRST (it was discussed in the lost part of the session: ask the user
-  what they remember of it), and only if asked the ideas of resuming a chain from its divergence and of running
-  20 chain jobs at once.
-- Actions artifacts expire after 90 days (around 15 Mar 2027): nothing needed is only there.
+  there: add the "12 % scheduling" change FIRST (it was discussed in the lost part of the session: ask the user what
+  they remember of it; it is in none of the notes under that name), and only if asked: a run of a chain really taken up
+  from a saved state at its divergence (today every replay starts at the native's first instruction: section 6), and
+  more chains at once.
+- Actions artifacts expire after 90 days (around 15 Mar 2027); those of `kawaii-build` after 2 days: nothing needed is only there.
 - The keep-alive was asked for and built on 15 Dec after the wipe ( dexq*.py, throw-away androguard scripts over
   classes2.dex, found the Roblox code; `NOTES.md` has the findings).
 - Known gaps of this handoff: the details of the capture procedure and of the "12 % scheduling" idea live only
