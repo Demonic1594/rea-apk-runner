@@ -178,6 +178,14 @@ instruction, so the work is in how many replays a chain makes and in what each d
   in a follow-up run by themselves. The merge job lists every chain's status in the run's summary, and marks the chains
   that did not converge.
 
+What that gave on 17 Dec (run `50137691586`: 1.9.4, the four chains of run `49230431191` that had converged,
+`continue` 0): the same stubs, chain for chain, and the same table (5 stubs, 6 branches); the whole run 21 min (run 2:
+2 h 12 min, with six more chains in it); a permit chain's job 14-18 min against 43-45 min; the truth of `queue` 56 s
+against 9 min; `verify (queue)` 90 s against 11 min. About 4 min of a chain's job is its fixed start (the truth to wait
+for, the capture to open, the two self-tests). Where a chain's jumps lie far apart, its first on-the-way window is spent
+(it runs beside the experiment's run, so it costs no time) and the windows are made at the jump: about 160 s more for
+that iteration. On the phone, with the same capture, `begin` with the light log takes 16 s against 80 s with the full one.
+
 A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
 and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application
 takes a new lease before a script when the last one is 40 s old. Every native is verified with the merged table (the
