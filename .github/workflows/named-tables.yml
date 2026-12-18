@@ -5,7 +5,8 @@
 #
 #   release_asset  the APK on the release targets, without .enc
 #   lib            the library inside the APK (default lib/arm64-v8a/libroblox.so)
-#   want           parts of the names to print, separated by commas (default tick,time,clock,date,now)
+#   names          exact names to look for in the tables, separated by commas
+#   funcs          functions (addresses in the library, hex) whose names the tables hold
 #
 # Output: the job's log (a few hundred lines at most). Nothing is stored.
 name: named-tables
@@ -21,10 +22,14 @@ on:
         description: 'The library inside the APK'
         required: false
         default: 'lib/arm64-v8a/libroblox.so'
-      want:
-        description: 'Parts of the names to print, separated by commas'
+      names:
+        description: 'Exact names to look for in the tables, separated by commas'
         required: false
-        default: 'tick,time,clock,date,now,elapsed'
+        default: 'tick,date,time,clock,now,elapsedTime'
+      funcs:
+        description: 'Functions (addresses in the library, hex, separated by commas) whose names the tables hold'
+        required: false
+        default: '415c110,415c48c,415c0e4'
 
 permissions:
   contents: read
@@ -46,7 +51,8 @@ jobs:
         env:
           RELEASE_ASSET: ${{ inputs.release_asset }}
           LIB: ${{ inputs.lib || 'lib/arm64-v8a/libroblox.so' }}
-          WANT: ${{ inputs.want || 'tick,time,clock,date,now' }}
+          NAMES: ${{ inputs.names || 'tick,date,time,clock,now,elapsedTime' }}
+          FUNCS: ${{ inputs.funcs || '415c110,415c48c,415c0e4' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -61,10 +67,11 @@ jobs:
           import os, re, struct
           from elftools.elf.elffile import ELFFile
           lib = "work/lib/" + os.environ["LIB"]
-          want = [w for w in os.environ["WANT"].split(",") if w]
+          names = [w for w in os.environ["NAMES"].split(",") if w]
+          funcs = [int(w, 16) for w in os.environ["FUNCS"].split(",") if w]
           elf = ELFFile(open(lib, "rb"))
           loads = [(s["p_vaddr"], s["p_offset"], s["p_filesz"]) for s in elf.iter_segments() if s["p_type"] == "PT_LOAD"]
-          text = [(s["p_vaddr"], s["p_filesz"]) for s in elf.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_flags"] & 1]
+          text = [(s["p_vaddr"], s["p_offset"], s["p_filesz"]) for s in elf.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_flags"] & 1]
           f = open(lib, "rb").read()
           def off(v):
               for va, o, fs in loads:
@@ -80,7 +87,7 @@ jobs:
               s = f[o:e]
               return s.decode("latin1") if 0 < len(s) < 64 and all(32 <= c < 127 for c in s) else None
           def in_text(v):
-              return any(a <= v < a + n for a, n in text)
+              return any(a <= v < a + n for a, _, n in text)
           rel = {}
           line = re.compile(r"^\s*([0-9a-f]+)\s+([0-9a-f]+)\s+(R_AARCH64_\w+)\s*(?:([0-9a-f]+))?")
           for l in open("work/relocs.txt"):
@@ -88,28 +95,31 @@ jobs:
               if m and m.group(3) == "R_AARCH64_RELATIVE" and m.group(4):
                   rel[int(m.group(1), 16)] = int(m.group(4), 16)
           print("relative relocations that write a value: %d" % len(rel))
-          shown = 0
-          for at in sorted(rel):
-              name = cstr(rel[at])
-              if not name or not any(w in name for w in want):
-                  continue
-              fn = rel.get(at + 8)
-              if fn is None or not in_text(fn):
-                  continue
-              # the table around: the pairs before and after
+
+          def show_table(at, wanted):
               first = at
-              while first - 16 in rel and cstr(rel[first - 16]) and first - 8 in rel and in_text(rel[first - 8]) and at - first < 0x200:
+              while first - 16 in rel and cstr(rel[first - 16]) and first - 8 in rel and in_text(rel[first - 8]) and at - first < 0x400:
                   first -= 16
-              print("--- a table at 0x%x, the wanted name is entry %d ---" % (first, (at - first) // 16))
+              print("--- the table at 0x%x (%d: the wanted one) ---" % (first, (at - first) // 16))
               k = first
-              while k in rel and k + 8 in rel and cstr(rel[k]) and in_text(rel[k + 8]) and k - first < 0x400:
+              while k in rel and k + 8 in rel and cstr(rel[k]) and in_text(rel[k + 8]) and k - first < 0x800:
                   n = cstr(rel[k])
-                  if n.isidentifier():
+                  if n.isidentifier() or " " not in n:
                       print("   %-28r 0x%x%s" % (n, rel[k + 8], "   <== the wanted one" if k == at else ""))
                   k += 16
-              shown += 1
-              if shown >= 40:
-                  break
-          print("tables shown: %d" % shown)
+
+          for name in names:
+              hits = [at for at, v in sorted(rel.items()) if cstr(v) == name]
+              print("=== the name %r is written at %s ===" % (name, " ".join("0x%x" % h for h in hits) or "no place"))
+              for h in hits[:4]:
+                  if h + 8 in rel and in_text(rel[h + 8]):
+                      show_table(h, h)
+                  else:
+                      print("   (not the name of a function in a table: the next word is 0x%x)" % rel.get(h + 8, 0))
+          for fn in funcs:
+              hits = [at for at, v in sorted(rel.items()) if v == fn]
+              print("=== the function 0x%x is written at %s ===" % (fn, " ".join("0x%x" % h for h in hits)))
+              for h in hits[:2]:
+                  show_table(h, h)
           PY
           rm -rf work
