@@ -33,8 +33,9 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
 
 - `analyze.yml` — JADX/Android analysis (`release_asset`/`apk_url`/`commands`, `{apk}` placeholder)
 - `ghidra.yml` — native `.so` via REA's Ghidra provider (`{so}`/`{apk}` placeholders,
-  `lib_path` picks the library inside the APK; Ghidra 12.2 pinned by URL+size, rea-agents 7.2.0: rea-agents@latest
-  asked for Ghidra >= 12.2 on 18 Dec and the run failed with "provider is unavailable")
+  `lib_path` picks the library inside the APK; Ghidra 12.2 pinned by URL+size on Temurin JDK 25, rea-agents 7.2.0: rea-agents@latest
+  asked for Ghidra >= 12.2 on 18 Dec and the run failed with "provider is unavailable"; Ghidra 12.2
+  asks for JDK 25: "Update JAVA_HOME to the root of a 64-bit full JDK 25 or newer installation")
 
 Ghidra addresses seen so far in the injected `libzstd-jni-1.5.7-6.so`:
 URL string `0x17e757`, key routine `FUN_00c583ac`, packed `JNI_OnLoad` `0x8ca184`.
