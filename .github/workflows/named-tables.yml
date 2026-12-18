@@ -74,9 +74,11 @@ jobs:
               o = off(v)
               if o is None:
                   return None
-              e = f.index(b"\0", o, o + 200)
+              e = f.find(b"\0", o, o + 200)
+              if e < 0:
+                  return None
               s = f[o:e]
-              return s.decode("latin1") if 0 < len(s) < 64 else None
+              return s.decode("latin1") if 0 < len(s) < 64 and all(32 <= c < 127 for c in s) else None
           def in_text(v):
               return any(a <= v < a + n for a, n in text)
           rel = {}
