@@ -96,6 +96,14 @@ PY
 "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
     -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread
 "$CC" -std=gnu11 -O1 -I"$HERE/stubs" -o "$WORK/driver" "$HERE/driver.c" -ldl
+cat > "$WORK/libcensus.c" <<'C'                                  # another library of the process, as the game's own: it reads the clock through the library's table
+#include <time.h>
+#include <sys/time.h>
+long cen_now(void) { struct timespec ts; if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return -1; return ts.tv_sec; }
+long cen_time(void) { return (long)time(NULL); }
+long cen_day(void) { struct timeval tv; if (gettimeofday(&tv, 0) != 0) return -1; return tv.tv_sec; }
+C
+"$CC" -O1 -fPIC -shared -o "$WORK/libcensus.so" "$WORK/libcensus.c"
 nm -D --defined-only "$WORK/libzstd-jni-1.5.7-6.so" | awk '$2 == "T" && $3 !~ /^_(init|fini)$/ {print $3}' | sort -u > "$WORK/exported"
 sort -u "$SRC/exports.txt" > "$WORK/expected"
 if ! cmp -s "$WORK/exported" "$WORK/expected"; then echo "FAIL the host build does not export exactly exports.txt"; diff "$WORK/expected" "$WORK/exported" || true; exit 1; fi
@@ -107,6 +115,7 @@ export DELTA_DUMP_LICENCE_DIR="$WORK/licence"                # where the fake De
 rm -rf "$WORK/trace" "$WORK/licence"
 mkdir -p "$WORK/trace" "$WORK/licence"
 : > "$WORK/trace/raw-syscalls"                             # the engine's own calls to the kernel are relayed
+: > "$WORK/trace/census"                                      # (empty: the driver names the library to watch when it is loaded)
 echo 100000 > "$WORK/trace/shift"                            # the engine is to see the phone's clock 100000 s ahead
 rm -f "$WORK"/engine-test-*.dmp "$WORK"/test-log.txt "$WORK"/test-maps-*.txt
 set +e

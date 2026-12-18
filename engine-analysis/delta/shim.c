@@ -382,17 +382,22 @@ static const char *where(uintptr_t a) {                        /* an address as 
      licence/not-ours/    licence files that lay in Delta's folder and were not the copy's: put aside, not thrown away
      raw-syscalls         while this file exists, the engine's own calls to the kernel (svc #0 in its code) are relayed
                           by the shim, as the calls through the library are
+     census               libraries (a part of the file's name on each line) whose reads of the wall clock are counted,
+                          place by place: every ten seconds the log says which read how often (nothing is changed)
+     held-callers         places of those libraries (the name, +, the distance from the library's start, in hex) that
+                          are given the engine's clock, held as the engine's is
 
    The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
+    F_CENSUS, F_HELD,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
     "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
-    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls",
+    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -450,6 +455,14 @@ static int g_block_n[2][2];
 static int g_real_cur;
 static uintptr_t g_real[2][96];
 static int g_real_n[2];
+/* ---- the places of other libraries that are to be given the engine's clock (the file "held-callers") */
+static struct {
+    char name[64][64];
+    uintptr_t off[64];
+    int n;
+} g_held[2];
+static int g_held_cur;
+
 
 static void read_names(const char *path, char out[64][64], int *n) {
     *n = 0;
@@ -495,7 +508,27 @@ static void tune_refresh(void) {
     if (hours > 0 && seen > 0)
         hold = seen + (long long)(hours * 3600.0);
     int licensed = access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0;
-    int nb = g_block_cur ^ 1, nr = g_real_cur ^ 1;
+    int nb = g_block_cur ^ 1, nr = g_real_cur ^ 1, hr = g_held_cur ^ 1;
+    g_held[hr].n = 0;
+    {
+        FILE *f = fopen(TP(F_HELD), "r");
+        char line[160];
+        while (f && fgets(line, sizeof line, f) && g_held[hr].n < 64) {
+            for (int i = 0; line[i]; i++)
+                if (line[i] == '\n' || line[i] == '\r' || line[i] == ' ' || line[i] == '\t')
+                    line[i] = 0;
+            char *plus = strrchr(line, '+');
+            if (!plus || plus == line || strncmp(plus + 1, "0x", 2) != 0)
+                continue;
+            uintptr_t off = (uintptr_t)strtoull(plus + 3, NULL, 16);
+            int k = g_held[hr].n++;
+            *plus = 0;
+            snprintf(g_held[hr].name[k], 64, "%s", line);
+            g_held[hr].off[k] = off;
+        }
+        if (f)
+            fclose(f);
+    }
     read_names(TP(F_BLOCK), g_block[nb][0], &g_block_n[nb][0]);
     read_names(TP(F_BLOCK_LICENCED), g_block[nb][1], &g_block_n[nb][1]);
     int n = read_offsets(TP(F_REAL), g_real[nr], 96), from_file = n > 0;
@@ -509,10 +542,14 @@ static void tune_refresh(void) {
     g_seen = seen;
     g_hold = hold;
     g_licensed = licensed;
+    int held_was = g_held[g_held_cur].n;
     __atomic_store_n(&g_block_cur, nb, __ATOMIC_RELEASE);
     __atomic_store_n(&g_real_cur, nr, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_held_cur, hr, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_tune);
     int block_now = g_block_n[nb][0] * 1000 + g_block_n[nb][1];
+    if (first || g_held[hr].n != held_was)
+        say("the places of other libraries given the engine's clock (held-callers): %d", g_held[hr].n);
     if (first || shift != shift_was)
         say("the engine's clock runs %+lld s against the phone's (the file %s)", shift, TP(F_SHIFT));
     if (first || hold != hold_was)
@@ -1405,34 +1442,73 @@ static void patch_slot(uintptr_t slot, void *value) {
         mprotect((void *)pg, (size_t)page, prot);             /* as it was: the linker makes part of the table read-only on purpose */
 }
 
-static int patch_relocations(const Elf64_Rela *r, size_t n, uintptr_t symtab, uintptr_t strtab, size_t syment, int *slots) {
-    int done = 0;
+/* The slots of a module through which it calls the functions named in the table are made to point at the table's
+   functions (the library's own function is kept first). fallback is where the library's own function is looked for when
+   the slot holds nothing usable (the engine's handle for the engine: RTLD_DEFAULT for any other module). Returns the
+   number of slots changed; *named, if given, counts the slots of all named imports. */
+static int patch_relocations(const Elf64_Rela *r, size_t n, uintptr_t base, uintptr_t symtab, uintptr_t strtab, size_t syment, int *named,
+                             const struct hook *table, size_t count, void *fallback, int quiet) {
+    int changed = 0;
     for (size_t k = 0; k < n; k++, r++) {
         int type = (int)(r->r_info & 0xffffffffu);
         size_t sym = (size_t)(r->r_info >> 32);
         if ((type != 1025 && type != 1026) || sym == 0)      /* GLOB_DAT and JUMP_SLOT: the slots of named functions */
             continue;
-        (*slots)++;
+        if (named)
+            (*named)++;
         const char *name = (const char *)(strtab + ((const Elf64_Sym *)(symtab + sym * syment))->st_name);
-        for (size_t i = 0; i < sizeof g_hook_table / sizeof g_hook_table[0]; i++) {
-            struct hook *h = &g_hook_table[i];
+        for (size_t i = 0; i < count; i++) {
+            const struct hook *h = &table[i];
             if (strcmp(h->name, name) != 0)
                 continue;
-            uintptr_t slot = g_base + (uintptr_t)r->r_offset;    /* an import can have two slots: one for calls, one where its address is taken: both */
+            uintptr_t slot = base + (uintptr_t)r->r_offset;     /* an import can have two slots: one for calls, one where its address is taken: both */
             void *cur = *(void *volatile *)slot;
-            if (!cur || in_engine((uintptr_t)cur))              /* not bound yet (or bound to the engine's own stub): the library's own */
+            if (fallback != g_handle)                          /* another module: its slot may hold its own resolver stub */
+                cur = dlsym(fallback, name);
+            else if (!cur || in_engine((uintptr_t)cur))        /* not bound yet (or bound to the engine's own stub): the library's own */
                 cur = dlsym(g_handle, name);
             if (!cur)
                 break;
-            if (!*h->real) {
+            if (!*h->real)
                 *h->real = cur;
-                done++;
-            }
             patch_slot(slot, h->fn);
-            say("hook: %s, in the slot at E+0x%llx (was %s)", name, (unsigned long long)(slot - g_base), where((uintptr_t)cur));
+            changed++;
+            if (!quiet)
+                say("hook: %s, in the slot at E+0x%llx (was %s)", name, (unsigned long long)(slot - g_base), where((uintptr_t)cur));
         }
     }
-    return done;
+    return changed;
+}
+
+/* What the dynamic section of a loaded module names: 0 when it is not where it was looked for */
+static int module_dyn(const struct module *m, uintptr_t *symtab, uintptr_t *strtab, size_t *syment, uintptr_t *rela, size_t *relasz,
+                      uintptr_t *jmprel, size_t *pltrelsz) {
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)(void *)m->base;
+    const Elf64_Dyn *dyn = NULL;
+    for (size_t i = 0; i < m->phnum; i++)
+        if (m->phdr[i].p_type == PT_DYNAMIC)
+            dyn = (const Elf64_Dyn *)(void *)(m->base + m->phdr[i].p_vaddr);
+    if (!dyn || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0)
+        return 0;
+    *syment = sizeof(Elf64_Sym);
+    *symtab = *strtab = *rela = *jmprel = 0;
+    *relasz = *pltrelsz = 0;
+    for (; dyn->d_tag; dyn++) {
+        uintptr_t v = (uintptr_t)dyn->d_un.d_ptr;
+        if (v && v < m->base)                                 /* the linker may have added the load address already */
+            v += m->base;
+        switch (dyn->d_tag) {
+            case DT_SYMTAB: *symtab = v; break;
+            case DT_STRTAB: *strtab = v; break;
+            case DT_SYMENT: *syment = dyn->d_un.d_val; break;     /* a number, not an address */
+            case DT_RELA: *rela = v; break;
+            case DT_RELASZ: *relasz = dyn->d_un.d_val; break;
+            case DT_JMPREL: *jmprel = v; break;
+            case DT_PLTRELSZ: *pltrelsz = dyn->d_un.d_val; break;
+            default: break;
+        }
+    }
+    return *symtab && *strtab && (*rela || *jmprel);
 }
 
 static int hook_imports(void) {
@@ -1452,43 +1528,314 @@ static int hook_imports(void) {
     for (size_t i = 0; i < m.phnum; i++)
         if (m.phdr[i].p_type == PT_LOAD && g_base + m.phdr[i].p_vaddr + m.phdr[i].p_memsz > g_end)
             g_end = g_base + m.phdr[i].p_vaddr + m.phdr[i].p_memsz;
-    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)(void *)g_base;
-    const Elf64_Dyn *dyn = NULL;
-    for (size_t i = 0; i < m.phnum; i++)
-        if (m.phdr[i].p_type == PT_DYNAMIC)
-            dyn = (const Elf64_Dyn *)(void *)(g_base + m.phdr[i].p_vaddr);
-    if (!dyn || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0) {
-        say("hooks: the engine's header is not where it was looked for");
-        return 0;
-    }
-    uintptr_t symtab = 0, strtab = 0, rela = 0, jmprel = 0, syment = sizeof(Elf64_Sym), relasz = 0, pltrelsz = 0;
-    for (; dyn->d_tag; dyn++) {
-        uintptr_t v = (uintptr_t)dyn->d_un.d_ptr;
-        if (v && v < g_base)                                   /* the linker may have added the load address already */
-            v += g_base;
-        switch (dyn->d_tag) {
-            case DT_SYMTAB: symtab = v; break;
-            case DT_STRTAB: strtab = v; break;
-            case DT_SYMENT: syment = dyn->d_un.d_val; break;           /* a number, not an address */
-            case DT_RELA: rela = v; break;
-            case DT_RELASZ: relasz = dyn->d_un.d_val; break;
-            case DT_JMPREL: jmprel = v; break;
-            case DT_PLTRELSZ: pltrelsz = dyn->d_un.d_val; break;
-            default: break;
-        }
-    }
-    if (!symtab || !strtab || (!rela && !jmprel)) {
+    uintptr_t symtab = 0, strtab = 0, rela = 0, jmprel = 0;
+    size_t syment = sizeof(Elf64_Sym), relasz = 0, pltrelsz = 0;
+    if (!module_dyn(&m, &symtab, &strtab, &syment, &rela, &relasz, &jmprel, &pltrelsz)) {
         say("hooks: the engine's table of imports is not where it was looked for");
         return 0;
     }
-    int slots = 0, done = 0;
+    const size_t count = sizeof g_hook_table / sizeof g_hook_table[0];
+    int slots = 0, named = 0;
     if (rela)
-        done += patch_relocations((const Elf64_Rela *)(void *)rela, relasz / sizeof(Elf64_Rela), symtab, strtab, syment, &slots);
+        slots += patch_relocations((const Elf64_Rela *)(void *)rela, relasz / sizeof(Elf64_Rela), g_base, symtab, strtab, syment, &named, g_hook_table, count, g_handle, 0);
     if (jmprel)
-        done += patch_relocations((const Elf64_Rela *)(void *)jmprel, pltrelsz / sizeof(Elf64_Rela), symtab, strtab, syment, &slots);
-    say("hooks: %d of %d watched imports put between the engine and the library (the engine's table holds %d named slots; the engine is 0x%llx..0x%llx)",
-        done, (int)(sizeof g_hook_table / sizeof g_hook_table[0]), slots, (unsigned long long)g_base, (unsigned long long)g_end);
-    return done;
+        slots += patch_relocations((const Elf64_Rela *)(void *)jmprel, pltrelsz / sizeof(Elf64_Rela), g_base, symtab, strtab, syment, &named, g_hook_table, count, g_handle, 0);
+    int bound = 0;
+    for (size_t i = 0; i < count; i++)
+        bound += g_hook_table[i].real != NULL;
+    say("hooks: %d of %d watched imports put between the engine and the library (%d slot(s); the engine's table holds %d named slots; the engine is 0x%llx..0x%llx)",
+        bound, (int)count, slots, named, (unsigned long long)g_base, (unsigned long long)g_end);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ the clock as the other libraries of the process read it
+   The engine's window shows a clock that kept the real time although every read of the engine's own was held: it comes
+   from another library of the process (the game's own code, or the Android side).
+   The file "census" of the trace names libraries (a part of the file's name on each line): the slots through which
+   they ask the library for the wall clock are made to pass by the shim, which counts each place of use; every ten
+   seconds the log says which place read how often (lines "census:"). Nothing is changed for them by that.
+   The file "held-callers" names places, as the library's name, +, and the distance from its start in hexadecimal
+   (libroblox.so+0x1234): a clock read from one of them is given the engine's clock, held as the engine's is.
+   The libraries may be loaded after the engine starts (the game's comes with the game): they are looked for again
+   every two seconds. */
+struct map_entry {
+    uintptr_t start, end, base;                                    /* base: the start of the first piece of that file */
+    char name[64];                                                 /* the file's name (a mapping without a name is not kept) */
+};
+static struct map_entry g_maps[2][2048];
+static int g_maps_n[2], g_maps_cur;
+static pthread_mutex_t g_maps_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void maps_refresh(void) {
+    pthread_mutex_lock(&g_maps_lock);
+    int b = g_maps_cur ^ 1, n = 0;
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[1024];
+    while (f && fgets(line, sizeof line, f) && n < 2048) {
+        unsigned long lo, hi, offset, dmaj, dmin, ino;
+        char perms[8];
+        int used = 0;
+        if (sscanf(line, "%lx-%lx %7s %lx %lx:%lx %lu %n", &lo, &hi, perms, &offset, &dmaj, &dmin, &ino, &used) != 7 || !used)
+            continue;                                              /* (the count does not include %n) */
+        const char *path = line + used;
+        size_t len = strlen(path);
+        while (len && (path[len - 1] == '\n' || path[len - 1] == '\r'))
+            len--;
+        if (!len)
+            continue;                                              /* a mapping without a name */
+        const char *nm = path;
+        for (const char *s = path; *s; s++)                        /* the name alone: what follows the last slash */
+            if (*s == '/')
+                nm = s + 1;
+        struct map_entry *e = &g_maps[b][n];
+        memset(e, 0, sizeof *e);
+        e->start = (uintptr_t)lo;
+        e->end = (uintptr_t)hi;
+        snprintf(e->name, sizeof e->name, "%.*s", (int)(len - (size_t)(nm - path)), nm);
+        e->base = e->start;
+        for (int k = n - 1; k >= 0; k--)                           /* the first piece of that file (the maps come in order of address) */
+            if (strcmp(g_maps[b][k].name, e->name) == 0) {
+                e->base = g_maps[b][k].base;
+                break;
+            }
+        n++;
+    }
+    if (f)
+        fclose(f);
+    g_maps_n[b] = n;
+    __atomic_store_n(&g_maps_cur, b, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_maps_lock);
+}
+
+static const struct map_entry *map_of(uintptr_t a) {
+    int cur = __atomic_load_n(&g_maps_cur, __ATOMIC_ACQUIRE), lo = 0, hi = g_maps_n[cur];
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (g_maps[cur][mid].start <= a)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo > 0 && a < g_maps[cur][lo - 1].end ? &g_maps[cur][lo - 1] : NULL;
+}
+
+/* An address in the process as it can be written down: in the engine as E+0x...; else the file's name and the
+   distance from its start; else as it is */
+static const char *where_any(uintptr_t a) {
+    static char buf[4][96];
+    static int k;
+    char *b = buf[k++ & 3];
+    if (in_engine(a)) {
+        snprintf(b, 96, "E+0x%llx", (unsigned long long)(a - g_base));
+        return b;
+    }
+    const struct map_entry *e = map_of(a);
+    if (e)
+        snprintf(b, 96, "%s+0x%llx", e->name, (unsigned long long)(a - e->base));
+    else
+        snprintf(b, 96, "0x%llx", (unsigned long long)a);
+    return b;
+}
+
+#define CENSUS_MAX 256
+struct census_entry {
+    uintptr_t caller;
+    unsigned char kind;                                            /* 0 clock_gettime, 1 gettimeofday, 2 time */
+    unsigned short n_win, n_all;
+};
+static struct census_entry g_census[CENSUS_MAX];
+static int g_census_n;
+static pthread_mutex_t g_census_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void census_note(uintptr_t caller, int kind) {
+    pthread_mutex_lock(&g_census_lock);
+    int i = 0;
+    while (i < g_census_n && !(g_census[i].caller == caller && g_census[i].kind == kind))
+        i++;
+    if (i == g_census_n && i < CENSUS_MAX) {
+        g_census[i].caller = caller;
+        g_census[i].kind = (unsigned char)kind;
+        g_census_n++;
+    } else if (i >= CENSUS_MAX) {
+        i = CENSUS_MAX - 1;                                        /* the last place counts for all the others */
+    }
+    g_census[i].n_win++;
+    g_census[i].n_all++;
+    pthread_mutex_unlock(&g_census_lock);
+}
+
+static int held_caller(uintptr_t a) {
+    int cur = __atomic_load_n(&g_held_cur, __ATOMIC_ACQUIRE);
+    if (!g_held[cur].n)
+        return 0;
+    const struct map_entry *e = map_of(a);
+    if (!e)
+        return 0;
+    uintptr_t off = a - e->base;
+    for (int i = 0; i < g_held[cur].n; i++)
+        if (g_held[cur].off[i] == off && strcmp(g_held[cur].name[i], e->name) == 0)
+            return 1;
+    return 0;
+}
+
+static int (*census_real_clock_gettime)(clockid_t, struct timespec *);
+static int (*census_real_gettimeofday)(struct timeval *, void *);
+static time_t (*census_real_time)(time_t *);
+
+static int census_clock_gettime(clockid_t clk, struct timespec *ts) {
+    int r = census_real_clock_gettime(clk, ts);
+    if (r == 0 && ts && (clk == CLOCK_REALTIME || clk == CLOCK_REALTIME_COARSE)) {
+        uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+        if (held_caller(caller)) {
+            int held;
+            ts->tv_sec = (time_t)engine_time((long long)ts->tv_sec, 0, &held);
+        } else
+            census_note(caller, 0);
+    }
+    return r;
+}
+
+static int census_gettimeofday(struct timeval *tv, void *tz) {
+    int r = census_real_gettimeofday(tv, tz);
+    if (r == 0 && tv) {
+        uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+        if (held_caller(caller)) {
+            int held;
+            tv->tv_sec = (time_t)engine_time((long long)tv->tv_sec, 0, &held);
+        } else
+            census_note(caller, 1);
+    }
+    return r;
+}
+
+static time_t census_time(time_t *t) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    time_t r = census_real_time(t);
+    if (!held_caller(caller)) {
+        census_note(caller, 2);
+        return r;
+    }
+    int held;
+    r = (time_t)engine_time((long long)r, 0, &held);
+    if (t)
+        *t = r;
+    return r;
+}
+
+static const struct hook g_census_table[] = {
+    {"clock_gettime", (void *)census_clock_gettime, (void **)&census_real_clock_gettime},
+    {"gettimeofday", (void *)census_gettimeofday, (void **)&census_real_gettimeofday},
+    {"time", (void *)census_time, (void **)&census_real_time},
+};
+
+struct census_module {
+    char needle[64];
+    char name[80];
+    int done;
+};
+static struct census_module g_census_mod[8];
+static int g_census_mod_n, g_census_installed;
+
+struct needle_query {
+    const char *needle;
+    struct module *m;
+};
+
+static int census_find_module(struct dl_phdr_info *info, size_t size, void *data) {   /* the first library whose name holds the needle */
+    struct needle_query *q = (struct needle_query *)data;
+    (void)size;
+    if (!info->dlpi_name || !strstr(info->dlpi_name, q->needle))
+        return 0;
+    q->m->base = info->dlpi_addr;
+    q->m->phdr = info->dlpi_phdr;
+    q->m->phnum = info->dlpi_phnum;
+    snprintf(q->m->name, sizeof q->m->name, "%s", info->dlpi_name);
+    q->m->found = 1;
+    return 1;
+}
+
+
+/* Reads the file "census" again and, for a library not seen before, puts the shim between it and the wall clock. */
+static void census_install(void) {
+    char names[64][64];
+    int n = 0;
+    read_names(TP(F_CENSUS), names, &n);
+    for (int i = 0; i < n; i++) {
+        int k;
+        for (k = 0; k < g_census_mod_n && strcmp(g_census_mod[k].needle, names[i]) != 0; k++);
+        if (k == g_census_mod_n) {
+            if (g_census_mod_n >= 8)
+                continue;
+            memset(&g_census_mod[g_census_mod_n], 0, sizeof g_census_mod[0]);
+            snprintf(g_census_mod[g_census_mod_n].needle, sizeof g_census_mod[0].needle, "%s", names[i]);
+            g_census_mod_n++;
+        } else if (g_census_mod[k].done) {
+            continue;
+        }
+        struct module m;
+        memset(&m, 0, sizeof m);
+        struct needle_query q = {names[i], &m};
+        dl_iterate_phdr(census_find_module, &q);
+        if (!m.found)
+            continue;                                              /* not loaded yet: looked for again in two seconds */
+        const char *nm = m.name, *s;
+        for (s = m.name; *s; s++)
+            if (*s == '/')
+                nm = s + 1;
+        snprintf(g_census_mod[k].name, sizeof g_census_mod[k].name, "%s", nm);
+        g_census_mod[k].done = 1;
+        uintptr_t symtab = 0, strtab = 0, rela = 0, jmprel = 0;
+        size_t syment = sizeof(Elf64_Sym), relasz = 0, pltrelsz = 0;
+        int slots = 0;
+        if (module_dyn(&m, &symtab, &strtab, &syment, &rela, &relasz, &jmprel, &pltrelsz)) {
+            if (rela)
+                slots += patch_relocations((const Elf64_Rela *)(void *)rela, relasz / sizeof(Elf64_Rela), m.base, symtab, strtab, syment, NULL, g_census_table, 3, RTLD_DEFAULT, 1);
+            if (jmprel)
+                slots += patch_relocations((const Elf64_Rela *)(void *)jmprel, pltrelsz / sizeof(Elf64_Rela), m.base, symtab, strtab, syment, NULL, g_census_table, 3, RTLD_DEFAULT, 1);
+        }
+        if (slots > 0) {
+            g_census_installed = 1;
+            say("census: the clock as %s reads it is watched: %d slot(s) (the library at 0x%llx)", nm, slots, (unsigned long long)m.base);
+        } else
+            say("census: %s asks the library for the clock through no slot that could be found", nm);
+    }
+}
+
+/* Every ten seconds: which place read the clock how often */
+static void census_report(void) {
+    if (!g_census_installed)
+        return;
+    struct census_entry snap[CENSUS_MAX];
+    int n;
+    pthread_mutex_lock(&g_census_lock);
+    n = g_census_n;
+    memcpy(snap, g_census, (size_t)n * sizeof snap[0]);
+    for (int i = 0; i < n; i++)
+        g_census[i].n_win = 0;
+    pthread_mutex_unlock(&g_census_lock);
+    for (int i = 1; i < n; i++) {                                  /* the busiest first */
+        struct census_entry x = snap[i];
+        int j = i;
+        while (j > 0 && snap[j - 1].n_win < x.n_win) {
+            snap[j] = snap[j - 1];
+            j--;
+        }
+        snap[j] = x;
+    }
+    static const char *const kinds[] = {"clock_gettime", "gettimeofday", "time"};
+    int places = 0;
+    unsigned others = 0;
+    for (int i = 0; i < n; i++) {
+        if (!snap[i].n_win)
+            continue;
+        if (places < 12)
+            say("census: %s from %s: %u read(s) in 10 s (%u in all)", kinds[snap[i].kind], where_any(snap[i].caller), snap[i].n_win, snap[i].n_all);
+        else
+            others += snap[i].n_win;
+        places++;
+    }
+    if (places > 12)
+        say("census: and %u read(s) from %d other place(s)", others, places - 12);
 }
 
 /* The engine is plain from the moment its initialisers have run, before the app's JNI_OnLoad call returns: the first
@@ -1545,8 +1892,14 @@ static void *keeper(void *arg) {
 /* Reads the files of the trace again every second: what the engine is given can be changed while the app runs. */
 static void *tuner(void *arg) {
     (void)arg;
-    for (;;) {
+    for (int tick = 0;; tick++) {
         tune_refresh();
+        if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */
+            maps_refresh();
+            census_install();
+        }
+        if (tick % 10 == 9)
+            census_report();
         sleep(1);
     }
     return NULL;

@@ -124,9 +124,17 @@ tried without a new build:
 | `block`, `block-licensed` | hosts the engine does not reach, a part of a name on each line: always, and once a licence has been seen |
 | `no-restore` | while it exists, licence files that are gone are not put back |
 | `raw-syscalls` | while it exists at the app's start, the engine's own calls to the kernel (`svc #0` in its code) are relayed by the shim |
+| `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them |
+| `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
 
 A build with `keep_licence=0` keeps no licence, and for it there is no hold.
+
+**Where the engine's window gets its clock.** With all of the above the engine's own check is held, but the clock and
+the time left shown in the corner of its window kept the real time: they are not computed from a read of the engine's
+(through the library, by `syscall()`, by name through `dlsym`, nor through its own `svc #0` stubs, all watched now).
+They come from another library of the process. The census (`census`, `held-callers`) names the place, and that one
+place is given the held clock.
 
 ## On the phone
 

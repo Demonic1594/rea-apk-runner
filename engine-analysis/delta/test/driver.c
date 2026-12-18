@@ -243,6 +243,46 @@ int main(int argc, char **argv) {
     check(site[0] && v && v >= t0 - 3 && v <= t0 + 3, "a place named in real-time-callers is given the real time: the phone's, neither shifted nor held");
     v = fake_time ? fake_time() : 0;
     check(v && v >= held_at - 3 && v <= held_at + 3, "a place not named is still held (time())");
+    /* ---- the clock as other libraries of the process read it: counted (the file "census"), and a place given the engine's clock (held-callers) */
+    snprintf(p, sizeof p, "%s/libcensus.so", dir);
+    void *cen = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+    long (*cen_now)(void) = cen ? (long (*)(void))dlsym(cen, "cen_now") : NULL;
+    long (*cen_time)(void) = cen ? (long (*)(void))dlsym(cen, "cen_time") : NULL;
+    snprintf(p, sizeof p, "%s/trace/census", dir);
+    put_text(p, "libcensus\n");
+    sleep(3);                                                      /* the libraries the file names are looked for every two seconds */
+    t0 = (long)time(NULL);
+    v = cen_now ? cen_now() : -1;
+    check(v >= t0 - 3 && v <= t0 + 3, "another library of the process (libcensus.so, as the game's own) reads the clock through the shim now, and has the phone's time: neither shifted nor held");
+    for (int i = 0; i < 5; i++)
+        if (cen_now)
+            cen_now();
+    char coff[32] = "";                                            /* the place in libcensus.so that reads the clock, as the log names it */
+    for (int w = 0; w < 50 && !coff[0]; w++) {                     /* the count comes every ten seconds */
+        usleep(400000);
+        snprintf(p, sizeof p, "%s/test-log.txt", dir);
+        f = fopen(p, "r");
+        while (f && fgets(line, sizeof line, f)) {
+            const char *q = strstr(line, "census: clock_gettime from libcensus.so+0x");
+            if (q)
+                sscanf(q + strlen("census: clock_gettime from libcensus.so+0x"), "%31[0-9a-f]", coff);
+        }
+        if (f)
+            fclose(f);
+    }
+    check(coff[0], "every ten seconds the log says which place of the other library read the clock, and how often");
+    if (coff[0]) {
+        char text[96];
+        snprintf(text, sizeof text, "libcensus.so+0x%s\n", coff);
+        snprintf(p, sizeof p, "%s/trace/held-callers", dir);
+        put_text(p, text);
+        sleep(2);                                                  /* the file is read again every second */
+        v = cen_now ? cen_now() : -1;
+        check(v >= held_at - 3 && v <= held_at + 3, "a place named in held-callers is given the engine's clock: held");
+        v = cen_time ? cen_time() : -1;
+        t0 = (long)time(NULL);
+        check(v >= t0 - 3 && v <= t0 + 3, "another place of the same library keeps the phone's time");
+    }
     /* ---- the block */
     int (*fake_resolve)(const char *) = (int (*)(const char *))dlsym(real, "fake_resolve");
     snprintf(p, sizeof p, "%s/trace/block", dir);
