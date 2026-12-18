@@ -5,6 +5,22 @@ the compression library zstd-jni. The engine is packed: 19,661 functions encrypt
 obfuscated initialiser when the library is loaded. To read the engine (its key system, or what Delta-C changed in it)
 it has to be taken out of a running process.
 
+## What the shim watches
+
+The engine is obfuscated afresh at every build and keeps its text encrypted: it cannot be read, only watched. It calls
+the library through one table of slots, and the shim points the slots of 28 watched imports at its own functions, which
+note the call in `<build>-log.txt` and do what the engine asked for:
+
+- **the clock**: `CLOCK_REALTIME`, `gettimeofday`, `time` give the phone's time plus a shift — a number of seconds (it
+  may be negative) in `/sdcard/KawaiiDebug/delta-trace/shift`, read again every second, so that the engine's time can
+  be moved while the app runs. The clocks that measure durations (`CLOCK_MONOTONIC`, …) are left alone.
+- **files**: `open`, `fopen`, `stat`, `lstat`, `mkdir`, `unlink`, `remove`, `rename`, `readlink`: the path, the result,
+  and where in the engine it was asked (`E+0x...`: the address of the call in the engine).
+- **the network**: `getaddrinfo`, `socket`, `connect`, `sendto`, `recvfrom`: whom, never what (the engine ciphers it).
+- **what the engine logs** (`__android_log_vprint`), the **properties** it asks of the system (names only: a property
+  can name the phone), and **how it leaves**: `exit`, `_exit`, `abort`, and the syscalls `kill`, `tgkill`, `ptrace`, with
+  the engine's return addresses up the chain of frame pointers.
+
 ## What a dump build is
 
 The APK as it is, with:
@@ -39,10 +55,13 @@ gh run download RUN -R Demonic1594/rea-apk-runner --name delta-dump-build -D DIR
 
 The artifact holds `out_name.apk.enc` (sealed). For Delta-C: `release_asset='Delta-2.750.2046-03-patched.apk'`,
 `out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart), and
-`package='com.roblox.deltac' label='Delta-C dump'`: its own package, since each build has its own thrown-away key.
+`package='com.roblox.deltac' label='Delta-C dump'`: its own package, beside the other).
 
 Inputs `package` (default `com.roblox.delta`; empty keeps `com.roblox.client`), `label` (default `Delta dump`: the app's
-own name is Roblox, so the dump builds are told apart from it on the screen) and `signing` (default `throwaway`;
+own name is Roblox, so the dump builds are told apart from it on the screen) and `signing` (default `deltadump`:
+the one key of the dump builds, kept sealed on the release as `deltadump-key.tar.gz.enc`, so that every dump build
+installs over the one before it and what the user granted the app stays granted; `throwaway` for a key made on the
+runner and gone with it;
 `debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
 signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
 
