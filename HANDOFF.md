@@ -223,7 +223,9 @@ The whole set, 17-18 Dec. Run `50187119184` (all ten chains, `max_iterations` 12
 follow-up `50192417827` (the three chains that had run out of iterations: `permit-queue-2`, `permit-queue-6`,
 `sig-authorize`) 13 min; no third run was needed. Both ran on the commit with the flawed window (`4c88e64`): every chain
 came to what it came to on 14 Dec except `permit-queue-4`, which the flaw stopped at its third replay, so their table is
-that of 14 Dec without its two stubs (27 stubs, 34 branches). On 14 Dec the same work took ten runs over about 19 hours.
+that of 14 Dec without its two stubs (27 stubs, 34 branches). The first pipeline took eleven runs for the same work
+(ten with `resume` on 14 Dec, five of which failed and two were cancelled, then the final merge and verify early on
+15 Dec): 24.5 hours of run time, about 20 hours by the clock.
 Three chains need more than twelve iterations (`sig-authorize` thirteen stubs and a confirming replay; the permit's lines
 2 and 4 twelve tests each): with the default they go on in a follow-up run, as designed.
 
@@ -248,7 +250,8 @@ on the machine that ran it (on the runner: by a stop in the fetch's load, every 
 
 Its follow-up `50220864225` (`10512d9`: the four long chains) took 8 min (13 before): all four converged
 (`permit-queue-2` 11 stubs, `-4` 12, `-6` 14, `sig-authorize` 13) and no third run was needed. The whole set is 37 min
-against 82 with the block hook and about 19 hours on 14 Dec. The final table: 29 stubs; the build's 36 branches are
+(38 as GitHub times the two runs) against 82 with the block hook, and against about 20 hours over eleven runs on 14-15 Dec:
+31 times faster by the clock, 13 times against the runs of those days that succeeded, 39 against all the run time spent. The final table: 29 stubs; the build's 36 branches are
 exactly 14 Dec's (its three files byte for byte); the 37th is kept beside them and announced by the merge job
 (`::warning::`).
 
