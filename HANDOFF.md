@@ -165,21 +165,28 @@ instruction, so the work is in how many replays a chain makes and in what each d
 - The stream is logged light (`--fetch-light`): a fetch's number, handler and address, which is all `pipeline.py`
   reads. The full log (`--fetchlog` alone) reads 36 registers per fetch and works its key back; `authz-192.yml` still
   makes it.
-- A window (`--live-at`) opens where it is (`emu/window.py`): the fetch log marks the fetch the window opens at, the
-  run stops at the entry of the next block and is taken up there with the recording's hooks. Before, every instruction
-  and every memory access of the whole prefix went through a callback that did nothing. The stop must never be asked for
-  from inside the fetch's load (the first version did, `7820474` to `4c88e64`): a stop from a memory hook lets the load
-  run to its end, and it runs again after the resume with its register already written. That is nothing unless the load
-  reads the register it writes, and a handler of the engine does (`ldrh w1, [x25, x1]`): a window opened at such a fetch
-  sent the run to another place, and it stopped `permit-queue-4` at its third replay in the first full run. Such a flaw
-  can only stop a chain early; it cannot make a wrong stub.
+- A window (`--live-at`) opens where it is (`emu/window.py`): the fetch log's hook on the stream sees the load of the
+  fetch the window opens at, the run stops right there, asked for from inside that load's memory hook (it runs before
+  the load has written anything), and is taken up again at that load with the recording's hooks, after the registers a
+  load can write were put back as they were. The load is made a second time from the state it started in: the run is
+  the uninterrupted one, and the window begins with the fetch's own load. Before the window nothing is called per
+  instruction, per memory access or per block. Two earlier ways: the same stop with no register put back (`7820474` to
+  `4c88e64`) made the load run again with its destination register overwritten, which sends the run to another place
+  when the load reads that register (`ldrh w1, [x25, x1]`, a handler of the engine): it stopped `permit-queue-4` at its
+  third replay in the first full run. And a stop at the entry of the next block, from a block hook (`7c5a8e4`): exact,
+  but a Python call on every block of the run before the window; on the runner `sig-authorize` took 66 min instead of
+  27. That one stays as the fallback (`CTX_WINDOW_STOP=block`, or where `resume_works("load")` says no on a machine);
+  where neither works, the hooks are gated from the start. Such a flaw can only stop a chain early; it cannot make a
+  wrong stub.
 - `ctx.py --no-io` no longer installs the five hooks whose only work was writing to `/dev/null`.
 - The runs of an iteration go side by side, and from the second iteration on the experiment's own run records the
   window of the next jump when it lies within a window of the last one (a genuine run beside it records the same
   window): a pair of replays instead of three. Otherwise the windows are made at the jump, as before.
 - The emulator is `engine-analysis/emu` of the commit (the sealed `cap192-emu.tar.gz` gives the pipeline only its two
   signer files). `emu/selftest.py` and `pipeline-test.py` run first in every chain job, while it waits for the truth
-  of its native. With a light field log the emulator process has one block hook less (the emulator's own counts the blocks).
+  of its native. The replays of a chain do not count their blocks (`ctx.py --no-block-count`): the emulator's own block
+  hook did, a Python call on every block (a third of the time of a replay on the phone). Only the truth run counts: its
+  number of blocks sets the instruction limit of the replays. RESULT then says `blocks=none`.
 - Input `continue` (default 2): the chains that ran out of iterations, or were cut off by the limit of their job, go on
   in a follow-up run by themselves. The merge job lists every chain's status in the run's summary, and marks the chains
   that did not converge. A run with `resume` takes the truth of the newest former run that has one.
@@ -189,12 +196,15 @@ instruction, so the work is in how many replays a chain makes and in what each d
   sat finished for up to five s, and `pipeline-test.py` took 160 s where it takes 16 on the phone now.)
 - The hook's table (`minihook.c`) compares three pairs at a site (`MAX_PAIRS`), and several chains can choose at one
   site, each with its own pair. On 14 Dec four did at `E+32282b4` (x19): the merge kept the first three (the permit's
-  lines 2, 4 and 6) and dropped the lease-signature pair `2d4b1ff -> 2d4b140` without a word, although it named
-  `sig-authorize` at that site. So the table the phone's build is made from (29 stubs, 36 branches) lacks one of the
-  thirteen comparisons of the lease's signature. The merge now keeps every pair for the emulator (`stubs.spec`,
-  `stubs.json`) and lists the pairs the hook's table cannot hold in `report.md`, as an error annotation of the merge job,
-  and in `stubs.json` (`pairs_not_in_table`). To hold a fourth, `refuse[]` and `accept[]` in `minihook.c` must grow:
-  a change of the build inputs, not of the pipeline. It does not matter for the build of 15 Dec: asked of the emulator on
+  lines 2, 4 and 6) and dropped the lease-signature pair `2d4b1ff -> 2d4b140` without a word. The merge now keeps every
+  pair: `stubs.json` (`pairs`, `in_table`, `not_in_table`, `pairs_not_in_table`) and `stubs-all.spec` (the emulator's
+  table with all of them) hold all; `stubs.spec`, `minihook-lines.c` and `stubgen-lines.py` hold what the hook can,
+  three at a site, so that the build gets exactly what its hook can hold and `verify` proves that very table. The pairs
+  beyond are announced (`::warning::` on the merge job) and listed in `report.md`. For 1.9.4 the build's three files
+  are those of 14 Dec, byte for byte (29 stubs, 36 branches); `stubs-all.spec` has the 37th. (A first fix on 18 Dec
+  announced the overflow and dropped the pair all the same: an old guard on the line that appends. `pipeline-test.py`
+  tries it with four chains at one site now.) To hold a fourth, `refuse[]` and `accept[]` in `minihook.c` must grow: a
+  change of the build inputs, not of the pipeline. It does not matter for the build of 15 Dec: asked of the emulator on
   18 Dec, with the table as built (`nativeAuthorize`, the capture of 1.9.4), a lease whose signature has one bit flipped
   and one whose signature is all zero (what `NoKey` makes at home) are both accepted (x0 = 1). The dropped pair is not
   needed once the rest of the table is in place.
@@ -216,6 +226,14 @@ came to what it came to on 14 Dec except `permit-queue-4`, which the flaw stoppe
 that of 14 Dec without its two stubs (27 stubs, 34 branches). On 14 Dec the same work took ten runs over about 19 hours.
 Three chains need more than twelve iterations (`sig-authorize` thirteen stubs and a confirming replay; the permit's lines
 2 and 4 twelve tests each): with the default they go on in a follow-up run, as designed.
+
+With the window's flaw mended (`7c5a8e4`): run `50197710316` (the same inputs) took 69 min and its follow-up
+`50207368666` (the four chains that had run out of iterations: `permit-queue-2`, `-4`, `-6`, `sig-authorize`) 13 min.
+Every chain converged but the two loops; the table is 14 Dec's, stub by stub and pair by pair (29 stubs, 36 branches),
+and the four natives verify with it. `permit-queue-4` went through its third replay (2,038,397 fetches agreed with the
+truth) and found twelve stubs. That run took twice as long as the flawed one because its window needed a block hook:
+`sig-authorize` 66 min against 27, each of its replays about 200 s against 80-100 s, for the same blocks and the same
+refusals. Hence the window of `emu/window.py` as it is now (no block hook) and the replays without a block count.
 
 A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
 and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application

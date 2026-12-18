@@ -27,9 +27,10 @@ a line with "?" is a fetch whose key could not be followed.
 register is read (the full log reads 36 of them for each fetch and works the key back through the handler's
 blocks). engine-analysis/pipeline.py, which reads only the number, the handler and the address, runs with it.
 
-With --live-at N:L (ctx.py) the fetch log tells window.py when fetch N is being made; the run is stopped at the entry
-of the next block and resumed with the recording's hooks, and records L instructions from there on. Before the window
-nothing is called per instruction: the hooks were called for every instruction and every memory access of the whole run.
+With --live-at N:L (ctx.py) the fetch log tells window.py, from the memory hook of fetch N's load, that fetch N is being
+made; the run stops there and is taken up again with the recording's hooks, and records L instructions from that load on
+(window.py: the two ways of stopping, and what is put back between the runs). Before the window nothing is called per
+instruction or per block: the hooks used to be called for every instruction and every memory access of the whole run.
 """
 import array
 import os
@@ -78,7 +79,8 @@ class FetchLog:
         self.first, self.last = first, last
         self.light = light                  # light: only the number, the handler and the address of a fetch are written; no key is followed
         self.stop_before = None             # the number of the fetch at which the window of ctx.py --live-at opens
-        self.on_stop = None                 # ... and what is called when that fetch is being made (window.py)
+        self.on_stop = None                 # ... and what is called, with the load's address, when that fetch is being made (window.py); True: the run stops inside the load, the fetch is not counted
+        self.stopping = False               # the run is stopping inside a fetch's load: a fetch seen until the window takes the run up again is that one, again
         lively.bind(arm64_const)
         self.blocks = {}                  # first address of a block -> one number per instruction: the registers it writes, and the register an `eor` names
         self.dcache = {}                  # address -> (mnemonic, operands, reads, writes)
@@ -226,6 +228,8 @@ class FetchLog:
                 return
 
     def on_read(self, uc, access, address, size, value, ud):
+        if self.stopping:
+            return
         if size not in (1, 2, 4, 8):
             return
         pc = uc.reg_read(emu.PC)
@@ -233,10 +237,13 @@ class FetchLog:
         if not m.startswith("ld") or not writes:
             return
         if self.stop_before is not None and self.n == self.stop_before - 1:
-            # this is the fetch at which the window of ctx.py --live-at opens: the fetch is told of here, and counted
-            # like any other (window.py stops the run at the entry of the next block, never from inside this load)
+            # this is the fetch at which the window of ctx.py --live-at opens (window.py). Stopped from inside this load,
+            # the fetch is not counted here: the load is made again after the resume and is counted then. Stopped at the
+            # entry of the next block, the load has run to its end: it is counted like any other.
             self.stop_before = None
-            self.on_stop()
+            if self.on_stop(pc):
+                self.stopping = True
+                return
         if self.light:
             self.n += 1
             if self.first <= self.n <= self.last:

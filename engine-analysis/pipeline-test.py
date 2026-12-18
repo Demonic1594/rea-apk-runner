@@ -171,6 +171,33 @@ if __name__ == "__main__":
         verified = run(["verify", "--native", "authorize"] + case.common + ["--stubs", os.path.join(case.work, "stubs", "stubs.spec"),
                           "--truth", os.path.join(case.work, "truth"), "--out", os.path.join(case.work, "verify")], case.env)
         check("verify authorize: the same end; the stream is the truth's own to the end" in verified, "the genuine run with the table is the truth's own")
+        # four chains choose at one site, four pairs in all: the hook's table compares three there (on 14 Dec the fourth was dropped
+        # without a word; the first fix reported it and dropped it all the same)
+        four = os.path.join(case.work, "chains-4")
+        for k, name in enumerate("abcd"):
+            c4 = json.loads(json.dumps(c))
+            c4["chain"] = "one-site-" + name
+            for st in c4["stubs"]:
+                if st["site"] == sites[0]:
+                    st["pairs"] = [[pr[0] + 0x40 * k, pr[1] + 0x40 * k] for pr in st["pairs"]]
+            os.makedirs(os.path.join(four, "chain-" + name), exist_ok=True)
+            with open(os.path.join(four, "chain-" + name, "chain.json"), "w") as f:
+                json.dump(c4, f)
+        out4 = os.path.join(case.work, "stubs-4")
+        merged4 = run(["merge", "--chains", four, "--out", out4, "--version", "1.9.4", "--engine", os.path.join(case.work, "cap192", "1", "engine")], {})
+        with open(os.path.join(out4, "stubs.json")) as f:
+            j4 = json.load(f)
+        read4 = lambda n: open(os.path.join(out4, n)).read()
+        at = [st for st in j4["stubs"] if st["site"] == sites[0]][0]
+        hook = [l for l in read4("minihook-lines.c").splitlines() if l.startswith("    {0x%x," % sites[0])]
+        verified4 = run(["verify", "--native", "authorize"] + case.common + ["--stubs", os.path.join(out4, "stubs.spec"),
+                            "--truth", os.path.join(case.work, "truth"), "--out", os.path.join(case.work, "verify-4")], case.env)
+        check(j4["pairs_not_in_table"] == 1 and len(at["pairs"]) == 4 and len(at["in_table"]) == 3 and at["not_in_table"] == [[at["pairs"][3][0], at["pairs"][3][1]]]
+              and "3 stub(s), 6 branch(es)" in merged4 and "(5 in the table of the build" in merged4 and "::warning::1 pair(s) do not fit the hook's table" in merged4
+              and len(hook) == 1 and ", 3, {" in hook[0] and ("0x%x, 0x%x, 0x%x}" % tuple(pr[0] for pr in at["in_table"])) in hook[0]
+              and len(read4("stubs-all.spec")) > len(read4("stubs.spec"))
+              and "the stream is the truth's own to the end" in verified4,
+              "four chains choose at one site: every pair is kept (%d), the build's table and the hook's rows hold three, the fourth is announced, and the genuine run with the build's table is the truth's own" % len(at["pairs"]))
         shutil.rmtree(case.work, ignore_errors=True)
 
     print("--- a chain that runs out of iterations, and goes on", flush=True)

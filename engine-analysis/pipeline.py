@@ -28,8 +28,11 @@ makes and what each does per instruction:
 
   - the stream is logged light (--fetch-light: the number, the handler and the address of a fetch; all this file reads);
     the full log reads 36 registers for each fetch and works its key back;
-  - a window (--live-at) opens where it is: the run is stopped at its fetch and taken up with the recording's hooks,
-    so the instructions before it are not called back per instruction and per memory access;
+  - a window (--live-at) opens where it is: the run is stopped in the memory hook of its fetch's load, the load's
+    registers put back, and taken up at that load with the recording's hooks, so that nothing is called per
+    instruction, per memory access or per block before it (emu/window.py);
+  - the replays do not count their blocks (--no-block-count: a Python call on every block); the truth does, and its
+    number sets the instruction limit of the replays;
   - the runs of an iteration go side by side (the experiment beside the genuine stream with the same stubs), and when
     the stub of the iteration before moved the run on, these two record the windows of the new jump on the way: a pair
     of replays instead of three.
@@ -549,11 +552,18 @@ def pc_a(L, j):
 
 # -------------------------------------------------------------------------------------------- the emulator
 
+def nblocks(res):
+    """the blocks of a run as a text: "?" where they were not counted (the replays run with --no-block-count)"""
+    return "?" if res.get("blocks") is None else res["blocks"]
+
+
 class Emu:
     def __init__(self, o):
         self.o = o
 
-    def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None, limit=None):
+    def command(self, native, *, patch=None, tamper=None, shift=0, fetchlog=None, fetch_first=None, live=None, live_at=None, limit=None, count=False):
+        """the command line of one replay. count: the blocks and the instructions are counted (a Python call on every block);
+        only the truth needs it: its number of blocks sets the limit of the replays"""
         cap = os.path.join(self.o.capture, self.o.pid)
         stem = os.path.join(cap, "cap-%s-%s-%s" % (self.o.pid, self.o.call, CAPTURE_NAME.get(native, native)))
         cmd = [sys.executable, os.path.join(self.o.emu, "ctx.py"), stem, "--profile", self.o.version,
@@ -561,6 +571,8 @@ class Emu:
                "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", hex(NATIVES[self.o.version][native]),
                "--brief", "--quiet", "--no-io", "--time-shift", str(shift), "--cert", self.o.cert,
                "--max-instructions", str(limit or self.o.max_instructions)]
+        if not count:
+            cmd += ["--no-block-count"]
         if self.o.uid is not None:
             cmd += ["--uid", str(self.o.uid)]
         if self.o.android_id:
@@ -697,6 +709,7 @@ def cmd_truth(o):
     kw = {"fetchlog": log}
     if o.native == "queue":
         kw["tamper"] = "1:show:400"            # only shows the permit: its lines are where the permit chains flip a bit
+    kw["count"] = True                         # its number of blocks sets the instruction limit of every replay
     res = Emu(o).run(o.native, os.path.join(o.out, o.native), **kw)
     if not os.path.exists(log):
         with open(os.path.join(o.out, o.native) + ".out", encoding="utf-8", errors="replace") as f:
@@ -873,7 +886,7 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
             os.remove(tag + ".fetch.txt")
             break
         log.append("iteration %d: %s x0=%s blocks=%s (%d s); the stream agrees for %s" % (
-            it, res["stopped"], res["x0"], res["blocks"], res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
+            it, res["stopped"], res["x0"], nblocks(res), res["seconds"], "the whole true run" if d is None else "%s fetches" % d["agreed"]))
         print(log[-1], flush=True)
         if Emu.same_end(truth, res):
             # it returns what the true run returns: what the stream still does differently (if anything) is data
@@ -998,34 +1011,48 @@ def cmd_merge(o):
             key = (st["site"], st["reg"], st.get("reg2"), bool(st.get("absolute")))
             if key in seen:
                 for pr in st["pairs"]:
-                    if pr[0] not in [x[0] for x in seen[key]["pairs"]] and len(seen[key]["pairs"]) < MAX_PAIRS:
+                    if pr[0] not in [x[0] for x in seen[key]["pairs"]]:     # every pair is kept here: the hook's three at a site are chosen below
                         seen[key]["pairs"].append(pr)
                     if st.get("what") and st["what"] not in seen[key]["what"].split("; "):
                         seen[key]["what"] += "; " + st["what"]
             else:
                 seen[key] = dict(st)
                 stubs.append(seen[key])
-    stubs = with_caves(stubs, o.cave)
-    # Several chains can choose at one site, each with its own pair. The emulator's table (stubs.spec, --patch) takes them
-    # all; the hook's table in minihook.c compares three at a site: the pairs beyond them are kept in stubs.json and
-    # listed in report.md. (On 14 Dec the fourth pair of a site was dropped without a word: the table the phone's build
-    # was made from lacks one of the thirteen comparisons of the lease's signature.)
+    stubs.sort(key=lambda s: (s["site"], s["reg"], s.get("reg2") or -1))          # in the order with_caves lays them out
     for st in stubs:
-        st["in_table"], st["not_in_table"] = [list(p) for p in st["pairs"][:MAX_PAIRS]], [list(p) for p in st["pairs"][MAX_PAIRS:]]
+        st["in_table"], st["not_in_table"] = [tuple(p) for p in st["pairs"][:MAX_PAIRS]], [tuple(p) for p in st["pairs"][MAX_PAIRS:]]
+    # Several chains can choose at one site, each with its own pair; the hook's table in minihook.c compares three at a
+    # site. What the build gets is what its hook can hold: stubs.spec, minihook-lines.c and stubgen-lines.py come from
+    # one list, the stubs with the pairs of the hook's table, so that the caves agree and verify proves the very table
+    # the phone will carry. Every pair is in stubs.json, and in stubs-all.spec for the emulator. (On 14 Dec the fourth
+    # pair of a site was dropped without a word: the table the phone's build was made from lacks one of the thirteen
+    # comparisons of the lease's signature. It does not matter there, the emulator shows; the next one may.)
+    build = with_caves([dict(st, pairs=list(st["in_table"])) for st in stubs], o.cave)
+    every = with_caves([dict(st) for st in stubs], o.cave)
+    for st, b in zip(stubs, build):
+        st["cave"] = b["cave"]                                       # the cave of the build's table
     engine = Engine(o.engine)
-    not_zero = ["0x%x" % st["cave"] for st in stubs if engine.pieces and not engine.is_zero(st["cave"], slot_of(st))]
+    not_zero = ["0x%x" % st["cave"] for st in build if engine.pieces and not engine.is_zero(st["cave"], slot_of(st))]
+    end_of_build = build[-1]["cave"] + slot_of(build[-1]) if build else 0
+    beyond = [st for st in every if st["cave"] + slot_of(st) > end_of_build]        # the longer stubs push the later ones past the build's caves
+    not_zero_all = ["0x%x" % st["cave"] for st in beyond if engine.pieces and not engine.is_zero(st["cave"], slot_of(st))]
     with open(os.path.join(o.out, "stubs.json"), "w") as f:
         json.dump({"version": o.version, "stubs": stubs, "chains": report, "not_converged": bad, "caves_not_zero": not_zero,
                    "pairs_not_in_table": sum(len(st["not_in_table"]) for st in stubs)}, f, indent=1)
     with open(os.path.join(o.out, "stubs.spec"), "w") as f:
-        f.write(spec_of(stubs))
+        f.write(spec_of(build))
+    with open(os.path.join(o.out, "stubs-all.spec"), "w") as f:
+        f.write(spec_of(every))
     with open(os.path.join(o.out, "minihook-lines.c"), "w") as f:
-        f.write("\n".join(minihook_lines(stubs)) + ("\n" if stubs else ""))
+        f.write("\n".join(minihook_lines(build)) + ("\n" if build else ""))
     with open(os.path.join(o.out, "stubgen-lines.py"), "w") as f:
-        f.write("\n".join(stubgen_lines(stubs)) + ("\n" if stubs else ""))
+        f.write("\n".join(stubgen_lines(build)) + ("\n" if build else ""))
+    outside = [(st, pr) for st in stubs for pr in st["not_in_table"]]
+    branches, in_build = sum(len(s["pairs"]) for s in stubs), sum(len(s["pairs"]) for s in build)
     lines = ["# the stubs of %s" % o.version, "",
-             "%d stub(s), %d branch(es), from the chains that converged. The caves start at E+0x%x." % (
-                 len(stubs), sum(len(s["pairs"]) for s in stubs), o.cave), ""] + report + [""]
+             "%d stub(s), %d branch(es), from the chains that converged%s. The caves start at E+0x%x." % (
+                 len(build), branches, (" (%d in the table of the build: its hook compares three at a site)" % in_build) if outside else "", o.cave),
+             ""] + report + [""]
     lines += ["| where | register | refused -> accepted | kind | what |", "|---|---|---|---|---|"]
     for st in stubs:
         lines.append("| `E+0x%x` | x%d%s | %s | %s | %s |" % (
@@ -1034,11 +1061,12 @@ def cmd_merge(o):
             st.get("what", "")))
     outside = [(st, pr) for st in stubs for pr in st["not_in_table"]]
     if outside:
-        lines += ["", "**%d pair(s) do not fit the hook's table** (minihook.c compares three at a site): they are in stubs.spec and stubs.json, "
-                  "not in minihook-lines.c. The build forces the other comparisons of their chains, not these." % len(outside),
+        lines += ["", "**%d pair(s) do not fit the hook's table** (minihook.c compares three at a site): they are in stubs.json and in "
+                  "stubs-all.spec (for the emulator), not in stubs.spec nor in minihook-lines.c: the build does not force them. To hold "
+                  "more, `refuse[]` and `accept[]` in minihook.c must grow." % len(outside),
                   "", "| where | register | refused -> accepted | what |", "|---|---|---|---|"]
         lines += ["| `E+0x%x` | x%d%s | `%x -> %x` | %s |" % (st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "", pr[0], pr[1], st.get("what", "")) for st, pr in outside]
-        print("::error::%d pair(s) do not fit the hook's table (three comparisons at a site): %s" % (
+        print("::warning::%d pair(s) do not fit the hook's table (three comparisons at a site): %s. Kept in stubs.json and stubs-all.spec, not in the build's table (stubs.spec, minihook-lines.c); to hold a fourth, refuse[] and accept[] in minihook.c must grow" % (
             len(outside), "; ".join("E+0x%x x%d %x -> %x" % (st["site"], st["reg"], pr[0], pr[1]) for st, pr in outside)))
     if bad:
         lines += ["", "**Not converged** (their stubs are not in the table): %s." % ", ".join(bad)]
@@ -1046,6 +1074,8 @@ def cmd_merge(o):
             lines += ["", "Found there, for the record:"] + unused
     if not_zero:
         lines += ["", "**The cave is not zero at:** %s (move --cave)." % ", ".join(not_zero)]
+    if not_zero_all:
+        lines += ["", "**stubs-all.spec** (every pair, for the emulator): its stubs reach past the build's caves, and the cave is not zero at: %s." % ", ".join(not_zero_all)]
     lines += ["", "The genuine runs with this table are checked by the next job (verify): same end, same stream.", ""]
     with open(os.path.join(o.out, "report.md"), "w") as f:
         f.write("\n".join(lines))
@@ -1069,7 +1099,7 @@ def cmd_verify(o):
     print("verify %s: %s; the stream %s (the truth x0=%s in %s blocks; with the stubs x0=%s in %s blocks)" % (
         o.native, "the same end" if Emu.same_end(truth, res) else "DIFFERENT",
         "is the truth's own to the end" if d is None else "leaves the truth's after %s fetches (a stub turned a jump that was not its own)" % d["agreed"],
-        truth["x0"], truth["blocks"], res["x0"], res["blocks"]), flush=True)
+        truth["x0"], truth["blocks"], res["x0"], nblocks(res)), flush=True)
     sys.exit(0 if ok else 1)
 
 

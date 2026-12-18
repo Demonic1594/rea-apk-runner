@@ -9,19 +9,21 @@
 #   truth   the genuine run of every native needed, with its log of the stream          (one job per native)
 #   chain   one experiment per job, each followed until its run returns what the true run returns
 #   merge   every chain's stubs in one table: the emulator's --patch, the rows for minihook.c and patchkit-stubgen.py
+#           (what the hook can hold: three comparisons at a site; every pair is in stubs.json and stubs-all.spec)
 #   verify  the genuine runs with the merged stubs: each must end as its truth did
 #
 # The chains: sig-authorize (a bit of the lease's signature flipped), permit-queue-1..6 (a bit of one line of the
 # permit), time-valid, time-begin, time-queue (every clock 200 seconds ahead). engine-analysis/pipeline.py does
 # the work; section 10 of engine-analysis/REPORT-vm-of-the-engine.md says what a stub is.
 #
-# The output is the artifact stubs-<version> (report.md, stubs.json, stubs.spec, minihook-lines.c,
+# The output is the artifact stubs-<version> (report.md, stubs.json, stubs.spec, stubs-all.spec, minihook-lines.c,
 # stubgen-lines.py). The capture itself is never published: the truth is sealed, and the logs hold no secret.
 #
 # What a run costs, and what is done about it. Every replay is the whole native from its first instruction, so a chain is
 # kept to as few replays as possible: the stream is logged light (the number, the handler and the address of a fetch: all
-# pipeline.py reads), a window opens where it is (the run is stopped at its fetch and taken up with the recording's hooks),
-# the runs of an iteration go side by side, and the windows of the next jump are usually recorded on the way.
+# pipeline.py reads), a window opens where it is (the run is stopped in the memory hook of its fetch's load and taken up
+# again at that load), the replays do not count their blocks, the runs of an iteration go side by side, and the windows
+# of the next jump are usually recorded on the way.
 #
 # The emulator is engine-analysis/emu of this commit (a change of it is a change of the pipeline's commit, never a stale
 # sealed copy); only its two signer files come from the sealed asset cap192-emu.tar.gz. Its own check and pipeline.py's own

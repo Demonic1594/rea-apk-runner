@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--brief", action="store_true", help="one line at the end: the outcome of the run as key=value pairs")
     ap.add_argument("--no-io", action="store_true", help="no trace, data, imports or reads files")
+    ap.add_argument("--no-block-count", action="store_true", help="do not count the blocks and the instructions run (RESULT says blocks=none; a run that reaches the instruction limit is reported as stopped, and says so): the count is a Python call on every block, and nothing reads it in a replay of engine-analysis/pipeline.py. Kept anyway when the instruction limit is 2e9 or more: the engine's wall clock advances with the count")
     ap.add_argument("--allreads", action="store_true", help="the reads file lists the thread's stack too")
     ap.add_argument("--slice", default=None, help="with --taint: per fetch, the instructions of its handler that touch field-derived data or decide where to go, to this file")
     ap.add_argument("--live", default=None, help="record every instruction the engine executes with its register values and memory accesses, to this file (for engine-analysis/lively.py)")
@@ -153,6 +154,7 @@ def main():
     t.dumps = o.dumps; t.cert = o.cert; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
+    t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
     e = emu.Emu(t)
     result = {}
     if captured and P["javavm"] is None and o.maps:
@@ -351,7 +353,7 @@ def main():
 
     # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
     # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
-    # emulator's own block hook then counts the blocks.
+    # emulator's own block hook then counts the blocks, unless --no-block-count.
     if o.trace or o.tail or o.stop_after or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
         e.uc.hook_add(UC_HOOK_BLOCK, on_block)
     fetchlog = None
@@ -524,7 +526,7 @@ def main():
     try:
         e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
-            window.open()
+            window.open()                                                  # ... from where its pc points: at the fetch's load, or at the entry of the block after it
             e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),
                           count=max(1, o.max_instructions - e.icount))
             print("ctx: window: " + window.describe(), flush=True)
@@ -536,7 +538,7 @@ def main():
         elif time.time() - t0 >= 4 * 3600 - 30:
             e.stopped = "timed out after 4 h at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
         else:
-            e.stopped = "stopped at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)
+            e.stopped = "stopped at 0x%x%s" % (e.uc.reg_read(A.UC_ARM64_REG_PC), " (the instruction limit, as the blocks were not counted)" if not e.o.count_blocks else "")
     log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, e.nblocks, time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if o.taint:
         taint_file.write(tracker.trailer())
@@ -549,8 +551,8 @@ def main():
         slice_file.write(tracker.slice_head + "".join(tracker.slice_cur))
         slice_file.close()
     result["stopped"] = e.stopped
-    result["blocks"] = e.nblocks
-    result["instructions"] = e.icount
+    result["blocks"] = e.nblocks if e.o.count_blocks else None       # not counted (--no-block-count): none
+    result["instructions"] = e.icount if e.o.count_blocks else None
     result["message"] = None
     try:
         heap = e.rd(emu.HEAP, 0x4000)

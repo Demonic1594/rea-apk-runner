@@ -432,7 +432,8 @@ class Emu:
         self.errno_ptr = self.alloc(16)
         uc.hook_add(UC_HOOK_CODE, self.on_exit, begin=EXITS, end=EXITS + 0xFFF)
         uc.hook_add(UC_HOOK_INTR, self.on_intr)
-        uc.hook_add(UC_HOOK_BLOCK, self.on_block)
+        if getattr(self.o, "count_blocks", True):             # a Python call on every block: only where the count is read (ctx.py --no-block-count)
+            uc.hook_add(UC_HOOK_BLOCK, self.on_block)
         uc.hook_add(UC_HOOK_MEM_UNMAPPED, self.on_unmapped)
 
     def apply_rwdiff(self):
