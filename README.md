@@ -8,8 +8,9 @@ on GitHub Actions, for analyses that cannot run on the phone (no JVM, aarch64 PR
   (headless JADX engine + full JDK, x64)
 
 The runner is `ubuntu-24.04` (x64) with Temurin 21 (full JDK), Node 24, `rea-agents`
-from npm, and the pinned `jadx-headless-mcp-0.7.1-all.jar` engine
-(SHA-256 `6e5eacf5...ff75`, verified on every run per REA's Android guide).
+from npm, and the pinned `jadx-headless-mcp-0.8.0-all.jar` engine
+(SHA-256 `4b9a01c2...a2372`, verified on every run per REA's Android guide:
+rea-agents 7.2.0 expects engine 0.8.0 and refuses 0.7.1; the pin follows REA's `android/JadxRelease.js`).
 
 ## Dispatch an analysis
 
