@@ -263,7 +263,9 @@ remade in the run for every native that is verified.
 
 ## 7. A new vendor version: the path (what 1.9.4 took)
 
-1. The vendor APK (the user provides it): seal it to the public `targets` as `base_<tag>.apk.enc`; register the
+1. The vendor APK (the user provides it: it is put in `/sdcard/apks/` on the phone, the folder that holds the one build
+   the user installs, as `kawaii-<version>-...apk`; the vendor's is the file that is not ours): seal it to the public
+   `targets` as `base_<tag>.apk.enc`; register the
    version in `build_nokey.py` (`BASES`), `check_apks.py` (`ROBLOX`: the Roblox version it is built for;
    1.9.4 = 2.749.1427) and `kawaii-build.yml` (its asset; from 1.9.4 on `classes2` is patched from the
    version's own dex).
@@ -281,6 +283,12 @@ remade in the run for every native that is verified.
    natives; `splice_stubs.py <minihook-lines.c> <version>` into `mini/minihook.c`; copy it to
    `engine-analysis/capture/minihook.c` and commit.
 6. Build, download, ONE apk in `apks/`, tell the user.
+
+What that takes, with the pipeline of 18 Dec (the plan agreed with the user for 1.9.5): about 7 hours end to end when
+the engine brings no new shape of check. The port and the capture build 4 to 6 h (one case measured, 1.9.4: at most
+6 h, and its Java side needed two renames); the user's capture run 15 to 20 min, a genuine pass of the licence, the
+phone awake and AndCode open while the agent works; then about 1.5 h to the final build (the profile 20 to 30 min,
+the pipeline 40, merge, splice, build). A shape of check not seen before costs a day of analysis more (1.9.4 had two).
 
 ## 8. The phone
 
