@@ -47,6 +47,7 @@ jobs:
           RELEASE_ASSET: ${{ inputs.release_asset }}
           LIB: ${{ inputs.lib || 'lib/arm64-v8a/libroblox.so' }}
           WANT: ${{ inputs.want || 'tick,time,clock,date,now' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -m pip install --quiet cryptography pyelftools
