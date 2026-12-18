@@ -11,6 +11,7 @@ name: delta-dump
 #   signing        throwaway: a key made on the runner for this build and gone with it (the default). debug2: the key
 #                  the user's Kawaii builds carry (the secrets of kawaii-build.yml), for a build that is to install over
 #                  one of them: only with the APK's own package, since Android matches package and certificate together.
+#   label          the application's name on the screen (the app's is Roblox): the dump builds are told apart from it
 #   out_name       the name of the build, without .apk
 #   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
 #
@@ -28,6 +29,10 @@ on:
         description: 'The application''s package in the build (default com.roblox.delta: beside the app it was taken from; empty: its own)'
         required: false
         default: 'com.roblox.delta'
+      label:
+        description: 'The application''s name on the screen (default: Delta dump; empty keeps the app''s own, Roblox)'
+        required: false
+        default: 'Delta dump'
       signing:
         description: 'throwaway (a key made here, gone with the runner) or debug2 (the key of the user''s Kawaii builds)'
         required: false
@@ -79,6 +84,7 @@ jobs:
         env:
           RELEASE_ASSET: ${{ inputs.release_asset }}
           PACKAGE: ${{ inputs.package }}
+          LABEL: ${{ inputs.label }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -86,7 +92,8 @@ jobs:
           source tools/assets.sh
           assets work "$RELEASE_ASSET"
           set -- "work/$RELEASE_ASSET" work/libzstd-jni-1.5.7-6.so work/unsigned.apk
-          if [ -n "$PACKAGE" ]; then set -- "$@" --package "$PACKAGE"; fi
+          if [ -n "$PACKAGE" ] && [ -n "$LABEL" ]; then set -- "$@" --package "$PACKAGE" --label "$LABEL"
+          elif [ -n "$PACKAGE" ]; then set -- "$@" --package "$PACKAGE"; fi
           python3 engine-analysis/delta/repack.py "$@"
 
       - name: Sign, check with Android's own tools, and seal
@@ -94,6 +101,7 @@ jobs:
           OUT_NAME: ${{ inputs.out_name || 'delta-2.750.2046-03-dump' }}
           PACKAGE: ${{ inputs.package }}
           SIGNING: ${{ inputs.signing || 'throwaway' }}
+          LABEL: ${{ inputs.label }}
         run: |
           set -euo pipefail
           umask 077
@@ -116,6 +124,8 @@ jobs:
           GOT="$(sed -nE "s/^package: name='([^']+)'.*/\1/p" out/badging.txt)"
           WANT="${PACKAGE:-com.roblox.client}"
           [ "$GOT" = "$WANT" ] || { echo "::error::the package is $GOT, not $WANT"; exit 1; }
+          GOTL="$(sed -nE "s/^application-label:'(.*)'$/\1/p" out/badging.txt)"
+          if [ -n "$LABEL" ]; then [ "$GOTL" = "$LABEL" ] || { echo "::error::the label is $GOTL, not $LABEL"; exit 1; }; fi
           "$BT/zipalign" -c -p 4 "work/$OUT_NAME.apk" && echo "zipalign: ok"
           "$BT/apksigner" verify --verbose --print-certs "work/$OUT_NAME.apk" | grep -E "Verified using|certificate SHA-256" | sed 's/^ *//'
           python3 tools/assetcrypt.py encrypt "work/$OUT_NAME.apk" "out/$OUT_NAME.apk.enc"

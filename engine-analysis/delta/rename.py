@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Renames an APK's application in its binary manifest: the package, and what is named after it.
 
-Usage: rename.py APK.in APK.out PACKAGE            (or: import rename; rename.manifest(bytes, package) -> bytes)
+Usage: rename.py APK.in APK.out PACKAGE [LABEL]   (or: import rename; rename.manifest(bytes, package, label) -> bytes)
+
+LABEL, if given, becomes the application's name on the screen as a literal in the manifest (it was a resource).
 
 Roblox's client (and Delta's, which is Roblox's client) is com.roblox.client. Under another package it installs
 beside it instead of over it. What has to change is in AndroidManifest.xml alone: the package, the authorities of the
@@ -109,8 +111,30 @@ def _named_after_package(b):
     return out, strings, elements
 
 
-def manifest(b, package):
-    """the binary manifest with the package renamed; refuses a manifest that is not as expected"""
+def _set_literal(b, tag, attr, index):
+    """in the element <tag>, the attribute attr becomes the literal string number index (it was a resource)"""
+    _, hsize, size = struct.unpack_from("<HHI", b, 0)
+    off, done = hsize, False
+    while off + 8 <= len(b):
+        ctyp, chsize, csize = struct.unpack_from("<HHI", b, off)
+        if ctyp == 0x0102:
+            ns, name, astart, asize, acount = struct.unpack_from("<IIHHH", b, off + 16)
+            strings, _, _, _ = _pool(b, 8)
+            if strings[name] == tag:
+                for k in range(acount):
+                    a = off + 16 + astart + k * asize
+                    if strings[struct.unpack_from("<I", b, a + 4)[0]] == attr:
+                        struct.pack_into("<I", b, a + 8, index)                  # rawValue
+                        struct.pack_into("<BI", b, a + 15, 0x03, index)         # TYPE_STRING, the string's number
+                        done = True
+        off += csize
+    assert done, "no %s attribute in a <%s> element" % (attr, tag)
+    return b
+
+
+def manifest(b, package, label=None):
+    """the binary manifest with the package renamed (and the application's label made the literal `label`, if one is
+    given); refuses a manifest that is not as expected"""
     typ, hsize, size = struct.unpack_from("<HHI", b, 0)
     assert typ == 0x0003 and size == len(b), "not a binary XML document"
     assert struct.unpack_from("<H", b, 8)[0] == 0x0001, "the first chunk is not the string pool"
@@ -125,16 +149,22 @@ def manifest(b, package):
         elif s in named and s.startswith(OLD + "."):
             new[i] = package + s[len(OLD):]
     _, flags, nsty, psize = _pool(b, 8)
+    if label:
+        new.append(label)
     pool = _build_pool(new, flags, nsty)
     out = b[:8] + pool + b[8 + psize:]                         # the pool is the first chunk, at the header's end (8)
     out = out[:4] + struct.pack("<I", len(out)) + out[8:]
-    verify(b, out, package)
+    if label:
+        out = _set_literal(bytearray(out), "application", "label", len(new) - 1)
+        out = bytes(out)
+    verify(b, out, package, label)
     return out
 
 
-def verify(old, new, package):
-    """reads both manifests back: the same elements and attributes, the package and what is named after it changed,
-    the classes (every android:name of a component) the same, no authority or permission of the old package left"""
+def verify(old, new, package, label=None):
+    """reads both manifests back: the same elements and attributes, the package and what is named after it changed
+    (and the application's label became `label`), the classes (every android:name of a component) the same, no
+    authority or permission of the old package left"""
     so, _, _, _ = _pool(old, 8)
     sn, _, _, _ = _pool(new, 8)
     eo, en = _elements(old, so), _elements(new, sn)
@@ -144,7 +174,12 @@ def verify(old, new, package):
     for (to, ao), (tn, an) in zip(eo, en):
         assert to == tn and len(ao) == len(an)
         for (no, ro, dto, do), (nn, rn, dtn, dn) in zip(ao, an):
-            assert no == nn and dto == dtn
+            assert no == nn
+            if no == "label" and to == "application" and label is not None:
+                assert ro is None and rn == label and dto == 0x01 and dtn == 0x03, "the application's label is not the literal asked for"
+                changed += 1
+                continue
+            assert dto == dtn
             if ro != rn:
                 assert ro == OLD or ro.startswith(OLD + "."), "%s changed: %r" % (no, ro)
                 assert rn == package or rn.startswith(package + "."), "%s became %r" % (no, rn)
@@ -166,9 +201,10 @@ def main():
         sys.exit(__doc__)
     import zipfile
     src, dst, package = sys.argv[1:4]
+    label = sys.argv[4] if len(sys.argv) > 4 else None
     zin = zipfile.ZipFile(src)
     manifest_bytes = zin.read("AndroidManifest.xml")
-    renamed = manifest(manifest_bytes, package)
+    renamed = manifest(manifest_bytes, package, label)
     with zipfile.ZipFile(dst, "w", allowZip64=True) as zout:
         for info in zin.infolist():
             kind = zipfile.ZIP_STORED if info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
@@ -177,7 +213,7 @@ def main():
             entry.external_attr = info.external_attr
             entry.create_system = info.create_system
             zout.writestr(entry, renamed if info.filename == "AndroidManifest.xml" else zin.read(info.filename))
-    print("renamed to %s: %d value(s) in AndroidManifest.xml (%d bytes before, %d after)" % (package, verify(manifest_bytes, renamed, package), len(manifest_bytes), len(renamed)))
+    print("renamed to %s%s: %d value(s) in AndroidManifest.xml (%d bytes before, %d after)" % (package, ", labelled %r" % label if label else "", verify(manifest_bytes, renamed, package, label), len(manifest_bytes), len(renamed)))
 
 
 if __name__ == "__main__":

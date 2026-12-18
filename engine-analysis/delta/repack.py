@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts the dump shim in the place of the engine library of an APK. The engine is kept next to it, renamed.
 
-Usage: repack.py APK SHIM OUT [--package NAME]
+Usage: repack.py APK SHIM OUT [--package NAME [--label TEXT]]
 
 Nothing else of the APK changes: every entry keeps its bytes and its way of being stored (stored or deflated). The old
 signature's files go: the APK is signed again after this (zipalign, apksigner), and the signature blocks that live
@@ -25,14 +25,17 @@ def is_old_signature(name):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--package")]
-    package = None
+    args, package, label, skip = [], None, None, set()
     for k, a in enumerate(sys.argv):
-        if a == "--package" and k + 1 < len(sys.argv):
-            package = sys.argv[k + 1]
-            args = [x for x in args if x != package]
-        elif a.startswith("--package="):
-            package = a.split("=", 1)[1]
+        if a in ("--package", "--label") and k + 1 < len(sys.argv):
+            skip.update((k, k + 1))
+            if a == "--package":
+                package = sys.argv[k + 1]
+            else:
+                label = sys.argv[k + 1]
+    args = [a for k, a in enumerate(sys.argv[1:]) if k + 1 not in skip]
+    if label and not package:
+        sys.exit("--label comes with --package")
     if len(args) != 3:
         sys.exit(__doc__)
     apk, shim, out = args
@@ -53,7 +56,7 @@ def main():
             kind = zipfile.ZIP_STORED if info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
             data = source.read(name)
             if package and name == "AndroidManifest.xml":
-                data = rename.manifest(data, package)
+                data = rename.manifest(data, package, label)
             if name == ENGINE:
                 data, replaced = engine, len(data)
                 kind = zipfile.ZIP_DEFLATED
@@ -70,14 +73,14 @@ def main():
                 target.writestr(real, source.read(ENGINE))
             kept += 1
     if package:
-        print("the application is renamed to %s in its manifest" % package)
+        print("the application is renamed to %s in its manifest%s" % (package, ", and labelled %r" % label if label else ""))
     check = zipfile.ZipFile(out)
     for name in check.namelist():
         if name not in (ENGINE, REAL, "AndroidManifest.xml") and not is_old_signature(name):
             if check.getinfo(name).CRC != source.getinfo(name).CRC:
                 sys.exit("%s did not survive the repack" % name)
     if package:
-        rename.verify(source.read("AndroidManifest.xml"), check.read("AndroidManifest.xml"), package)
+        rename.verify(source.read("AndroidManifest.xml"), check.read("AndroidManifest.xml"), package, label)
     elif check.read("AndroidManifest.xml") != source.read("AndroidManifest.xml"):
         sys.exit("AndroidManifest.xml did not survive the repack")
     if check.read(REAL) != source.read(ENGINE) or check.read(ENGINE) != engine:

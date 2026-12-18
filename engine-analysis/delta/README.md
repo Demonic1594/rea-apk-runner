@@ -38,9 +38,11 @@ gh run download RUN -R Demonic1594/rea-apk-runner --name delta-dump-build -D DIR
 ```
 
 The artifact holds `out_name.apk.enc` (sealed). For Delta-C: `release_asset='Delta-2.750.2046-03-patched.apk'`,
-`out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart).
+`out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart), and
+`package='com.roblox.deltac' label='Delta-C dump'`: its own package, since each build has its own thrown-away key.
 
-Inputs `package` (default `com.roblox.delta`; empty keeps `com.roblox.client`) and `signing` (default `throwaway`;
+Inputs `package` (default `com.roblox.delta`; empty keeps `com.roblox.client`), `label` (default `Delta dump`: the app's
+own name is Roblox, so the dump builds are told apart from it on the screen) and `signing` (default `throwaway`;
 `debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
 signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
 
