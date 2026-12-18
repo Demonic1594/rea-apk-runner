@@ -244,7 +244,13 @@ every case, and the new way's windows are the block way's from the next block on
 lines compared on the replay that broke). Take one chain's seconds on the runner with care: the runners are not equally
 fast, and in that one run the replays of one native took from 29 s (`permit-queue-3`) to 74 s (`permit-queue-2`) each;
 the run's 29 min are `permit-queue-2`'s 27 plus the merge and the verifies. A chain's log says how its windows opened
-on the machine that ran it.
+on the machine that ran it (on the runner: by a stop in the fetch's load, every chain).
+
+Its follow-up `50220864225` (`10512d9`: the four long chains) took 8 min (13 before): all four converged
+(`permit-queue-2` 11 stubs, `-4` 12, `-6` 14, `sig-authorize` 13) and no third run was needed. The whole set is 37 min
+against 82 with the block hook and about 19 hours on 14 Dec. The final table: 29 stubs; the build's 36 branches are
+exactly 14 Dec's (its three files byte for byte); the 37th is kept beside them and announced by the merge job
+(`::warning::`).
 
 A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
 and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application
@@ -341,6 +347,11 @@ autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
   from a saved state at its divergence (today every replay starts at the native's first instruction: section 6), and
   more chains at once.
 - Actions artifacts expire after 90 days (around 15 Mar 2027); those of `kawaii-build` after 2 days: nothing needed is only there.
+- Small things left in `stub-pipeline.yml` (18 Dec): the truth jobs still count the blocks of the genuine run (1 to 3 min
+  at the start of every chain job: the number sets the instruction limit of the replays; a limit from the number of
+  fetches would do as well); and `actions/download-artifact@v4`, `actions/setup-python@v5` and
+  `actions/upload-artifact@v4` still target Node.js 20, which GitHub is deprecating (a warning on every run): move them
+  to their Node 24 releases before that.
 - The keep-alive was asked for and built on 15 Dec after the wipe ( dexq*.py, throw-away androguard scripts over
   classes2.dex, found the Roblox code; `NOTES.md` has the findings).
 - Known gaps of this handoff: the details of the capture procedure and of the "12 % scheduling" idea live only
