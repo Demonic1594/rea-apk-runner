@@ -1,0 +1,112 @@
+# Names the functions of a library by its own tables: takes an APK on the release targets (sealed), takes one .so out of
+# it, decodes its relocations with the NDK's llvm-readelf (it reads the packed "APS2" tables too), and prints, for every
+# relocation that writes the address of a string, the pair (string, what lies 8 bytes after it): that is how a table of
+# registered functions looks (a name, a function). Only names holding one of the wanted parts are printed.
+#
+#   release_asset  the APK on the release targets, without .enc
+#   lib            the library inside the APK (default lib/arm64-v8a/libroblox.so)
+#   want           parts of the names to print, separated by commas (default tick,time,clock,date,now)
+#
+# Output: the job's log (a few hundred lines at most). Nothing is stored.
+name: named-tables
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_asset:
+        description: 'APK on the release targets, without .enc'
+        required: true
+        default: 'Delta-2.750.2046-03-unmodified.apk'
+      lib:
+        description: 'The library inside the APK'
+        required: false
+        default: 'lib/arm64-v8a/libroblox.so'
+      want:
+        description: 'Parts of the names to print, separated by commas'
+        required: false
+        default: 'tick,time,clock,date,now,elapsed'
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ASSET_KEY: ${{ secrets.ASSET_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Take the APK, take the library out, decode its relocations
+        env:
+          RELEASE_ASSET: ${{ inputs.release_asset }}
+          LIB: ${{ inputs.lib || 'lib/arm64-v8a/libroblox.so' }}
+          WANT: ${{ inputs.want || 'tick,time,clock,date,now' }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet cryptography pyelftools
+          source tools/assets.sh
+          assets work "$RELEASE_ASSET"
+          unzip -o -q "work/$RELEASE_ASSET" "$LIB" -d work/lib
+          READELF="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$READELF" -rW "work/lib/$LIB" > work/relocs.txt
+          echo "the library: $(stat -c %s "work/lib/$LIB") bytes; $(wc -l < work/relocs.txt) line(s) of relocations"
+          python3 - <<'PY'
+          import os, re, struct
+          from elftools.elf.elffile import ELFFile
+          lib = "work/lib/" + os.environ["LIB"]
+          want = [w for w in os.environ["WANT"].split(",") if w]
+          elf = ELFFile(open(lib, "rb"))
+          loads = [(s["p_vaddr"], s["p_offset"], s["p_filesz"]) for s in elf.iter_segments() if s["p_type"] == "PT_LOAD"]
+          text = [(s["p_vaddr"], s["p_filesz"]) for s in elf.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_flags"] & 1]
+          f = open(lib, "rb").read()
+          def off(v):
+              for va, o, fs in loads:
+                  if va <= v < va + fs:
+                      return o + (v - va)
+          def cstr(v):
+              o = off(v)
+              if o is None:
+                  return None
+              e = f.index(b"\0", o, o + 200)
+              s = f[o:e]
+              return s.decode("latin1") if 0 < len(s) < 64 else None
+          def in_text(v):
+              return any(a <= v < a + n for a, n in text)
+          rel = {}
+          line = re.compile(r"^\s*([0-9a-f]+)\s+([0-9a-f]+)\s+(R_AARCH64_\w+)\s*(?:([0-9a-f]+))?")
+          for l in open("work/relocs.txt"):
+              m = line.match(l)
+              if m and m.group(3) == "R_AARCH64_RELATIVE" and m.group(4):
+                  rel[int(m.group(1), 16)] = int(m.group(4), 16)
+          print("relative relocations that write a value: %d" % len(rel))
+          shown = 0
+          for at in sorted(rel):
+              name = cstr(rel[at])
+              if not name or not any(w in name for w in want):
+                  continue
+              fn = rel.get(at + 8)
+              if fn is None or not in_text(fn):
+                  continue
+              # the table around: the pairs before and after
+              first = at
+              while first - 16 in rel and cstr(rel[first - 16]) and first - 8 in rel and in_text(rel[first - 8]) and at - first < 0x200:
+                  first -= 16
+              print("--- a table at 0x%x, the wanted name is entry %d ---" % (first, (at - first) // 16))
+              k = first
+              while k in rel and k + 8 in rel and cstr(rel[k]) and in_text(rel[k + 8]) and k - first < 0x400:
+                  n = cstr(rel[k])
+                  if n.isidentifier():
+                      print("   %-28r 0x%x%s" % (n, rel[k + 8], "   <== the wanted one" if k == at else ""))
+                  k += 16
+              shown += 1
+              if shown >= 40:
+                  break
+          print("tables shown: %d" % shown)
+          PY
+          rm -rf work
