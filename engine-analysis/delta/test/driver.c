@@ -28,7 +28,7 @@ struct hdr { char magic[8]; uint32_t version, nseg; uint64_t base, when_ms; char
    characters; a method is its name. */
 static struct jni_table g_j;
 static struct jni_invoke g_v;
-static struct JavaVM_ g_vm;
+static JavaVM g_vm;                                            /* as Android's: the value points to the table */
 static struct JNIEnv_ g_env;
 static jlong g_java_ms;
 static const char *const g_android_id = "0123456789abcdef";
@@ -47,7 +47,7 @@ static void j_GetStringUTFRegion(JNIEnv *e, jstring s, jsize a, jsize n, char *b
 static jboolean j_IsInstanceOf(JNIEnv *e, jobject o, jclass c) { (void)e; return c && strcmp((const char *)c, "java/lang/String") == 0 && o != NULL; }
 static jobject j_NewGlobalRef(JNIEnv *e, jobject o) { (void)e; return o; }
 static void j_DeleteLocalRef(JNIEnv *e, jobject o) { (void)e; (void)o; }
-static jint j_GetJavaVM(JNIEnv *e, JavaVM *vm) { (void)e; if (vm) vm->functions = (const struct JNIInvokeInterface_ *)&g_v; return 0; }
+static jint j_GetJavaVM(JNIEnv *e, JavaVM *vm) { (void)e; if (vm) *vm = (JavaVM)&g_v; return 0; }
 static jlong j_CallStaticLongMethodV(JNIEnv *e, jclass c, jmethodID m, va_list ap) {
     (void)e; (void)c; (void)ap;
     return strcmp((const char *)m, "currentTimeMillis") == 0 ? g_java_ms : 0;
@@ -86,7 +86,7 @@ static void java_make(void) {
     memset(&g_v, 0, sizeof g_v);
     g_v.GetEnv = v_GetEnv; g_v.AttachCurrentThread = v_Attach; g_v.AttachCurrentThreadAsDaemon = v_Attach; g_v.DetachCurrentThread = v_Detach;
     g_env.functions = (const struct JNINativeInterface_ *)&g_j;
-    g_vm.functions = (const struct JNIInvokeInterface_ *)&g_v;
+    g_vm = (JavaVM)&g_v;
 }
 
 static int failures;

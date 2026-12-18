@@ -1387,10 +1387,8 @@ struct jni_fake {                                                 /* what the en
 static struct jni_table *g_jni_table;                             /* the shim's: Android's with places replaced */
 static struct jni_invoke *g_jni_invoke;                           /* the shim's JavaVM table */
 static const struct jni_invoke *g_jni_real_invoke;                /* Android's */
-static JavaVM *g_jni_real_vm, *g_jni_fake_vm;
-static struct {
-    const struct jni_invoke *functions;
-} *g_jni_vm_object;
+static JavaVM *g_jni_real_vm, *g_jni_fake_vm;                    /* as Android's C jni.h has them: a JavaVM points to the table */
+static const struct jni_invoke *g_jni_fake_slot;                  /* what the engine's JavaVM points to: the shim's table */
 static pthread_key_t g_jni_key;
 static jclass g_jni_string_class;
 
@@ -1446,7 +1444,7 @@ static void jni_called_D(JNIEnv *env, jmethodID m, const char *kind, double v) {
 
 static void jni_called_O(JNIEnv *env, jmethodID m, const char *kind, jobject r) {
     char what[64];
-    if (r && g_jni_string_class && TBL(env)->IsInstanceOf(REAL(env), r, g_jni_string_class))
+    if (r && g_jni_string_class && !TBL(env)->ExceptionCheck(REAL(env)) && TBL(env)->IsInstanceOf(REAL(env), r, g_jni_string_class))
         snprintf(what, sizeof what, "a string of %d character(s)", (int)TBL(env)->GetStringUTFLength(REAL(env), (jstring)r));
     else
         snprintf(what, sizeof what, r ? "an object" : "nothing");
@@ -1544,7 +1542,7 @@ static void wr_GetStringUTFRegion(JNIEnv *env, jstring s, jsize start, jsize n, 
 
 static jint wr_GetJavaVM(JNIEnv *env, JavaVM *vm) {
     if (vm)
-        vm->functions = (const struct JNIInvokeInterface_ *)g_jni_invoke;   /* the JavaVM the engine is to have: its table is the shim's */
+        *vm = (JavaVM)g_jni_invoke;                                /* the JavaVM the engine is to have: its table is the shim's */
     return JNI_OK;
 }
 
@@ -1640,12 +1638,12 @@ static jint wr_RegisterNatives(JNIEnv *env, jclass c, const JNINativeMethod *met
     int relay = 0;
     for (int i = 0; i < nw; i++)
         relay |= strstr(cls, wanted[i]) != NULL;                 /* only the natives of the classes named are wrapped */
-    struct jni_relays relays;
     JNINativeMethod wrapped[256];
     jint done = 0, relayed = 0, r = JNI_OK;
-    int room = relay && jni_relays_begin(&relays, (size_t)n);
     for (jint base = 0; base < n && r == JNI_OK; base += 256) {   /* a piece of 256 at a time, as the stack holds */
         jint k = n - base < 256 ? n - base : 256;
+        struct jni_relays relays;
+        int room = relay && jni_relays_begin(&relays, (size_t)k);
         for (jint i = 0; i < k; i++) {
             wrapped[i] = methods[base + i];
             wrapped[i].fnPtr = room ? jni_relay(&relays, methods[base + i].fnPtr) : methods[base + i].fnPtr;
@@ -1654,10 +1652,10 @@ static jint wr_RegisterNatives(JNIEnv *env, jclass c, const JNINativeMethod *met
                 say("jni: the engine registers the native \"%s\" %s of %s", methods[base + i].name ? methods[base + i].name : "?",
                     methods[base + i].signature ? methods[base + i].signature : "", cls);
         }
+        jni_relays_end(&relays);                                  /* the relays can be run before Java is told of them */
         r = TBL(env)->RegisterNatives(REAL(env), c, wrapped, k);
         done += k;
     }
-    jni_relays_end(&relays);
     say("jni: %d native(s) of %s registered%s", (int)done, cls, !relay ? "" : relayed == n ? "; Java's call hands each the shim's table" : "; the shim's table could not be put in their way");
     return r;
 }
@@ -2263,11 +2261,8 @@ static int jni_begin(JavaVM *vm) {
     inv->DetachCurrentThread = wr_vm_DetachCurrentThread;
     inv->DestroyJavaVM = wr_vm_DestroyJavaVM;
     g_jni_invoke = inv;
-    g_jni_vm_object = calloc(1, sizeof *g_jni_vm_object);
-    if (!g_jni_vm_object)
-        return 0;
-    g_jni_vm_object->functions = inv;
-    g_jni_fake_vm = (JavaVM *)g_jni_vm_object;
+    g_jni_fake_slot = inv;
+    g_jni_fake_vm = (JavaVM *)&g_jni_fake_slot;                /* the engine's JavaVM: a JavaVM * that points to the shim's table */
     if (pthread_key_create(&g_jni_key, jni_fake_free) != 0)
         return 0;
     return 1;

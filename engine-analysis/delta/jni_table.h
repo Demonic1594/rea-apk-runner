@@ -259,7 +259,7 @@ struct jni_invoke {
 
 /* the table behind a JNIEnv, and the table behind a JavaVM */
 #define JNI_TABLE(env) ((const struct jni_table *)(void *)(*(env)))
-#define JNI_INVOKE(vm) ((const struct jni_invoke *)(void *)((vm)->functions))
+#define JNI_INVOKE(vm) ((const struct jni_invoke *)(void *)(*(vm)))
 
 #ifdef __cplusplus
 }

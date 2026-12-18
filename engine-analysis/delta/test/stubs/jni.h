@@ -34,10 +34,9 @@ typedef union jvalue {
     jobject l;
 } jvalue;
 typedef enum jobjectRefType { JNIInvalidRefType = 0, JNILocalRefType = 1, JNIGlobalRefType = 2, JNIWeakGlobalRefType = 3 } jobjectRefType;
-typedef const struct JNINativeInterface_ *JNIEnv;                /* a pointer to a pointer to the table */
-typedef struct JavaVM_ JavaVM;                                  /* a pointer to a struct whose first word points to the table */
-struct JNIEnv_ { const struct JNINativeInterface_ *functions; };
-struct JavaVM_ { const struct JNIInvokeInterface_ *functions; };
+typedef const struct JNINativeInterface_ *JNIEnv;                /* as Android's, in C: a pointer to the table pointer */
+typedef const struct JNIInvokeInterface_ *JavaVM;                /* a pointer to the JavaVM table */
+struct JNIEnv_ { const struct JNINativeInterface_ *functions; };   /* as Android's: the object a JNIEnv points to */
 typedef struct {
     const char *name;
     const char *signature;
