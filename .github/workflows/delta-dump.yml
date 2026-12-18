@@ -116,7 +116,7 @@ jobs:
           elif [ "$SIGNING" = "deltadump" ]; then
             source tools/assets.sh                                 # the one key of the dump builds, sealed on the release
             assets work deltadump-key.tar.gz
-            tar -xzf work/deltadump-key.tar.gz -C work
+            tar -xf work/deltadump-key.tar.gz -C work                 # sealed with sealdir: a tar whatever its name says
             rm -rf work/deltadump-key.tar.gz
             KS=work/kd/dump.keystore; ALIAS=dump; KS_PASS="$(cat work/kd/pass.txt)"; export KS_PASS
           else
