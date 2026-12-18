@@ -23,7 +23,27 @@ static void check(int ok, const char *what) {
         failures++;
 }
 
+static int put_text(const char *path, const char *text) {      /* writes the text to the file: 1 if it could */
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return 0;
+    fputs(text, f);
+    return fclose(f) == 0;
+}
+
+static int file_is(const char *path, const char *text) {       /* does the file hold exactly this text? */
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    char buf[256];
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return strcmp(buf, text) == 0;
+}
+
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);                             /* a line is out when it is printed: the last says where a crash is */
     const char *dir = argv[1];
     char p[4096];
     snprintf(p, sizeof p, "%s/libzstd-jni-1.5.7-6.so", dir);
@@ -139,6 +159,97 @@ int main(int argc, char **argv) {
     snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (24 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
     check(nnames == 24 && hooked > 24, what);
     check(seen_open && seen_stat, "the engine's open and stat are in the log");
+
+    /* ---- the hold. A licence lies in Delta's folder: the shim copies it while the engine runs. Dated five hours back,
+       the hold (4 h after it was first seen) lies one hour back, and the engine's clock, 100000 s ahead by the shift,
+       is held there */
+    snprintf(p, sizeof p, "%s/licence/.license", dir);
+    put_text(p, "licence of the test\n");
+    snprintf(p, sizeof p, "%s/licence/license", dir);
+    put_text(p, "key of the test\n");
+    snprintf(p, sizeof p, "%s/trace/licence/seen-at", dir);
+    for (int i = 0; i < 80 && access(p, R_OK) != 0; i++)        /* the files are taken once they are three seconds old; the copy comes with its moment */
+        usleep(250000);
+    usleep(300000);
+    check(access(p, R_OK) == 0, "the licence is copied while the engine runs (licence/ in the directory of the trace), with the moment it was first seen");
+    {                                                               /* dated five hours back */
+        char text[64];
+        snprintf(text, sizeof text, "%ld\n", real_wall - 5 * 3600);
+        put_text(p, text);
+    }
+    sleep(2);                                                      /* the files are read again every second */
+    long t0 = (long)time(NULL), m0, v, held_at = real_wall - 3600;   /* the licence is dated from real_wall: the hold lies an hour back from it */
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    m0 = ts.tv_sec;
+    v = fake_now ? fake_now() : 0;
+    check(v && v >= held_at - 3 && v <= held_at + 3, "the hold: a licence dated five hours back holds the engine's clock one hour back (the shift alone would put it 100000 s ahead)");
+    v = fake_time ? fake_time() : 0;
+    check(v && v >= held_at - 3 && v <= held_at + 3, "time() is held too");
+    v = fake_day ? fake_day() : 0;
+    check(v && v >= held_at - 3 && v <= held_at + 3, "gettimeofday() too");
+    v = fake_mono ? fake_mono() : 0;
+    check(v && v >= m0 - 3 && v <= m0 + 3, "CLOCK_MONOTONIC is not held (it measures durations)");
+    /* ---- the places given the real time: the place of the engine's own clock_gettime, read from the log, is named in the file */
+    snprintf(p, sizeof p, "%s/test-log.txt", dir);
+    f = fopen(p, "r");
+    char site[32] = "";
+    while (f && fgets(line, sizeof line, f)) {
+        const char *q = strstr(line, "clock: clock_gettime(0) from E+0x");
+        if (q)
+            sscanf(q + strlen("clock: clock_gettime(0) from E+0x"), "%31[0-9a-f]", site);
+    }
+    if (f)
+        fclose(f);
+    snprintf(p, sizeof p, "%s/trace/real-time-callers", dir);
+    {
+        char text[64];
+        snprintf(text, sizeof text, "E+0x%s\n", site);
+        put_text(p, text);
+    }
+    sleep(2);
+    t0 = (long)time(NULL);
+    v = fake_now ? fake_now() : 0;
+    check(site[0] && v && v >= t0 + 100000 - 3 && v <= t0 + 100000 + 3, "a place named in real-time-callers is given the real time (the phone's and the shift), not the hold");
+    v = fake_time ? fake_time() : 0;
+    check(v && v >= held_at - 3 && v <= held_at + 3, "a place not named is still held (time())");
+    /* ---- the block */
+    int (*fake_resolve)(const char *) = (int (*)(const char *))dlsym(real, "fake_resolve");
+    snprintf(p, sizeof p, "%s/trace/block", dir);
+    put_text(p, "localhost\n");
+    sleep(2);
+    check(fake_resolve && fake_resolve("localhost") != 0, "a host named in \"block\" is not resolved by the engine");
+    remove(p);
+    snprintf(p, sizeof p, "%s/trace/block-licensed", dir);
+    put_text(p, "localhost\n");
+    sleep(2);
+    check(fake_resolve("localhost") != 0, "a host named in \"block-licensed\" is not resolved once a licence has been seen");
+    check(fake_resolve("127.0.0.1") == 0, "a host not named is resolved as before");
+    remove(p);
+    sleep(2);
+    check(fake_resolve("localhost") == 0, "with the files gone, the host is resolved again");
+    /* ---- before the engine starts, the licence files are made the copy's again */
+    char a[4096], b[4096], c[4096];
+    snprintf(a, sizeof a, "%s/licence/.license", dir);
+    snprintf(b, sizeof b, "%s/licence/license", dir);
+    snprintf(c, sizeof c, "%s/trace/no-restore", dir);
+    remove(a);
+    remove(b);
+    check(onload((JavaVM *)0x1234, (void *)0x5678) == 0x00010006 && file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"),
+          "licence files that are gone are put back before the engine starts");
+    put_text(c, "no\n");
+    remove(a);
+    remove(b);
+    onload((JavaVM *)0x1234, (void *)0x5678);
+    check(access(a, R_OK) != 0 && access(b, R_OK) != 0, "not while the file \"no-restore\" exists");
+    remove(c);
+    onload((JavaVM *)0x1234, (void *)0x5678);
+    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "and again once it is gone");
+    put_text(a, "another build's licence\n");
+    put_text(b, "another build's key\n");
+    onload((JavaVM *)0x1234, (void *)0x5678);
+    snprintf(p, sizeof p, "%s/trace/licence/not-ours/.license", dir);
+    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n") && file_is(p, "another build's licence\n"),
+          "licence files that are not the copy's (another build's) are replaced by the copy's, and kept aside in licence/not-ours");
     printf("%s in %s\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
     if (failures)
         return 1;

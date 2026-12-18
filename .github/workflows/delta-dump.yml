@@ -16,6 +16,8 @@ name: delta-dump
 #   label          the application's name on the screen (the app's is Roblox): the dump builds are told apart from it
 #   out_name       the name of the build, without .apk
 #   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
+#   keep_licence   1 (the default): the shim keeps Delta's licence and holds the engine's clock, so that the licence does
+#                  not run out; 0: a build that only traces
 #
 # The output is the artifact delta-dump-build, holding <out_name>.apk.enc (sealed with ASSET_KEY). Nothing here runs
 # the app: the first run is on the user's phone (engine-analysis/delta/README.md).
@@ -47,6 +49,10 @@ on:
         description: 'Names the shim''s files on the phone (engine-<tag>-t0.dmp, ...): one word, - and _ only'
         required: false
         default: 'delta'
+      keep_licence:
+        description: '1 (the default): the shim keeps Delta''s licence and holds the engine''s clock, so that the licence does not run out; 0: a build that only traces'
+        required: false
+        default: '1'
 
 permissions:
   contents: read
@@ -75,6 +81,7 @@ jobs:
       - name: Build the shim
         env:
           TAG: ${{ inputs.tag || 'delta' }}
+          DELTA_KEEP_LICENCE: ${{ inputs.keep_licence || '1' }}
         run: |
           set -euo pipefail
           mkdir -p work out keys

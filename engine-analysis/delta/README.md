@@ -11,9 +11,10 @@ The engine is obfuscated afresh at every build and keeps its text encrypted: it 
 the library through one table of slots, and the shim points the slots of 28 watched imports at its own functions, which
 note the call in `<build>-log.txt` and do what the engine asked for:
 
-- **the clock**: `CLOCK_REALTIME`, `gettimeofday`, `time` give the phone's time plus a shift — a number of seconds (it
-  may be negative) in `/sdcard/KawaiiDebug/delta-trace/shift`, read again every second, so that the engine's time can
-  be moved while the app runs. The clocks that measure durations (`CLOCK_MONOTONIC`, …) are left alone.
+- **the clock**: `CLOCK_REALTIME`, `gettimeofday`, `time` give the phone's time plus a shift (`shift` in
+  `/sdcard/KawaiiDebug/delta-trace/`), and held: see below. Each place in the engine that reads the clock is written
+  down (the first three times, then one in five hundred), as `clock: ... from E+0x...`. The clocks that measure
+  durations (`CLOCK_MONOTONIC`, …) are left alone.
 - **files**: `open`, `fopen`, `stat`, `lstat`, `mkdir`, `unlink`, `remove`, `rename`, `readlink`: the path, the result,
   and where in the engine it was asked (`E+0x...`: the address of the call in the engine).
 - **the network**: `getaddrinfo`, `socket`, `connect`, `sendto`, `recvfrom`: whom, never what (the engine ciphers it).
@@ -37,8 +38,8 @@ to storage: 0.3 s and 2 s after the load, then 30 s after the first that worked.
 The rename makes the build another application. Delta's package is `com.roblox.client` — Roblox's client's, and the
 Kawaii builds' — so without it a dump build can only be installed *over* a Kawaii build (with the same signing key), and
 a Kawaii build can only be put back by uninstalling first (its version number is the lower: Android refuses the
-downgrade). As `com.roblox.delta` it installs beside it, touches nothing of it, and is uninstalled when done; so it is
-signed with a key made for the build and discarded with the runner. What the rename changes is in the manifest alone:
+downgrade). As `com.roblox.delta` it installs beside it and touches nothing of it; so it is signed with the dump builds' own key,
+not with the user's. What the rename changes is in the manifest alone:
 the package, eight authorities of providers and two names of permissions (unique on a phone), and a task affinity if
 one is written. The classes keep their names (the manifest writes them in full), and the code has the package name as a
 value in three places only: checks of the *calling* app's name in two of Roblox's providers.
@@ -54,8 +55,9 @@ gh run download RUN -R Demonic1594/rea-apk-runner --name delta-dump-build -D DIR
 ```
 
 The artifact holds `out_name.apk.enc` (sealed). For Delta-C: `release_asset='Delta-2.750.2046-03-patched.apk'`,
-`out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart), and
-`package='com.roblox.deltac' label='Delta-C dump'`: its own package, beside the other).
+`out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart),
+`package='com.roblox.deltac' label='Delta-C dump'`: its own package, beside the other, and `keep_licence='0'`: that
+build only traces).
 
 Inputs `package` (default `com.roblox.delta`; empty keeps `com.roblox.client`), `label` (default `Delta dump`: the app's
 own name is Roblox, so the dump builds are told apart from it on the screen) and `signing` (default `deltadump`:
@@ -65,13 +67,54 @@ runner and gone with it;
 `debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
 signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
 
-`build.sh <ndk> <output .so> [tag]` builds the shim alone and refuses it unless it exports exactly `exports.txt`.
+Input `keep_licence` (default `1`) says whether the shim keeps the licence and holds the clock (below).
+
+`build.sh <ndk> <output .so> [tag]` builds the shim alone and refuses it unless it exports exactly `exports.txt`
+(`DELTA_KEEP_LICENCE=0` in its environment: without the licence).
 To regenerate `forwarders.S` and `names.h` (a new Delta with other exports): put the names in `exports.txt`
 (`readelf --dyn-syms -W lib.so | awk 'NR>3 && $7 != "UND" && $8 != "" {sub(/@.*/, "", $8); print $8}' | sort -u`),
 then `gen_forwarders.py`.
 
 `test/run.sh` tries the shim on a desktop (arm64: the forwarders are arm64 code): built for the host with stand-ins for
 Android's headers, against a fake engine with the same exports.
+
+## The licence that does not run out
+
+A key (free, for 24 hours) is entered once. The engine asks Delta's key service whether it is good and writes the
+licence as two files in `/sdcard/Delta/Internals/Cache/`: `.license` and `license`. From then on the check is on the
+phone: at every start the engine reads its clock and the two files before it calls any server, and with its clock two
+days ahead it showed the key screen after that one look (the licence files were gone, no server had been asked). The
+licence is bound to the application's identity: a build signed with another key is another device to it, and it drops a
+licence that is not its own.
+
+So the shim does two things, and nothing in the engine is touched:
+
+- **the hold**: the engine's wall clock never goes past `hold-hours` (4) after the moment its licence was first seen.
+  The places in the engine that read the clock for its network stack keep the real time (a certificate is checked
+  against it): they are named in `REAL_TIME_CALLERS` as `E+0x...` in this build of the engine (every build is
+  obfuscated afresh: in another they are others, and the "clock:" lines of a trace name them); the log marks them
+  `(given the real time)`, and a held read `(held)`.
+- **the licence, kept safe**: a copy of both files is kept in `delta-trace/licence/`, with the moment it was first seen.
+  Before the engine starts, the files are made the copy's again: put back when they are gone, put back over another
+  build's when what lies there is not the copy's (those are kept in `licence/not-ours/`). While the engine runs the
+  copy follows the files: a new key gives a new licence, and a new moment for the hold.
+
+What this gives: one key, entered once on a phone, the normal way; the build does not ask again. On another phone: the
+same, with a key of that phone's own. It needs the access to all files (the copy lives on the shared storage).
+
+The files in `/sdcard/KawaiiDebug/delta-trace/` are read again every second while the app runs, so that things can be
+tried without a new build:
+
+| file | what it does |
+|---|---|
+| `shift` | seconds (they may be negative) added to the engine's wall clock |
+| `hold-hours` | how many hours after the licence was first seen the clock is not to go on; `0`: no hold |
+| `real-time-callers` | places in the engine (`E+0x...`, one a line) that keep the real time; replaces those in the source |
+| `block`, `block-licensed` | hosts the engine does not reach, a part of a name on each line: always, and once a licence has been seen |
+| `no-restore` | while it exists, licence files that are gone are not put back |
+| `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
+
+A build with `keep_licence=0` keeps no licence, and for it there is no hold.
 
 ## On the phone
 
@@ -85,8 +128,8 @@ can read. The files are in the first of these directories the app can write:
 - the app's own directories (always writable, but a reader on the phone may not reach them).
 
 `engine-<tag>-t0.dmp`, `engine-<tag>-t1.dmp`, `engine-<tag>-t30.dmp` (`-late-` if the first writable moment came
-late), `maps-<tag>-<t>.txt`, `<tag>-log.txt`. The log also goes to logcat under the tag `DeltaDump`. Then the user
-uninstalls the build.
+late), `maps-<tag>-<t>.txt`, `<tag>-log.txt`. The log also goes to logcat under the tag `DeltaDump`. The files of the
+trace (above) are in `/sdcard/KawaiiDebug/delta-trace/`.
 
 ## The dump's format
 

@@ -11,9 +11,13 @@ the library's name in the APK; the real library sits next to it as libzstd-jni-1
   2. fills the table the generated forwarders.S jumps through, one entry per exported function;
   3. puts its own functions between the engine and the library for the imports it watches (hooks): what the engine
      opens, whom it asks the network for, what it logs, how it leaves, and the clock it reads. The engine's clock is
-     the phone's plus a shift read from a file, so that it can be moved while the app runs;
-  4. starts a thread that writes the real library's mapped memory to storage;
-  5. calls the real JNI_OnLoad with the arguments it was given, and returns what it returns.
+     the phone's plus a shift read from a file, so that it can be moved while the app runs, and it is held: it never
+     goes past a few hours after the moment the engine's licence was first seen, so that the licence does not run out;
+  4. keeps a copy of the licence files, and makes the files the copy's again before the engine starts when they are
+     gone or another build's;
+  5. starts a thread that writes the real library's mapped memory to storage, and one that reads the files of the
+     trace again every second;
+  6. calls the real JNI_OnLoad with the arguments it was given, and returns what it returns.
 
 So the app sees its library, the engine is on disk in plain, and its doings at the boundary of the world are in the log.
 Nothing of the app's Java side is touched.
@@ -22,8 +26,9 @@ The dumps (engine-<build>-<t>.dmp, t = t0, t1, late, t30): a header, then for ea
 it is mapped, memsz bytes a time. <build>-log.txt says what happened: the dumps, the hooks, and what they saw.
 maps-<build>-<t>.txt has the engine's lines of /proc/self/maps.
 
-The file of the clock: /sdcard/KawaiiDebug/delta-trace/shift holds a number of seconds (it may be negative) that is
-added to the engine's wall clock (CLOCK_REALTIME, gettimeofday, time); read again every second. No file: no shift.
+The files of the trace are in /sdcard/KawaiiDebug/delta-trace and are read again every second: shift (added to the
+engine's wall clock: CLOCK_REALTIME, gettimeofday, time), hold-hours, real-time-callers, block, block-licensed,
+no-restore, and licence/ (the copy of the licence). Each is described where it is read.
 
 Build: build.sh (the Android NDK). The repack of the APK and its signing: repack.py, rename.py,
 .github/workflows/delta-dump.yml.
@@ -68,6 +73,11 @@ int __system_property_get(const char *name, char *value);       /* Android's; na
 #endif
 #define MAX_SEGS      24
 #define TRACE_DIR     "/storage/emulated/0/KawaiiDebug/delta-trace"
+#define LICENCE_DIR   "/storage/emulated/0/Delta/Internals/Cache"
+static const char *const LICENCE_NAMES[] = {".license", "license"}; /* Delta's licence: two files in that folder */
+#ifndef DELTA_KEEP_LICENCE
+#define DELTA_KEEP_LICENCE 1                                       /* 0: this build does not keep Delta's licence (a build that only traces) */
+#endif
 
 __attribute__((visibility("hidden"))) void *g_fwd[kNameCount];   /* forwarders.S jumps through this table */
 
@@ -176,6 +186,20 @@ static void pick_dir(void) {
     g_dir[0] = 0;
 }
 
+static int write_all(int fd, const void *buf, size_t n) {
+    const char *p = (const char *)buf;
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
 static int find_module(struct dl_phdr_info *info, size_t size, void *data) {
     struct module *m = (struct module *)data;
     (void)size;
@@ -194,20 +218,6 @@ static int find_module(struct dl_phdr_info *info, size_t size, void *data) {
     return 1;
 }
 
-static int write_all(int fd, const void *buf, size_t n) {
-    const char *p = (const char *)buf;
-    while (n > 0) {
-        ssize_t w = write(fd, p, n);
-        if (w < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        p += w;
-        n -= (size_t)w;
-    }
-    return 0;
-}
 
 static void write_maps(const struct module *m, const char *tag) {
     char p[PATH_MAX], line[1024];
@@ -353,44 +363,211 @@ static const char *where(uintptr_t a) {                        /* an address as 
     } \
 } while (0)
 
-/* ------------------------------------------------------------------ the clock
-   The engine's wall clock is the phone's plus a shift: a number of seconds in TRACE_DIR/shift (it may be negative), read
-   again every second, so that it can be moved while the app runs. The clocks that measure durations are left alone. */
-static long long g_shift;
-static uint64_t g_shift_read;
-static long long g_shift_said = 0x7fffffffffffffffLL;
+/* ------------------------------------------------------------------ the files of the trace
+   A directory on the shared storage (TRACE_DIR; the test on a desktop names another with DELTA_DUMP_TRACE_DIR). A thread
+   of the shim reads them again every second, so that they can be changed while the app runs:
+     shift                a number of seconds (it may be negative) added to the engine's wall clock
+     hold-hours           how many hours after the moment its licence was first seen the engine's clock is not to go on:
+                          4 unless the file says otherwise, 0 for no hold
+     real-time-callers    the places in the engine that are to be given the real time although the clock is held, one
+                          "E+0x..." a line; the file replaces the places named in this source
+     block                hosts the engine is never to reach: a part of a name on each line
+     block-licensed       hosts the engine is not to reach once a licence has been seen
+     no-restore           while this file exists, licence files that are gone are not put back
+     licence/.license     the copy of the licence files
+     licence/license
+     licence/seen-at      when the copy was made: the moment the licence was first seen
+     licence/previous/    the licence before the one in the copy
+     licence/not-ours/    licence files that lay in Delta's folder and were not the copy's: put aside, not thrown away
 
-static const char *shift_path(void) {
-    const char *p = getenv("DELTA_DUMP_SHIFT_FILE");            /* the test on a desktop names the file with it; no app has it */
-    return (p && *p) ? p : TRACE_DIR "/shift";
+   The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
+enum {
+    F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
+    F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY,
+    F_COUNT
+};
+static const char *const TRACE_FILES[F_COUNT] = {
+    "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
+    "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
+    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license",
+};
+static char g_trace[F_COUNT][PATH_MAX];
+static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
+#define TP(f) (g_trace[(f)])
+
+static void paths_init(void) {                                     /* once, before anything else of the trace is used */
+    const char *dir = getenv("DELTA_DUMP_TRACE_DIR");              /* the test on a desktop names the directory with it; no app has it */
+    for (int i = 0; i < F_COUNT; i++)
+        snprintf(g_trace[i], sizeof g_trace[i], "%s/%s", (dir && *dir) ? dir : TRACE_DIR, TRACE_FILES[i]);
+    const char *ldir = getenv("DELTA_DUMP_LICENCE_DIR");           /* and the folder of the licence */
+    for (int i = 0; i < 2; i++)
+        snprintf(g_lic[i], sizeof g_lic[i], "%s/%s", (ldir && *ldir) ? ldir : LICENCE_DIR, LICENCE_NAMES[i]);
 }
 
-static long long shift_seconds(void) {
-    uint64_t now = now_ms();
-    if (now - g_shift_read >= 1000) {
-        g_shift_read = now;
-        long long v = 0;
-        FILE *f = fopen(shift_path(), "r");
-        if (f) {
-            if (fscanf(f, "%lld", &v) != 1)
-                v = 0;
-            fclose(f);
-        }
-        g_shift = v;
+static double number_in(const char *path, double fallback) {
+    FILE *f = fopen(path, "r");
+    double v;
+    if (!f)
+        return fallback;
+    int ok = fscanf(f, "%lf", &v) == 1;
+    fclose(f);
+    return ok ? v : fallback;
+}
+
+static const char *time_text(long long t) {
+    static char buf[2][40];
+    static int k;
+    time_t tt = (time_t)t;
+    struct tm tm;
+    gmtime_r(&tt, &tm);
+    strftime(buf[k++ & 1], 40, "%Y-%m-%d %H:%M:%S UTC", &tm);
+    return buf[(k + 1) & 1];
+}
+
+/* ------------------------------------------------------------------ the clock: the shift, and the hold
+   The engine's wall clock is the phone's plus a shift (the file shift). And it is held: a licence lasts a fixed time
+   from the moment it was made, and the engine drops it when its clock passes that time. Asked of the engine with its
+   clock two days ahead, it showed the key screen after one look at its clock and its licence files, with no call to any
+   server. So the engine's clock is never let past hold-hours after the moment its licence was first seen (the licence
+   file is written anew at every start, byte for byte the same: its own time tells nothing; the moment is kept with the
+   copy). No licence seen: no hold.
+   The places in the engine that read the clock for its network stack are given the real time: a secure connection has
+   to see it (a certificate is checked against it). They are return addresses in this build of the engine (every build
+   is obfuscated afresh: the addresses are others in another), named by the trace's "clock:" lines that come between
+   its network calls: those of the certificate's check, and of the resolver's and the connection's timing. */
+#define HOLD_HOURS 4.0
+static const uintptr_t REAL_TIME_CALLERS[] = {0xeb72f4, 0xeb775c, 0xeb7f70, 0xde5398, 0x10e6cb0};
+
+static pthread_mutex_t g_tune = PTHREAD_MUTEX_INITIALIZER;        /* one reader of the files at a time; the engine's side reads the memory without it */
+static long long g_shift, g_seen, g_hold;
+static int g_licensed;                                             /* a licence has been seen: the copy is there */
+static int g_block_cur;
+static char g_block[2][2][64][64];                                 /* [the two buffers][the two lists][a name] */
+static int g_block_n[2][2];
+static int g_real_cur;
+static uintptr_t g_real[2][96];
+static int g_real_n[2];
+
+static void read_names(const char *path, char out[64][64], int *n) {
+    *n = 0;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    char line[96];
+    while (*n < 64 && fgets(line, sizeof line, f)) {
+        for (int i = 0; line[i]; i++)
+            if (line[i] == '\n' || line[i] == '\r' || line[i] == ' ' || line[i] == '\t')
+                line[i] = 0;
+        if (line[0])
+            snprintf(out[(*n)++], 64, "%s", line);
     }
-    return g_shift;
+    fclose(f);
 }
 
-static void note_shift(void) {
-    long long v = shift_seconds();
-    if (v != g_shift_said) {
-        g_shift_said = v;
-        say("the engine's clock runs %+.0f s against the phone's (the file %s)", (double)v, shift_path());
+static int read_offsets(const char *path, uintptr_t *out, int max) {
+    int n = 0;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    char line[96];
+    while (n < max && fgets(line, sizeof line, f)) {
+        const char *p = strstr(line, "0x");
+        if (!p)
+            continue;
+        char *end;
+        unsigned long long v = strtoull(p + 2, &end, 16);
+        if (end != p + 2)
+            out[n++] = (uintptr_t)v;
     }
+    fclose(f);
+    return n;
 }
 
-static void shift_timespec(struct timespec *ts) {
-    ts->tv_sec += shift_seconds();
+/* Reads the files of the trace and sets what the engine is given from them. Says what changed. */
+static void tune_refresh(void) {
+    static int first = 1;
+    pthread_mutex_lock(&g_tune);
+    double hours = number_in(TP(F_HOLD), HOLD_HOURS);
+    long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
+    if (hours > 0 && seen > 0)
+        hold = seen + (long long)(hours * 3600.0);
+    int licensed = access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0;
+    int nb = g_block_cur ^ 1, nr = g_real_cur ^ 1;
+    read_names(TP(F_BLOCK), g_block[nb][0], &g_block_n[nb][0]);
+    read_names(TP(F_BLOCK_LICENCED), g_block[nb][1], &g_block_n[nb][1]);
+    int n = read_offsets(TP(F_REAL), g_real[nr], 96), from_file = n > 0;
+    if (!from_file)
+        for (n = 0; n < (int)(sizeof REAL_TIME_CALLERS / sizeof REAL_TIME_CALLERS[0]); n++)
+            g_real[nr][n] = REAL_TIME_CALLERS[n];
+    g_real_n[nr] = n;
+    long long shift_was = g_shift, hold_was = g_hold;
+    int block_was = g_block_n[g_block_cur][0] * 1000 + g_block_n[g_block_cur][1];
+    g_shift = shift;
+    g_seen = seen;
+    g_hold = hold;
+    g_licensed = licensed;
+    __atomic_store_n(&g_block_cur, nb, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_real_cur, nr, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_tune);
+    int block_now = g_block_n[nb][0] * 1000 + g_block_n[nb][1];
+    if (first || shift != shift_was)
+        say("the engine's clock runs %+lld s against the phone's (the file %s)", shift, TP(F_SHIFT));
+    if (first || hold != hold_was)
+        say(hold ? "the hold: the licence was first seen at %s; the engine's clock will not go past %s (%g h after it)"
+                 : "the hold: none (no licence seen yet, or hold-hours is 0)",
+            hold ? time_text(seen) : "", hold ? time_text(hold) : "", hours);
+    if (first || block_now != block_was)
+        say("the block: %d name(s) in \"block\", %d in \"block-licensed\" (they count once a licence has been seen)", g_block_n[nb][0], g_block_n[nb][1]);
+    if (first)
+        say("the places given the real time: %d, %s", n, from_file ? "named in the file real-time-callers" : "as named in the shim (this build of the engine)");
+    first = 0;
+}
+
+static int real_time_caller(uintptr_t a) {
+    if (!in_engine(a))
+        return 0;
+    uintptr_t off = a - g_base;
+    int cur = __atomic_load_n(&g_real_cur, __ATOMIC_ACQUIRE), yes = 0;
+    for (int i = 0; i < g_real_n[cur] && !yes; i++)
+        yes = g_real[cur][i] == off;
+    return yes;
+}
+
+/* The engine's wall clock: the phone's, shifted, and not past the hold, unless the place that asks is given the real
+   time. *held says whether it is the hold that the engine got. */
+static long long engine_time(long long sec, uintptr_t caller, int *held) {
+    sec += g_shift;
+    long long hold = g_hold;
+    *held = 0;
+    if (hold && sec > hold && !real_time_caller(caller)) {
+        sec = hold;
+        *held = 1;
+    }
+    return sec;
+}
+
+/* Which calls are written down: the first three of each place of use in the engine, then one in five hundred of it */
+static int trace_this(uintptr_t caller) {
+    static struct {
+        uintptr_t a;
+        unsigned long n;
+    } t[128];
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    int i = 0;
+    while (i < 127 && t[i].a && t[i].a != caller)
+        i++;
+    if (t[i].a != caller)
+        t[i].a = caller;                                           /* a free place, or the one of all the others */
+    unsigned long n = ++t[i].n;
+    pthread_mutex_unlock(&lock);
+    return n <= 3 || n % 500 == 0;
+}
+
+#define CLOCK_UNWATCHED (clk == CLOCK_MONOTONIC || clk == CLOCK_MONOTONIC_RAW || clk == CLOCK_MONOTONIC_COARSE || clk == CLOCK_PROCESS_CPUTIME_ID || clk == CLOCK_THREAD_CPUTIME_ID)
+
+static const char *clock_note(uintptr_t caller, int held) {
+    return real_time_caller(caller) ? " (given the real time)" : held ? " (held)" : "";
 }
 
 static int (*real_clock_gettime)(clockid_t, struct timespec *);
@@ -400,37 +577,38 @@ static clock_t (*real_clock)(void);
 
 static int hook_clock_gettime(clockid_t clk, struct timespec *ts) {
     int r = real_clock_gettime(clk, ts);
-    if (clk >= 0 && clk < 16)
-        if (clk != CLOCK_MONOTONIC && clk != CLOCK_MONOTONIC_RAW && clk != CLOCK_MONOTONIC_COARSE && clk != CLOCK_PROCESS_CPUTIME_ID && clk != CLOCK_THREAD_CPUTIME_ID)
-            TRACE(12, "clock: clock_gettime(%d) from %s", (int)clk, where(CALLER));
-    if (r == 0 && ts && (clk == CLOCK_REALTIME || clk == CLOCK_REALTIME_COARSE)) {
-        shift_timespec(ts);
-        note_shift();
-    }
+    int held = 0;
+    if (r == 0 && ts && (clk == CLOCK_REALTIME || clk == CLOCK_REALTIME_COARSE))
+        ts->tv_sec = (time_t)engine_time((long long)ts->tv_sec, CALLER, &held);
+    if (clk >= 0 && clk < 16 && !CLOCK_UNWATCHED && trace_this(CALLER))
+        say("clock: clock_gettime(%d) from %s%s", (int)clk, where(CALLER), clock_note(CALLER, held));
     return r;
 }
 
 static int hook_gettimeofday(struct timeval *tv, void *tz) {
     int r = real_gettimeofday(tv, tz);
-    TRACE(12, "clock: gettimeofday from %s", where(CALLER));
-    if (r == 0 && tv) {
-        tv->tv_sec += shift_seconds();
-        note_shift();
-    }
+    int held = 0;
+    if (r == 0 && tv)
+        tv->tv_sec = (time_t)engine_time((long long)tv->tv_sec, CALLER, &held);
+    if (trace_this(CALLER))
+        say("clock: gettimeofday from %s%s", where(CALLER), clock_note(CALLER, held));
     return r;
 }
 
 static time_t hook_time(time_t *t) {
     time_t r = real_time(t);
-    TRACE(12, "clock: time from %s", where(CALLER));
+    int held = 0;
+    long long v = engine_time((long long)r, CALLER, &held);
     if (t)
-        *t += shift_seconds();
-    note_shift();
-    return r + shift_seconds();
+        *t = (time_t)v;
+    if (trace_this(CALLER))
+        say("clock: time from %s%s", where(CALLER), clock_note(CALLER, held));
+    return (time_t)v;
 }
 
 static clock_t hook_clock(void) {
-    TRACE(6, "clock: clock from %s", where(CALLER));
+    if (trace_this(CALLER))
+        say("clock: clock from %s", where(CALLER));
     return real_clock();
 }
 
@@ -520,6 +698,135 @@ static ssize_t hook_readlink(const char *path, char *buf, size_t n) {
     return r;
 }
 
+/* ------------------------------------------------------------------ the licence, kept safe
+   Delta's licence is two files in a folder of the shared storage: .license and license. The engine drops them when it
+   will not have the licence (asked of it with its clock two days ahead, it did), and so does every other build of Delta
+   that starts and finds a licence that is not its own: the licence is bound to the application's identity, and another
+   signing key is another identity. A copy of both is kept in the directory of the trace, with the moment it was first
+   seen (the hold is counted from it). Before the engine starts, the files are made the copy's again: put back when
+   they are gone, put back over others' when what lies there is not the copy's (those are put aside, not thrown away).
+   While the engine runs, the copy follows the files: a licence that changed is a new one, entered in this app. The
+   file "no-restore" stops the putting back. */
+#if DELTA_KEEP_LICENCE
+static int same_content(const char *a, const char *b) {
+    struct stat sa, sb;
+    if (stat(a, &sa) != 0 || stat(b, &sb) != 0 || sa.st_size != sb.st_size || sa.st_size == 0 || sa.st_size > (1 << 20))
+        return 0;
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    if (!fa || !fb) {
+        if (fa)
+            fclose(fa);
+        if (fb)
+            fclose(fb);
+        return 0;
+    }
+    int same = 1;
+    char ba[4096], bb[4096];
+    while (same) {
+        size_t na = fread(ba, 1, sizeof ba, fa), nb = fread(bb, 1, sizeof bb, fb);
+        if (na != nb || memcmp(ba, bb, na) != 0)
+            same = 0;
+        if (na == 0)
+            break;
+    }
+    fclose(fa);
+    fclose(fb);
+    return same;
+}
+
+static int copy_file(const char *from, const char *to) {
+    FILE *f = fopen(from, "rb");
+    if (!f)
+        return -1;
+    int fd = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        fclose(f);
+        return -1;
+    }
+    char buf[8192];
+    ssize_t n;
+    int bad = 0;
+    while ((n = (ssize_t)fread(buf, 1, sizeof buf, f)) > 0)
+        if (write_all(fd, buf, (size_t)n) != 0) {
+            bad = 1;
+            break;
+        }
+    if (ferror(f))
+        bad = 1;
+    fclose(f);
+    close(fd);
+    return bad ? -1 : 0;
+}
+
+static int settled(const char *path) {                             /* there, not empty, and not written in the last three seconds */
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size > 0 && time(NULL) - st.st_mtime >= 3;
+}
+
+static const int COPY_OF[2] = {F_LIC_DOT, F_LIC_KEY};
+
+/* While the engine runs: the copy follows the files. A licence that changed is a new one, entered in this app: the
+   copy is made again, and the moment it was first seen with it. The licence the copy held before is kept as the
+   previous one. Returns 1 if the copy was made anew. */
+static int licence_follow(void) {
+    if (access(g_lic[0], R_OK) != 0 || access(g_lic[1], R_OK) != 0)
+        return 0;
+    for (int i = 0; i < 2; i++)
+        if (!settled(g_lic[i]))
+            return 0;                                              /* still being written: the next look */
+    int changed = 0;
+    for (int i = 0; i < 2; i++) {
+        if (access(TP(COPY_OF[i]), R_OK) == 0 && same_content(g_lic[i], TP(COPY_OF[i])))
+            continue;
+        if (access(TP(COPY_OF[i]), R_OK) == 0 && mkdirs(TP(F_PREV_DIR)) == 0)
+            copy_file(TP(COPY_OF[i]), TP(F_PREV_DOT + i));
+        if (mkdirs(TP(F_LIC_DIR)) != 0 || copy_file(g_lic[i], TP(COPY_OF[i])) != 0) {
+            say("the licence: the copy of %s could not be made in %s", LICENCE_NAMES[i], TP(F_LIC_DIR));
+            return 0;
+        }
+        changed++;
+    }
+    if (changed) {
+        FILE *f = fopen(TP(F_SEEN), "w");                          /* the moment this licence was first seen */
+        if (f) {
+            fprintf(f, "%.0f\n", (double)time(NULL));
+            fclose(f);
+        }
+        say("the licence: %s in %s (first seen now: the hold is counted from it)", changed == 2 ? "a copy of both files is kept" : "the copy is brought up to date", TP(F_LIC_DIR));
+        tune_refresh();
+    }
+    return changed;
+}
+
+/* Before the engine starts: the licence files are made the copy's again. Returns 1 if a file was put back. */
+static int keep_licence(void) {
+    if (access(TP(F_LIC_DOT), R_OK) != 0 || access(TP(F_LIC_KEY), R_OK) != 0)
+        return licence_follow();                                   /* no copy yet: what lies there is taken as ours */
+    if (access(TP(F_NORESTORE), F_OK) == 0)
+        return 0;
+    int put = 0, others = 1;
+    for (int i = 0; i < 2; i++) {
+        int there = access(g_lic[i], R_OK) == 0;
+        if (there && same_content(g_lic[i], TP(COPY_OF[i])))
+            continue;
+        if (!there)
+            others = 0;
+        if (there) {                                               /* not ours: another build's licence; kept aside, not thrown away */
+            if (mkdirs(TP(F_NOTOURS_DIR)) == 0)
+                copy_file(g_lic[i], TP(F_NOTOURS_DOT + i));
+        }
+        if (copy_file(TP(COPY_OF[i]), g_lic[i]) == 0)
+            put++;
+        else
+            say("the licence: %s could not be put back from %s", LICENCE_NAMES[i], TP(COPY_OF[i]));
+    }
+    if (put)
+        say("the licence: %s: %d of its 2 file(s) put back from the copy%s", others ? "files not ours lay in Delta's folder" : "the engine did not find its licence",
+            put, others ? " (the others' are kept in licence/not-ours)" : "");
+    return put != 0;
+}
+#endif
+
 /* ------------------------------------------------------------------ the network: whom, never what (it is ciphered by the engine itself) */
 static int (*real_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 static int (*real_socket)(int, int, int);
@@ -527,7 +834,28 @@ static int (*real_connect)(int, const struct sockaddr *, socklen_t);
 static ssize_t (*real_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
 static ssize_t (*real_recvfrom)(int, void *, size_t, int, struct sockaddr *, socklen_t *);
 
+/* Is the host named in "block", or in "block-licensed" once a licence has been seen? 1 or 2 for the list it is
+   named in, 0 for no. */
+static int blocked(const char *host) {
+    if (!host)
+        return 0;
+    int cur = __atomic_load_n(&g_block_cur, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < g_block_n[cur][0]; i++)
+        if (strstr(host, g_block[cur][0][i]))
+            return 1;
+    if (g_licensed)
+        for (int i = 0; i < g_block_n[cur][1]; i++)
+            if (strstr(host, g_block[cur][1][i]))
+                return 2;
+    return 0;
+}
+
 static int hook_getaddrinfo(const char *host, const char *serv, const struct addrinfo *hints, struct addrinfo **res) {
+    int b = blocked(host);
+    if (b) {
+        TRACE(40, "net: getaddrinfo(\"%s\") refused: the file \"block%s\" names it", host ? host : "(null)", b == 2 ? "-licensed" : "");
+        return EAI_FAIL;
+    }
     int r = real_getaddrinfo(host, serv, hints, res);
     TRACE(60, "net: getaddrinfo(\"%s\", \"%s\") -> %d, from %s", host ? host : "(null)", serv ? serv : "(null)", r, where(CALLER));
     return r;
@@ -749,6 +1077,12 @@ static int patch_relocations(const Elf64_Rela *r, size_t n, uintptr_t symtab, ui
 }
 
 static int hook_imports(void) {
+    static int once;
+    if (once) {                                                   /* JNI_OnLoad asked again: the slots hold the hooks already */
+        say("hooks: already between the engine and the library");
+        return 1;
+    }
+    once = 1;
     struct module m;
     memset(&m, 0, sizeof m);
     dl_iterate_phdr(find_module, &m);
@@ -795,14 +1129,14 @@ static int hook_imports(void) {
         done += patch_relocations((const Elf64_Rela *)(void *)jmprel, pltrelsz / sizeof(Elf64_Rela), symtab, strtab, syment, &slots);
     say("hooks: %d of %d watched imports put between the engine and the library (the engine's table holds %d named slots; the engine is 0x%llx..0x%llx)",
         done, (int)(sizeof g_hook_table / sizeof g_hook_table[0]), slots, (unsigned long long)g_base, (unsigned long long)g_end);
-    note_shift();
     return done;
 }
 
 /* The engine is plain from the moment its initialisers have run, before the app's JNI_OnLoad call returns: the first
    dump comes at once. A build that sits beside the app under another package starts without the access to all files,
    which the app asks for at its start: until a directory is writable (and no longer than three minutes) it is asked
-   again every five seconds. The last dump is 30 seconds after the first that worked: by then the engine has run. */
+   again every five seconds. The last dump is 30 seconds after the first that worked: by then the engine has run.
+   The thread ends there; the licence has a thread of its own from the start. */
 static void *dumper(void *arg) {
     (void)arg;
     uint64_t first = 0;
@@ -826,12 +1160,50 @@ static void *dumper(void *arg) {
     if (now_ms() - first < 30000)
         usleep((useconds_t)(30000 - (now_ms() - first)) * 1000);
     dump("t30");
-    say("done");
+    say("done: the dumps");
     return NULL;
+}
+
+#if DELTA_KEEP_LICENCE
+/* While the engine runs, the copy of the licence follows the files (licence_follow). */
+static void *keeper(void *arg) {
+    (void)arg;
+    int present = access(g_lic[0], R_OK) == 0 && access(g_lic[1], R_OK) == 0;
+    for (;;) {
+        licence_follow();
+        int there = access(g_lic[0], R_OK) == 0 && access(g_lic[1], R_OK) == 0;
+        if (there != present) {
+            present = there;
+            if (!there && access(TP(F_LIC_KEY), R_OK) == 0)
+                say("the licence: its files are gone (by this engine if a line above says it removed them; else by another build's): they are put back when the engine starts next");
+        }
+        sleep(2);
+    }
+    return NULL;
+}
+#endif
+
+/* Reads the files of the trace again every second: what the engine is given can be changed while the app runs. */
+static void *tuner(void *arg) {
+    (void)arg;
+    for (;;) {
+        tune_refresh();
+        sleep(1);
+    }
+    return NULL;
+}
+
+static void start_thread(void *(*fn)(void *), const char *what) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, fn, NULL) == 0)
+        pthread_detach(t);
+    else
+        say("the %s thread could not be started", what);
 }
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     pick_dir();                                                   /* first: the log file is in that directory */
+    paths_init();
     say("shim %s: pid %d%s", SHIM_VERSION, (int)getpid(), g_dir[0] ? "" : ": no directory is writable yet (is the access to all files granted to the app?)");
     void *h = dlopen(REAL_NAME, RTLD_NOW | RTLD_LOCAL);
     if (!h) {
@@ -865,12 +1237,15 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     say("%d of %d exported functions forwarded to the engine", kNameCount - missing, kNameCount);
     g_handle = h;
     hook_imports();
-    pthread_t t;
-    if (pthread_create(&t, NULL, dumper, NULL) == 0) {
-        pthread_detach(t);
-    } else {
-        say("the dump thread could not be started");
-    }
+    tune_refresh();                                              /* what the engine is given, from the files of the trace */
+#if DELTA_KEEP_LICENCE
+    keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */
+#endif
+    start_thread(tuner, "tuner");
+#if DELTA_KEEP_LICENCE
+    start_thread(keeper, "keeper");
+#endif
+    start_thread(dumper, "dump");
     jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(h, "JNI_OnLoad");
     jint r = onload ? onload(vm, reserved) : JNI_VERSION_1_6;
     say("the engine's JNI_OnLoad returned %d", (int)r);

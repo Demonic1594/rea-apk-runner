@@ -38,6 +38,7 @@ void fake_touch(void) {
     (void)p;
 }
 void fake_exit(int status) { exit(status); }
+int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 ''')
 PY
 "$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
@@ -50,18 +51,23 @@ if ! cmp -s "$WORK/exported" "$WORK/expected"; then echo "FAIL the host build do
 echo "ok   the host build of the shim exports exactly the $(wc -l < "$WORK/expected" | tr -d ' ') names"
 export LD_LIBRARY_PATH="$WORK"
 export DELTA_DUMP_DIR="$WORK"
-export DELTA_DUMP_SHIFT_FILE="$WORK/shift"
-echo 100000 > "$WORK/shift"                                   # the engine is to see the phone's clock 100000 s ahead
+export DELTA_DUMP_TRACE_DIR="$WORK/trace"                    # the files the shim reads again every second: shift, hold-hours, the block, the copy of the licence
+export DELTA_DUMP_LICENCE_DIR="$WORK/licence"                # where the fake Delta keeps its licence
+rm -rf "$WORK/trace" "$WORK/licence"
+mkdir -p "$WORK/trace" "$WORK/licence"
+echo 100000 > "$WORK/trace/shift"                            # the engine is to see the phone's clock 100000 s ahead
 rm -f "$WORK"/engine-test-*.dmp "$WORK"/test-log.txt "$WORK"/test-maps-*.txt
 set +e
 "$WORK/driver" "$WORK" 2> "$WORK/driver.err"
 rc=$?
 set -e
 if [ $rc -eq 7 ]; then                                        # the driver ends through the fake engine's exit(7): the hook must report it
-    if grep -q "the engine leaves: exit(7)" "$WORK/test-log.txt"; then echo "ok   the engine's exit is reported in the log"; else echo "FAIL the engine's exit(7) is not in the log"; rc=1; fi
+    if grep -q "the engine leaves: exit(7)" "$WORK/test-log.txt"; then echo "ok   the engine's exit is reported in the log"; rc=0; else echo "FAIL the engine's exit(7) is not in the log"; rc=1; fi
 elif [ $rc -eq 0 ]; then
     echo "FAIL the driver did not end through the engine's exit"; rc=1
 fi
+echo "--- the files of the trace ---"
+(cd "$WORK/trace" && find . -type f | sort | tr '\n' ' '); echo
 echo "--- the shim's log ---"
 grep -v " in the slot at " "$WORK/test-log.txt" 2>/dev/null || true
 echo "   ($(grep -c " in the slot at " "$WORK/test-log.txt" 2>/dev/null || echo 0) hook(s) placed in slots)"
