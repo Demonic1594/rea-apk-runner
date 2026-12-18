@@ -10,6 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
 
 #pragma pack(push, 1)
 struct seg { uint64_t vaddr, memsz, filesz, flags; };
@@ -121,6 +123,11 @@ int main(int argc, char **argv) {
     int (*fake_stat)(void) = (int (*)(void))dlsym(real, "fake_stat");
     void (*fake_touch)(void) = (void (*)(void))dlsym(real, "fake_touch");
     long (*fake_wait)(void) = (long (*)(void))dlsym(real, "fake_wait");
+    long (*fake_raw)(long, struct timespec *) = (long (*)(long, struct timespec *))dlsym(real, "fake_raw");
+    long (*fake_raw_day)(struct timeval *) = (long (*)(struct timeval *))dlsym(real, "fake_raw_day");
+    long (*fake_raw_keep)(struct timespec *) = (long (*)(struct timespec *))dlsym(real, "fake_raw_keep");
+    long (*fake_raw_tid)(void) = (long (*)(void))dlsym(real, "fake_raw_tid");
+    long (*fake_via_dlsym)(void) = (long (*)(void))dlsym(real, "fake_via_dlsym");
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long real_wall = (long)time(NULL), real_mono = ts.tv_sec;
@@ -136,7 +143,7 @@ int main(int argc, char **argv) {
         fake_touch();
     snprintf(p, sizeof p, "%s/test-log.txt", dir);
     f = fopen(p, "r");
-    int hooked = 0, seen_open = 0, seen_stat = 0;
+    int hooked = 0, seen_open = 0, seen_stat = 0, seen_raw = 0;
     char names[64][40] = {{0}};
     int nnames = 0;
     while (f && fgets(line, sizeof line, f)) {
@@ -155,13 +162,16 @@ int main(int argc, char **argv) {
             seen_open = 1;
         if (strstr(line, "file: stat(\"/dev/null\")"))
             seen_stat = 1;
+        if (strstr(line, "direct calls to the kernel are relayed"))
+            seen_raw = 1;
     }
     if (f)
         fclose(f);
     char what[200];
-    snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (25 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
-    check(nnames == 25 && hooked > 25, what);
+    snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (26 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
+    check(nnames == 26 && hooked > 26, what);
     check(seen_open && seen_stat, "the engine's open and stat are in the log");
+    check(seen_raw, "the log says how many of the engine's own calls to the kernel are relayed");
 
     /* ---- the hold. A licence lies in Delta's folder: the shim copies it while the engine runs. Dated five hours back,
        the hold (4 h after it was first seen) lies one hour back, and the engine's clock, 100000 s ahead by the shift,
@@ -194,6 +204,22 @@ int main(int argc, char **argv) {
     check(v && v >= m0 - 3 && v <= m0 + 3, "CLOCK_MONOTONIC is not held (it measures durations)");
     w = fake_wait ? fake_wait() : -1;
     check(w >= 150 && w < 5000, "the wait takes its fifth of a second although the clock is held: without more it would end at once");
+    /* ---- the engine's own calls to the kernel: svc #0 in its code, relayed while the file "raw-syscalls" exists */
+    struct timespec rts;
+    struct timeval rtv;
+    v = fake_raw ? fake_raw(CLOCK_REALTIME, &rts) : -1;
+    check(v == 0 && rts.tv_sec >= held_at - 3 && rts.tv_sec <= held_at + 3, "a clock the engine reads with its own call to the kernel (svc #0 in its code) is held too: the call is relayed");
+    v = fake_raw ? fake_raw(CLOCK_MONOTONIC, &rts) : -1;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    check(v == 0 && rts.tv_sec >= ts.tv_sec - 3 && rts.tv_sec <= ts.tv_sec + 3, "a duration's clock read so (CLOCK_MONOTONIC) is left alone");
+    v = fake_raw_day ? fake_raw_day(&rtv) : -1;
+    check(v == 0 && rtv.tv_sec >= held_at - 3 && rtv.tv_sec <= held_at + 3, "and the day's time read so (gettimeofday by its number)");
+    v = fake_raw_keep ? fake_raw_keep(&rts) : -1;
+    check(v == 0, "the relay leaves the registers as the call leaves them (two known values kept across it)");
+    v = fake_raw_tid ? fake_raw_tid() : -1;
+    check(v > 0 && v == (long)syscall(SYS_gettid), "a call of another kind through the relay works as before (gettid by its number)");
+    v = fake_via_dlsym ? fake_via_dlsym() : -1;
+    check(v >= held_at - 3 && v <= held_at + 3, "a clock the engine looks up by name (dlsym) is the shim's: held");
     /* ---- the places given the real time: the place of the engine's own clock_gettime, read from the log, is named in the file */
     snprintf(p, sizeof p, "%s/test-log.txt", dir);
     f = fopen(p, "r");
@@ -214,7 +240,7 @@ int main(int argc, char **argv) {
     sleep(2);
     t0 = (long)time(NULL);
     v = fake_now ? fake_now() : 0;
-    check(site[0] && v && v >= t0 + 100000 - 3 && v <= t0 + 100000 + 3, "a place named in real-time-callers is given the real time (the phone's and the shift), not the hold");
+    check(site[0] && v && v >= t0 - 3 && v <= t0 + 3, "a place named in real-time-callers is given the real time: the phone's, neither shifted nor held");
     v = fake_time ? fake_time() : 0;
     check(v && v >= held_at - 3 && v <= held_at + 3, "a place not named is still held (time())");
     /* ---- the block */

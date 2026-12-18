@@ -10,7 +10,8 @@ the library's name in the APK; the real library sits next to it as libzstd-jni-1
   1. loads the real one with dlopen (its initialisers run there, the unpacker with them);
   2. fills the table the generated forwarders.S jumps through, one entry per exported function;
   3. puts its own functions between the engine and the library for the imports it watches (hooks): what the engine
-     opens, whom it asks the network for, what it logs, how it leaves, and the clock it reads. The engine's clock is
+     opens, whom it asks the network for, what it logs, how it leaves, and the clock it reads; and, asked of it by the
+     file raw-syscalls, takes the engine's own calls to the kernel (svc #0 in its code) through relays of its own, The engine's clock is
      the phone's plus a shift read from a file, so that it can be moved while the app runs, and it is held: it never
      goes past a few hours after the moment the engine's licence was first seen, so that the licence does not run out;
   4. keeps a copy of the licence files, and makes the files the copy's again before the engine starts when they are
@@ -379,17 +380,19 @@ static const char *where(uintptr_t a) {                        /* an address as 
      licence/seen-at      when the copy was made: the moment the licence was first seen
      licence/previous/    the licence before the one in the copy
      licence/not-ours/    licence files that lay in Delta's folder and were not the copy's: put aside, not thrown away
+     raw-syscalls         while this file exists, the engine's own calls to the kernel (svc #0 in its code) are relayed
+                          by the shim, as the calls through the library are
 
    The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
-    F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY,
+    F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
     "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
-    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license",
+    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -536,10 +539,12 @@ static int real_time_caller(uintptr_t a) {
 /* The engine's wall clock: the phone's, shifted, and not past the hold, unless the place that asks is given the real
    time. *held says whether it is the hold that the engine got. */
 static long long engine_time(long long sec, uintptr_t caller, int *held) {
+    *held = 0;
+    if (real_time_caller(caller))
+        return sec;                                               /* given the real time: neither shifted nor held */
     sec += g_shift;
     long long hold = g_hold;
-    *held = 0;
-    if (hold && sec > hold && !real_time_caller(caller)) {
+    if (hold && sec > hold) {
         sec = hold;
         *held = 1;
     }
@@ -850,6 +855,326 @@ static int keep_licence(void) {
 }
 #endif
 
+/* ------------------------------------------------------------------ the engine's own system calls
+   Part of the engine does not ask the library: it holds its own stubs, obfuscated (the number of the call is worked
+   out through arithmetic), that put the number in a register and go to the kernel with one instruction, svc #0. What
+   they do passes every hook of the library's table: the clock the engine shows in the corner of its window kept the
+   real time while every read through the table was held.
+   So each svc #0 in the engine's code is replaced by a jump to a relay of the shim's, written on a page next to the
+   engine. The relay saves the registers, makes the call itself, shows it to raw_after (a clock that was read is moved
+   as the engine's clock; a file that is touched is written down), puts everything back as the call left it, and goes on
+   where the instruction was. The old word and the new are each a whole instruction, so the exchange is safe while the
+   engine's threads run; nothing of the engine is read but that word. It is done only while the file "raw-syscalls" of
+   the trace exists. (arm64 only.) */
+static const char *syscall_name(long n) {
+    switch (n) {
+        case 29: return "ioctl"; case 34: return "mkdirat"; case 35: return "unlinkat"; case 36: return "symlinkat"; case 37: return "linkat";
+        case 38: return "renameat"; case 48: return "faccessat"; case 53: return "fchmodat"; case 54: return "fchownat"; case 56: return "openat";
+        case 57: return "close"; case 61: return "getdents64"; case 62: return "lseek"; case 63: return "read"; case 64: return "write";
+        case 72: return "pselect6"; case 73: return "ppoll"; case 78: return "readlinkat"; case 79: return "newfstatat"; case 80: return "fstat";
+        case 88: return "utimensat"; case 93: return "exit"; case 94: return "exit_group"; case 98: return "futex"; case 101: return "nanosleep";
+        case 113: return "clock_gettime"; case 114: return "clock_getres"; case 115: return "clock_nanosleep"; case 117: return "ptrace";
+        case 129: return "kill"; case 131: return "tgkill"; case 167: return "prctl"; case 169: return "gettimeofday"; case 172: return "getpid";
+        case 178: return "gettid"; case 215: return "munmap"; case 222: return "mmap"; case 226: return "mprotect"; case 260: return "wait4";
+        case 281: return "execveat"; case 291: return "statx"; case 439: return "faccessat2";
+        default: return NULL;
+    }
+}
+
+/* Which calls are written down, by a number: the first three of each, then one in five hundred of it */
+static int key_trace(long key) {
+    static struct {
+        long k;
+        unsigned long n;
+    } t[192];
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    int i = 0;
+    while (i < 191 && t[i].n && t[i].k != key)
+        i++;
+    if (!t[i].n)
+        t[i].k = key;                                              /* a free place, or the one of all the others */
+    unsigned long n = ++t[i].n;
+    pthread_mutex_unlock(&lock);
+    return n <= 3 || n % 500 == 0;
+}
+
+/* A text out of the engine's memory, as it can be written down (a path): at most 150 characters, others as '.' */
+static const char *text_at(const char *p) {
+    static char buf[2][160];
+    static int k;
+    char *b = buf[k++ & 1];
+    int i;
+    for (i = 0; i < 150 && p[i]; i++) {
+        unsigned char c = (unsigned char)p[i];
+        b[i] = (c >= 32 && c != 127) ? (char)c : '.';
+    }
+    b[i] = 0;
+    return buf[(k + 1) & 1];
+}
+
+static int g_raw_n;                                              /* the engine's places of direct calls (the sites) */
+static uintptr_t g_raw_site[240];
+
+/* What a call to the kernel made directly by the engine did (args as they were given, result as it came). Returns
+   the result the engine is to see. */
+static long raw_after(const long *args, long number, long result, uintptr_t site, uintptr_t lr) {
+    int held = 0;
+    site = site < (uintptr_t)g_raw_n ? g_raw_site[site] : 0;       /* the relay gives the site's number */
+    if (result == 0 && number == 113 && (args[0] == CLOCK_REALTIME || args[0] == CLOCK_REALTIME_COARSE) && args[1]) {
+        struct timespec *ts = (struct timespec *)(uintptr_t)args[1];
+        ts->tv_sec = (time_t)engine_time((long long)ts->tv_sec, lr, &held);
+        if (key_trace(113))
+            say("raw: clock_gettime(CLOCK_REALTIME) at %s, called from %s%s", where(site), where(lr), clock_note(lr, held));
+        return 0;
+    }
+    if (result == 0 && number == 169 && args[0]) {
+        struct timeval *tv = (struct timeval *)(uintptr_t)args[0];
+        tv->tv_sec = (time_t)engine_time((long long)tv->tv_sec, lr, &held);
+        if (key_trace(169))
+            say("raw: gettimeofday at %s, called from %s%s", where(site), where(lr), clock_note(lr, held));
+        return 0;
+    }
+    if (key_trace(number + 7)) {
+        const char *path = "";
+        int with_path = 0;
+        switch (number) {                                          /* the calls whose second argument is a path */
+            case 34: case 35: case 36: case 37: case 38: case 48: case 53: case 54: case 56: case 78: case 79: case 88: case 291: case 439:
+                with_path = 1;
+                break;
+            default:
+                break;
+        }
+        if (with_path && args[1] && result != -EFAULT)             /* the kernel read it (or found nothing there): it can be read */
+            path = text_at((const char *)(uintptr_t)args[1]);
+        const char *name = syscall_name(number);
+        say("raw: %s(0x%lx, 0x%lx, 0x%lx)%s%s%s -> %ld, at %s, called from %s", name ? name : "call", args[0], args[1], args[2],
+            *path ? " \"" : "", path, *path ? "\"" : "", result, where(site), where(lr));
+    }
+    return result;
+}
+
+#if defined(__aarch64__)
+#define RAW_WORD      0xD4000001u                                  /* svc #0 */
+#define RAW_MAX       240
+#define RAW_WORDS     64                                            /* a relay is 62 words at most, on an even word: 64 with the rest */
+static size_t g_raw_off[RAW_MAX];
+static uint32_t g_raw_code[RAW_MAX * RAW_WORDS];
+
+/* One relay at word w of g_raw_code (on the page it is at page + 4 w): for the site's number site_id; back is where it
+   goes on (the word after the call), after is raw_after. Returns the word after the relay. */
+static size_t emit_relay(size_t w, long site_id, uintptr_t back, uintptr_t page, uintptr_t after) {
+    uint32_t *c = g_raw_code;
+    if (w & 1)
+        w++;                                                      /* the literal at the end is to lie 8-byte aligned */
+#define P(x) (c[w++] = (uint32_t)(x))
+#define STPX(a, b, off) P(0xA9000000u | ((unsigned)((off) / 8) << 15) | ((unsigned)(b) << 10) | (31u << 5) | (unsigned)(a))
+#define LDPX(a, b, off) P(0xA9400000u | ((unsigned)((off) / 8) << 15) | ((unsigned)(b) << 10) | (31u << 5) | (unsigned)(a))
+#define STRX(a, off) P(0xF9000000u | ((unsigned)((off) / 8) << 10) | (31u << 5) | (unsigned)(a))
+#define LDRX(a, off) P(0xF9400000u | ((unsigned)((off) / 8) << 10) | (31u << 5) | (unsigned)(a))
+#define VOFF(q) ((q) < 8 ? 176 + (q) * 16 : 304 + ((q) - 16) * 16)  /* q0-q7, then q16-q31 */
+#define STPQ(a, off) P(0xAD000000u | ((unsigned)((off) / 16) << 15) | (((unsigned)(a) + 1) << 10) | (31u << 5) | (unsigned)(a))
+#define LDPQ(a, off) P(0xAD400000u | ((unsigned)((off) / 16) << 15) | (((unsigned)(a) + 1) << 10) | (31u << 5) | (unsigned)(a))
+    P(0xD1000000u | (576u << 10) | (31u << 5) | 31u);              /* sub sp, sp, #576 */
+    STPX(16, 17, 0);
+    STPX(0, 1, 16); STPX(2, 3, 32); STPX(4, 5, 48); STPX(6, 7, 64); STPX(8, 9, 80); STPX(10, 11, 96); STPX(12, 13, 112); STPX(14, 15, 128);
+    STRX(30, 144);
+    STPQ(0, VOFF(0)); STPQ(2, VOFF(2)); STPQ(4, VOFF(4)); STPQ(6, VOFF(6));
+    STPQ(16, VOFF(16)); STPQ(18, VOFF(18)); STPQ(20, VOFF(20)); STPQ(22, VOFF(22)); STPQ(24, VOFF(24)); STPQ(26, VOFF(26)); STPQ(28, VOFF(28)); STPQ(30, VOFF(30));
+    P(RAW_WORD);                                                   /* svc #0 */
+    STRX(0, 160);                                                  /* the result */
+    P(0x91000000u | (16u << 10) | (31u << 5) | 0u);                /* add x0, sp, #16: the arguments as they were */
+    LDRX(1, 80);                                                   /* the number (x8 before the call) */
+    LDRX(2, 160);                                                  /* the result */
+    P(0xD2800000u | (((unsigned long)site_id & 0xFFFFu) << 5) | 16u);   /* movz x16, #site */
+    P(0xAA000000u | (16u << 16) | (31u << 5) | 3u);                /* mov x3, x16 */
+    LDRX(4, 144);                                                  /* x30 as it was */
+    size_t at = w;
+    P(0x58000000u | 16u);                                          /* ldr x16, the literal below */
+    P(0xD63F0000u | (16u << 5));                                   /* blr x16 */
+    STRX(0, 160);                                                  /* the result as raw_after leaves it */
+    LDPQ(0, VOFF(0)); LDPQ(2, VOFF(2)); LDPQ(4, VOFF(4)); LDPQ(6, VOFF(6));
+    LDPQ(16, VOFF(16)); LDPQ(18, VOFF(18)); LDPQ(20, VOFF(20)); LDPQ(22, VOFF(22)); LDPQ(24, VOFF(24)); LDPQ(26, VOFF(26)); LDPQ(28, VOFF(28)); LDPQ(30, VOFF(30));
+    LDPX(16, 17, 0); LDRX(30, 144); LDRX(0, 160);
+    LDPX(2, 3, 32); LDPX(4, 5, 48); LDPX(6, 7, 64); LDPX(8, 9, 80); LDPX(10, 11, 96); LDPX(12, 13, 112); LDPX(14, 15, 128);
+    LDRX(1, 24);
+    P(0x91000000u | (576u << 10) | (31u << 5) | 31u);              /* add sp, sp, #576 */
+    uint32_t branch = 0x14000000u | (((unsigned int)(((long long)back - (long long)(page + w * 4)) >> 2)) & 0x03FFFFFFu);   /* a branch counts from its own address */
+    P(branch);                                                    /* b back */
+    if (w & 1)
+        P(0xD503201Fu);                                            /* nop */
+    c[at] = 0x58000000u | ((unsigned)(w - at) << 5) | 16u;         /* ldr x16, the literal */
+    P((uint32_t)(after & 0xFFFFFFFFu));
+    P((uint32_t)((uint64_t)after >> 32));
+#undef P
+#undef STPX
+#undef LDPX
+#undef STRX
+#undef LDRX
+#undef VOFF
+#undef STPQ
+#undef LDPQ
+    return w;
+}
+
+/* A page that can hold code within 128 MB of the engine (a jump reaches that far): the first free place after it,
+   then before it. NULL when there is none. */
+static void *map_near(size_t size) {
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+    const uintptr_t reach = 100u << 20, step = 0x10000;
+    const uintptr_t lo = g_base > reach ? g_base - reach : 0x10000;
+    for (int with_flag = 1; with_flag >= 0; with_flag--) {
+        int flags = MAP_PRIVATE | MAP_ANONYMOUS | (with_flag ? MAP_FIXED_NOREPLACE : 0), unknown = 0;
+        for (uintptr_t hint = g_end + 0x100000; hint < g_end + reach; hint += step) {
+            void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+            if (p == MAP_FAILED) {
+                if (errno == EINVAL && with_flag) {                /* the flag is not known here */
+                    unknown = 1;
+                    break;
+                }
+                if (!with_flag)
+                    break;
+                continue;                                          /* the place is taken: the next one */
+            }
+            if ((uintptr_t)p >= lo && (uintptr_t)p < g_end + reach)
+                return p;
+            munmap(p, size);                                       /* the kernel chose another place: of no use here */
+            if (!with_flag)
+                break;
+        }
+        if (unknown)
+            continue;
+        uintptr_t hint = g_base > 0x100000 + size ? g_base - 0x100000 - size : lo;
+        while (hint > lo && hint < g_base) {
+            void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+            if (p == MAP_FAILED) {
+                if (errno == EINVAL && with_flag)
+                    break;
+            } else if ((uintptr_t)p >= lo && (uintptr_t)p < g_end + reach)
+                return p;
+            else
+                munmap(p, size);
+            if (!with_flag)
+                break;
+            hint = hint > lo + step ? hint - step : lo;
+        }
+    }
+    return NULL;
+}
+
+static int prot_of(uintptr_t a);                                   /* how the page of a is mapped (below, with the hooks) */
+
+static int install_raw(void) {
+    static int once;
+    if (once) {                                                   /* JNI_OnLoad asked again: the relays are in place */
+        say("raw: the engine's direct calls to the kernel are relayed already");
+        return 1;
+    }
+    once = 1;
+    struct module m;
+    memset(&m, 0, sizeof m);
+    dl_iterate_phdr(find_module, &m);
+    if (!m.found) {
+        say("raw: the engine is not mapped");
+        return 0;
+    }
+    for (size_t i = 0; i < m.phnum && g_raw_n < RAW_MAX; i++) {     /* the sites: every svc #0 in the engine's code */
+        if (m.phdr[i].p_type != PT_LOAD || !(m.phdr[i].p_flags & PF_X))
+            continue;
+        const uint32_t *w = (const uint32_t *)(void *)(m.base + m.phdr[i].p_vaddr);
+        for (size_t k = 0; k < m.phdr[i].p_filesz / 4 && g_raw_n < RAW_MAX; k++)
+            if (w[k] == RAW_WORD)
+                g_raw_site[g_raw_n++] = (uintptr_t)(w + k);
+    }
+    if (!g_raw_n) {
+        say("raw: the engine's code holds no direct call to the kernel");
+        return 0;
+    }
+    long page = sysconf(_SC_PAGESIZE);
+    size_t size = (((size_t)g_raw_n * RAW_WORDS * 4) + (size_t)page - 1) & ~((size_t)page - 1);
+    uint8_t *mem = map_near(size);
+    if (!mem) {
+        say("raw: no page for the relays within reach of the engine's %d place(s) of direct calls: none is relayed", g_raw_n);
+        g_raw_n = 0;
+        return 0;
+    }
+    size_t w = 0;
+    for (int i = 0; i < g_raw_n; i++) {
+        g_raw_off[i] = w;
+        w = emit_relay(w, i, g_raw_site[i] + 4, (uintptr_t)mem, (uintptr_t)&raw_after);
+    }
+    memcpy(mem, g_raw_code, w * 4);
+    __builtin___clear_cache((char *)mem, (char *)mem + w * 4);
+    if (mprotect(mem, size, PROT_READ | PROT_EXEC) != 0) {
+        say("raw: the page of the relays cannot be made executable: %s", strerror(errno));
+        munmap(mem, size);
+        g_raw_n = 0;
+        return 0;
+    }
+    int done = 0;
+    for (int i = 0; i < g_raw_n; i++) {                            /* the exchange: one word for one word */
+        uintptr_t relay = (uintptr_t)mem + g_raw_off[i] * 4;
+        long long d = (long long)relay - (long long)g_raw_site[i];
+        if (d >= (1LL << 27) || d < -(1LL << 27)) {
+            say("raw: the relay for %s is out of reach", where(g_raw_site[i]));
+            break;
+        }
+        uintptr_t pg = g_raw_site[i] & ~((uintptr_t)page - 1);
+        int prot = prot_of(g_raw_site[i]);
+        if (mprotect((void *)pg, (size_t)page, PROT_READ | PROT_EXEC | PROT_WRITE) != 0) {
+            say("raw: the page of %s cannot be made writable: %s", where(g_raw_site[i]), strerror(errno));
+            break;
+        }
+        *(volatile uint32_t *)g_raw_site[i] = 0x14000000u | ((unsigned int)(d >> 2) & 0x03FFFFFFu);   /* b the relay */
+        __builtin___clear_cache((char *)g_raw_site[i], (char *)g_raw_site[i] + 4);
+        if (prot & (PROT_READ | PROT_EXEC | PROT_WRITE))
+            mprotect((void *)pg, (size_t)page, prot);
+        done++;
+    }
+    say("raw: %d of the engine's %d direct calls to the kernel are relayed (the first at %s, the last at %s; the relays lie on a page at 0x%llx)",
+        done, g_raw_n, where(g_raw_site[0]), where(g_raw_site[g_raw_n - 1]), (unsigned long long)mem);
+    return done != 0;
+}
+#else
+static int install_raw(void) {
+    say("raw: not on this processor");
+    return 0;
+}
+#endif
+
+/* What the engine looks up by name (dlsym) is written down; the clock's names are given the shim's functions, so that
+   a call made through what it gets is a call through the hooks. */
+static void *(*real_dlsym)(void *, const char *);
+
+static long name_key(const char *s) {                              /* a name as a number, for the counting */
+    unsigned long h = 1469598103934665603ul;
+    while (*s)
+        h = (h ^ (unsigned char)*s++) * 1099511628211ul;
+    return (long)(h | 1);
+}
+
+static void *hook_dlsym(void *handle, const char *name) {
+    void *r = real_dlsym(handle, name);
+    const char *given = NULL;
+    if (name) {
+        if (strcmp(name, "clock_gettime") == 0) {
+            r = (void *)hook_clock_gettime;
+            given = " (given the shim's clock_gettime)";
+        } else if (strcmp(name, "gettimeofday") == 0) {
+            r = (void *)hook_gettimeofday;
+            given = " (given the shim's gettimeofday)";
+        } else if (strcmp(name, "time") == 0) {
+            r = (void *)hook_time;
+            given = " (given the shim's time)";
+        }
+        if (key_trace(name_key(name)))
+            say("the engine looks up \"%s\"%s", text_at(name), given ? given : "");
+    }
+    return r;
+}
+
 /* ------------------------------------------------------------------ the network: whom, never what (it is ciphered by the engine itself) */
 static int (*real_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 static int (*real_socket)(int, int, int);
@@ -997,9 +1322,18 @@ static long hook_syscall(long n, ...) {
     va_end(ap);
     if (n == 129 || n == 131 || n == 93 || n == 94 || n == 117)       /* kill, tgkill, exit, exit_group, ptrace */
         say("the engine's own syscall %ld(%ld, %ld, %ld), from %s", n, a[0], a[1], a[2], where(CALLER));
-    else
-        TRACE(60, "syscall: %ld, from %s", n, where(CALLER));
-    return real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+    long r = real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+    int held = 0;
+    if (r == 0 && n == 113 && (a[0] == CLOCK_REALTIME || a[0] == CLOCK_REALTIME_COARSE) && a[1])     /* a clock read by number */
+        ((struct timespec *)(uintptr_t)a[1])->tv_sec = (time_t)engine_time(((struct timespec *)(uintptr_t)a[1])->tv_sec, CALLER, &held);
+    else if (r == 0 && n == 169 && a[0])
+        ((struct timeval *)(uintptr_t)a[0])->tv_sec = (time_t)engine_time(((struct timeval *)(uintptr_t)a[0])->tv_sec, CALLER, &held);
+    if (n == 113 || n == 169) {
+        if (key_trace(n + 500))
+            say("syscall: %s(0x%lx, 0x%lx) -> %ld, from %s%s", syscall_name(n), a[0], a[1], r, where(CALLER), clock_note(CALLER, held));
+    } else if (n != 129 && n != 131 && n != 93 && n != 94 && n != 117 && key_trace(n + 1000))
+        say("syscall: %ld, from %s", n, where(CALLER));
+    return r;
 }
 
 /* ------------------------------------------------------------------ putting them in the engine's table */
@@ -1039,6 +1373,7 @@ static struct hook g_hook_table[] = {
     {"abort", (void *)hook_abort, (void **)&real_abort},
     {"syscall", (void *)hook_syscall, (void **)&real_syscall},
     {"pthread_cond_timedwait", (void *)hook_pthread_cond_timedwait, (void **)&real_pthread_cond_timedwait},
+    {"dlsym", (void *)hook_dlsym, (void **)&real_dlsym},
 };
 
 static int prot_of(uintptr_t a) {                              /* how the page of a is mapped (the bits of mprotect), 0 if unknown */
@@ -1262,6 +1597,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_handle = h;
     hook_imports();
     tune_refresh();                                              /* what the engine is given, from the files of the trace */
+    if (access(TP(F_RAW), F_OK) == 0)                            /* the engine's own calls to the kernel are relayed */
+        install_raw();
 #if DELTA_KEEP_LICENCE
     keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */
 #endif

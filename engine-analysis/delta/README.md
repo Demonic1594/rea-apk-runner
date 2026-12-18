@@ -8,7 +8,7 @@ it has to be taken out of a running process.
 ## What the shim watches
 
 The engine is obfuscated afresh at every build and keeps its text encrypted: it cannot be read, only watched. It calls
-the library through one table of slots, and the shim points the slots of 29 watched imports at its own functions, which
+the library through one table of slots, and the shim points the slots of 30 watched imports at its own functions, which
 note the call in `<build>-log.txt` and do what the engine asked for:
 
 - **the clock**: `CLOCK_REALTIME`, `gettimeofday`, `time` give the phone's time plus a shift (`shift` in
@@ -16,6 +16,16 @@ note the call in `<build>-log.txt` and do what the engine asked for:
   down (the first three times, then one in five hundred), as `clock: ... from E+0x...`. The clocks that measure
   durations (`CLOCK_MONOTONIC`, …) are left alone. A wait until an absolute moment (`pthread_cond_timedwait`: on the
   phone's clock, whatever the engine was told) is moved with the engine's clock, so that it lasts what the engine meant.
+  A clock read through `syscall()` by number is moved the same way, and a clock the engine looks up by name (`dlsym`)
+  is given the shim's function.
+- **the engine's own calls to the kernel** (while the file `raw-syscalls` of the trace exists): part of the engine does
+  not ask the library. It holds about 90 obfuscated stubs that put the number of a call in a register and go to the
+  kernel with one instruction (`svc #0`); the clock in the corner of its window is read so, and it kept the real time
+  while every read through the library was held. The shim exchanges each of those single instructions for a jump to a
+  relay it writes on a page next to the engine: the relay saves every register, makes the call, shows it to the shim
+  (a clock that was read is moved as the engine's clock; a file that is touched is written down: `raw:` lines), and
+  puts everything back as the call left it. The old word and the new are each a whole instruction, so the exchange is
+  safe while the engine's threads run.
 - **files**: `open`, `fopen`, `stat`, `lstat`, `mkdir`, `unlink`, `remove`, `rename`, `readlink`: the path, the result,
   and where in the engine it was asked (`E+0x...`: the address of the call in the engine).
 - **the network**: `getaddrinfo`, `socket`, `connect`, `sendto`, `recvfrom`: whom, never what (the engine ciphers it).
@@ -113,6 +123,7 @@ tried without a new build:
 | `real-time-callers` | places in the engine (`E+0x...`, one a line) that keep the real time; replaces those in the source |
 | `block`, `block-licensed` | hosts the engine does not reach, a part of a name on each line: always, and once a licence has been seen |
 | `no-restore` | while it exists, licence files that are gone are not put back |
+| `raw-syscalls` | while it exists at the app's start, the engine's own calls to the kernel (`svc #0` in its code) are relayed by the shim |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
 
 A build with `keep_licence=0` keeps no licence, and for it there is no hold.

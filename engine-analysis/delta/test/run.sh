@@ -13,7 +13,7 @@ import sys
 names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 with open(sys.argv[2], "w") as f:
     f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number; then what the\n   test of the hooks needs: an engine that reads the clock, opens a file, logs, and leaves, through the imports the shim watches */\n")
-    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n\n')
+    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n#include <dlfcn.h>\n\n')
     f.write("int JNI_OnLoad(void *vm, void *reserved) { (void)vm; (void)reserved; return 0x00010006; }\n")
     for i, n in enumerate(names):
         if n != "JNI_OnLoad":
@@ -27,14 +27,14 @@ int fake_open(void) { int fd = open("/dev/null", O_WRONLY); if (fd >= 0) close(f
 int fake_stat(void) { struct stat st; return stat("/dev/null", &st); }
 FILE *fake_fopen(void) { FILE *f = fopen("/dev/null", "r"); if (f) fclose(f); return f; }
 void fake_touch(void) {
-    /* every watched import the desktop has (25: fopen64 and three of Android's own are not among them): so that the fake engine holds a slot for each */
+    /* every watched import the desktop has (26: fopen64 and three of Android's own are not among them): so that the fake engine holds a slot for each */
     void *volatile p[40];
     int k = 0;
     p[k++] = (void *)clock_gettime; p[k++] = (void *)gettimeofday; p[k++] = (void *)time; p[k++] = (void *)clock;
     p[k++] = (void *)open; p[k++] = (void *)fopen; p[k++] = (void *)stat; p[k++] = (void *)lstat; p[k++] = (void *)fstat;
     p[k++] = (void *)mkdir; p[k++] = (void *)unlink; p[k++] = (void *)remove; p[k++] = (void *)rename; p[k++] = (void *)readlink;
     p[k++] = (void *)getaddrinfo; p[k++] = (void *)socket; p[k++] = (void *)connect; p[k++] = (void *)sendto; p[k++] = (void *)recvfrom;
-    p[k++] = (void *)getpid; p[k++] = (void *)gettid; p[k++] = (void *)syscall; p[k++] = (void *)abort; p[k++] = (void *)pthread_cond_timedwait;
+    p[k++] = (void *)getpid; p[k++] = (void *)gettid; p[k++] = (void *)syscall; p[k++] = (void *)abort; p[k++] = (void *)pthread_cond_timedwait; p[k++] = (void *)dlsym;
     (void)p;
 }
 void fake_exit(int status) { exit(status); }
@@ -54,6 +54,41 @@ long fake_wait(void) {
     clock_gettime(CLOCK_MONOTONIC, &b);
     return (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 + (r == ETIMEDOUT ? 0 : 100000);
 }
+long fake_raw(long clock, struct timespec *ts) {
+    /* the engine's own call to the kernel: the number in a register, one instruction, no library */
+    register long x8 asm("x8") = 113; register long x0 asm("x0") = clock; register long x1 asm("x1") = (long)ts;
+    asm volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory", "cc");
+    return x0;
+}
+long fake_raw_day(struct timeval *tv) {
+    register long x8 asm("x8") = 169; register long x0 asm("x0") = (long)tv; register long x1 asm("x1") = 0;
+    asm volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1) : "memory", "cc");
+    return x0;
+}
+long fake_raw_keep(struct timespec *ts) {
+    /* two registers hold known values across the call: a real call leaves them, and so must a relay */
+    register long x8 asm("x8") = 113; register long x0 asm("x0") = 0; register long x1 asm("x1") = (long)ts;
+    register long x9 asm("x9") = 0x123456789ABCDEF; register long x15 asm("x15") = 0x1555AAAA5555AAA9;
+    long r9, r15;
+    asm volatile("svc #0" : "+r"(x0), "+r"(x9), "+r"(x15) : "r"(x8), "r"(x1) : "memory", "cc");
+    r9 = x9; r15 = x15;
+    if (x0 != 0) return -1;
+    if (r9 != 0x123456789ABCDEF) return -2;
+    if (r15 != 0x1555AAAA5555AAA9) return -3;
+    return 0;
+}
+long fake_raw_tid(void) {
+    register long x8 asm("x8") = 178; register long x0 asm("x0") = 0;
+    asm volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
+    return x0;
+}
+long fake_via_dlsym(void) {
+    int (*fn)(clockid_t, struct timespec *) = (int (*)(clockid_t, struct timespec *))dlsym(RTLD_DEFAULT, "clock_gettime");
+    struct timespec ts;
+    if (!fn) return -1;
+    if (fn(CLOCK_REALTIME, &ts) != 0) return -2;
+    return ts.tv_sec;
+}
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 ''')
 PY
@@ -71,6 +106,7 @@ export DELTA_DUMP_TRACE_DIR="$WORK/trace"                    # the files the shi
 export DELTA_DUMP_LICENCE_DIR="$WORK/licence"                # where the fake Delta keeps its licence
 rm -rf "$WORK/trace" "$WORK/licence"
 mkdir -p "$WORK/trace" "$WORK/licence"
+: > "$WORK/trace/raw-syscalls"                             # the engine's own calls to the kernel are relayed
 echo 100000 > "$WORK/trace/shift"                            # the engine is to see the phone's clock 100000 s ahead
 rm -f "$WORK"/engine-test-*.dmp "$WORK"/test-log.txt "$WORK"/test-maps-*.txt
 set +e
