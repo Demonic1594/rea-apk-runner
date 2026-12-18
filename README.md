@@ -67,7 +67,8 @@ For slow cold loads (large multidex APKs) the workflow already sets
 
 ## Native analysis (Ghidra)
 
-`ghidra.yml` runs REA's Ghidra provider (12.1.4, pinned by URL+size) on a `.so`
+`ghidra.yml` runs REA's Ghidra provider (12.2, pinned by URL+size; REA 7.2.0,
+which needs 12.2 or newer) on a `.so`
 extracted from the APK. Defaults target the injected `libzstd-jni-1.5.7-6.so`;
 override with `lib_path`. Commands use `{so}` (extracted library) and `{apk}`:
 

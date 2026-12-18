@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GHIDRA_URL: 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip'
-  GHIDRA_BYTES: '569649598'
+  GHIDRA_URL: 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip'
+  GHIDRA_BYTES: '569712708'
 
 jobs:
   ghidra:
@@ -48,11 +48,11 @@ jobs:
       - name: Install rea-agents
         run: |
           set -euo pipefail
-          npm install --global rea-agents@latest
+          npm install --global rea-agents@7.2.0
           rea --version
           java -version
 
-      - name: Set up Ghidra 12.1.4
+      - name: Set up Ghidra 12.2
         run: |
           set -euo pipefail
           mkdir -p "$HOME/tools" && cd "$HOME/tools"

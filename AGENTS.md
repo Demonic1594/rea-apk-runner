@@ -33,7 +33,8 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
 
 - `analyze.yml` — JADX/Android analysis (`release_asset`/`apk_url`/`commands`, `{apk}` placeholder)
 - `ghidra.yml` — native `.so` via REA's Ghidra provider (`{so}`/`{apk}` placeholders,
-  `lib_path` picks the library inside the APK; Ghidra 12.1.4 pinned by URL+size)
+  `lib_path` picks the library inside the APK; Ghidra 12.2 pinned by URL+size, rea-agents 7.2.0: rea-agents@latest
+  asked for Ghidra >= 12.2 on 18 Dec and the run failed with "provider is unavailable")
 
 Ghidra addresses seen so far in the injected `libzstd-jni-1.5.7-6.so`:
 URL string `0x17e757`, key routine `FUN_00c583ac`, packed `JNI_OnLoad` `0x8ca184`.
@@ -75,7 +76,10 @@ Nothing that is not for everyone is in the repository, in its history, or in its
 
 - Do not commit APKs or evidence to the repo; artifacts and releases only.
 - Keep the JADX jar version + SHA pinned in the workflow; update together per
-  REA's `src/android/JadxRelease.ts`.
+  REA's `src/android/JadxRelease.ts`. rea-agents is pinned to 7.2.0 in both workflows, with Ghidra 12.2 and the
+  JADX engine 0.8.0: move the three pins together. A pin that lags shows in the failed step's log as a
+  `remediation.action` that names the expected version (18 Dec: `Expected engine 0.8.0; JAR reported 0.7.1`,
+  `Install a Ghidra 12.x (>=12.2) release`).
 - If a run fails, read the failed step's log (`gh run view --log-failed`) before
   changing anything.
 

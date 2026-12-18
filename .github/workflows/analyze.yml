@@ -20,9 +20,9 @@ on:
         required: false
         default: ''
       rea_version:
-        description: 'rea-agents npm version/tag (default: latest)'
+        description: 'rea-agents npm version/tag (default: 7.2.0, the version the pinned JADX engine 0.8.0 is verified with)'
         required: false
-        default: 'latest'
+        default: '7.2.0'
   push:
     branches: [main]
     paths: ['targets/**']
