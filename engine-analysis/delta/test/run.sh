@@ -94,7 +94,7 @@ int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrin
 PY
 "$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
 "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
-    -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread
+    -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread -lm
 "$CC" -std=gnu11 -O1 -I"$HERE/stubs" -o "$WORK/driver" "$HERE/driver.c" -ldl
 cat > "$WORK/libcensus.c" <<'C'                                  # another library of the process, as the game's own: it reads the clock through the library's table
 #include <time.h>
@@ -102,6 +102,9 @@ cat > "$WORK/libcensus.c" <<'C'                                  # another libra
 long cen_now(void) { struct timespec ts; if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return -1; return ts.tv_sec; }
 long cen_time(void) { return (long)time(NULL); }
 long cen_day(void) { struct timeval tv; if (gettimeofday(&tv, 0) != 0) return -1; return tv.tv_sec; }
+double cen_tick_helper(void) { struct timespec ts; if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return -1; return (double)ts.tv_sec + ts.tv_nsec / 1e9; }
+void cen_push_number(void *L, double v) { *(double *)L = v; }
+int cen_tick(void *L) { cen_push_number(L, cen_tick_helper()); return 1; }
 C
 "$CC" -O1 -fPIC -shared -o "$WORK/libcensus.so" "$WORK/libcensus.c"
 nm -D --defined-only "$WORK/libzstd-jni-1.5.7-6.so" | awk '$2 == "T" && $3 !~ /^_(init|fini)$/ {print $3}' | sort -u > "$WORK/exported"

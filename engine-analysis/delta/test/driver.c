@@ -283,6 +283,30 @@ int main(int argc, char **argv) {
         t0 = (long)time(NULL);
         check(v >= t0 - 3 && v <= t0 + 3, "another place of the same library keeps the phone's time");
     }
+    /* ---- the game's tick: the one function the time left in the window is counted on; replaced (the file tick-place names it) */
+    int (*cen_tick)(void *) = cen ? (int (*)(void *))dlsym(cen, "cen_tick") : NULL;
+    double (*cen_helper)(void) = cen ? (double (*)(void))dlsym(cen, "cen_tick_helper") : NULL;
+    void (*cen_push)(void *, double) = cen ? (void (*)(void *, double))dlsym(cen, "cen_push_number") : NULL;
+    if (cen_tick && cen_helper && cen_push) {
+        Dl_info di;
+        dladdr((void *)cen_tick, &di);
+        uint32_t first;
+        memcpy(&first, (const void *)cen_tick, sizeof first);
+        char text[256];
+        snprintf(text, sizeof text, "libcensus.so+0x%lx 0x%lx 0x%lx 0x%x\n", (unsigned long)((char *)cen_tick - (const char *)di.dli_fbase),
+                 (unsigned long)((char *)cen_helper - (const char *)di.dli_fbase), (unsigned long)((char *)cen_push - (const char *)di.dli_fbase), first);
+        snprintf(p, sizeof p, "%s/trace/tick-place", dir);
+        put_text(p, text);
+        sleep(4);                                                  /* looked for every two seconds */
+        double out = 0;
+        time_t ht = (time_t)held_at;
+        struct tm htm;
+        localtime_r(&ht, &htm);
+        int n = cen_tick(&out);
+        check(n == 1 && out >= (double)held_at + htm.tm_gmtoff - 2 && out < (double)held_at + htm.tm_gmtoff + 31,
+              "the game's tick (a starting value and a stopwatch, as the game's own), replaced, answers with the engine's clock once that is held, and the part of the time since that is less than half a minute");
+    } else
+        check(0, "the fake game's tick is not in the other library");
     /* ---- the block */
     int (*fake_resolve)(const char *) = (int (*)(const char *))dlsym(real, "fake_resolve");
     snprintf(p, sizeof p, "%s/trace/block", dir);

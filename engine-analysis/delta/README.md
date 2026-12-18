@@ -127,7 +127,9 @@ tried without a new build:
 | `no-restore` | while it exists, licence files that are gone are not put back |
 | `no-raw` | while it exists at the app's start, the engine's own calls to the kernel (`svc #0` in its code) are *not* relayed by the shim (they are unless it does; `raw-syscalls` of the first builds forces it) |
 | `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
-| `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language, and the two clocks of the game that the time left in the engine's window is drawn from (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
+| `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
+| `no-tick` | while it exists, the game's `tick` is left alone |
+| `tick-place` | the game's `tick` in another build of its library: the name, `+`, the function's distance from the library's start, the helper's, the pusher's, the first word, in hex |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
 
 A build with `keep_licence=0` keeps no licence, and for it there is no hold.
@@ -135,15 +137,18 @@ A build with `keep_licence=0` keeps no licence, and for it there is no hold.
 **Where the engine's window gets its clock.** With all of the above the engine's own check is held, but the clock and
 the time left shown in the corner of its window kept the real time: they are not computed from a read of the engine's
 (through the library, by `syscall()`, by name through `dlsym`, nor through its own `svc #0` stubs, all watched now).
-The window is drawn by scripts of the game's language: the clock is `os.date` (it reads `time()` once a second), the
-time left `os.time()` (about once in ten seconds), and both are functions of the game's own library, `libroblox.so`.
-The census (`census`) named the places and `held-callers` gives them the held clock; the two busy clocks of the game
-that a script can draw on besides (`gettimeofday` once a frame, `clock_gettime` about 1200 times a second: the game's
-"now") are held as well, until a run shows that the two of the script language are enough.
+The window is drawn by scripts of the game's language. Its clock is `os.date` (it reads `time()` once a second): a
+place of the game's own library, `libroblox.so`, which `held-callers` gives the held clock. Its time left is the key's
+end less `tick()`, and `tick()` reads no clock at all: the game computes it as a starting value plus a stopwatch (so
+that a changed clock on the phone does not move it), which is why every hold left it real. The game's `tick` (found
+by its name in the game's own tables: `named-tables.yml` on the runner reads them) is therefore exchanged for a
+replacement of the shim's: it asks the game's helper for the real tick and, once the hold is engaged, answers with the
+held time plus the part of the time since that is less than half a minute. The count in the window stands still, and
+scripts that measure short times with `tick()` still can; twice a minute the tick goes back by up to half a minute.
 
 **A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
-been seen the key service is not reached, the engine's own calls to the kernel are relayed, and the clock of the
-game's script language is held. So on another phone: install, give the access to all files, enter one key once; the
+been seen the key service is not reached, the engine's own calls to the kernel are relayed, the clock of the game's
+script language is held, and the game's `tick` answers with the held time. So on another phone: install, give the access to all files, enter one key once; the
 copy of the licence is made when the key is accepted, and the hold is counted from that moment.
 
 ## On the phone

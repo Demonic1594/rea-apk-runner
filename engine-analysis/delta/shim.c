@@ -48,6 +48,7 @@ Build: build.sh (the Android NDK). The repack of the APK and its signing: repack
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -389,9 +390,11 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           libroblox, the game's, unless the file says otherwise
      held-callers         places of those libraries (the name, +, the distance from the library's start, in hex) that
                           are given the engine's clock, held as the engine's is; unless the file says otherwise the
-                          clock of the game's script language (os.date, os.time) and the two clocks of the game that
-                          the time left in the engine's window is drawn from (DEFAULT_HELD_CALLERS, in this build of
-                          the game's library)
+                          clock of the game's script language (os.date, os.time: DEFAULT_HELD_CALLERS, in this build
+                          of the game's library)
+     no-tick              while it exists, the game's tick is left alone
+     tick-place           another tick for another build of the game's library: the name, +, the function's distance
+                          from the library's start, the helper's, the pusher's, the first word, in hex
 
    A file that is not there leaves the build its defaults: the key service is not reached once a licence was seen,
    the engine's own calls to the kernel are relayed, and the clock of the game's script language is held. So on a
@@ -399,17 +402,18 @@ static const char *where(uintptr_t a) {                        /* an address as 
    The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
 static const char *const DEFAULT_BLOCK_LICENSED[] = {"platoboost", "0e.nz"};
 static const char *const DEFAULT_CENSUS[] = {"libroblox"};
-static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "libroblox.so+0x415c6dc", "libroblox.so+0x23166a4", "libroblox.so+0x29ec3fc"};
+static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "libroblox.so+0x415c6dc"};
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
-    F_CENSUS, F_HELD, F_NORAW,
+    F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
     "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
-    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw",
+    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
+    "tick-place",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -1081,17 +1085,17 @@ static size_t emit_relay(size_t w, long site_id, uintptr_t back, uintptr_t page,
     return w;
 }
 
-/* A page that can hold code within 128 MB of the engine (a jump reaches that far): the first free place after it,
-   then before it. NULL when there is none. */
-static void *map_near(size_t size) {
+/* A page that can hold code within 128 MB of a range of the process (a jump reaches that far): the first free place
+   above it, then below it. NULL when there is none. */
+static void *map_near(size_t size, uintptr_t lo, uintptr_t hi) {
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
     const uintptr_t reach = 100u << 20, step = 0x10000;
-    const uintptr_t lo = g_base > reach ? g_base - reach : 0x10000;
+    const uintptr_t lowest = lo > reach ? lo - reach : 0x10000, highest = hi + reach;
     for (int with_flag = 1; with_flag >= 0; with_flag--) {
         int flags = MAP_PRIVATE | MAP_ANONYMOUS | (with_flag ? MAP_FIXED_NOREPLACE : 0), unknown = 0;
-        for (uintptr_t hint = g_end + 0x100000; hint < g_end + reach; hint += step) {
+        for (uintptr_t hint = hi + 0x100000; hint < highest; hint += step) {
             void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
             if (p == MAP_FAILED) {
                 if (errno == EINVAL && with_flag) {                /* the flag is not known here */
@@ -1102,7 +1106,7 @@ static void *map_near(size_t size) {
                     break;
                 continue;                                          /* the place is taken: the next one */
             }
-            if ((uintptr_t)p >= lo && (uintptr_t)p < g_end + reach)
+            if ((uintptr_t)p >= lowest && (uintptr_t)p < highest)
                 return p;
             munmap(p, size);                                       /* the kernel chose another place: of no use here */
             if (!with_flag)
@@ -1110,19 +1114,19 @@ static void *map_near(size_t size) {
         }
         if (unknown)
             continue;
-        uintptr_t hint = g_base > 0x100000 + size ? g_base - 0x100000 - size : lo;
-        while (hint > lo && hint < g_base) {
+        uintptr_t hint = lo > 0x100000 + size ? lo - 0x100000 - size : lowest;
+        while (hint > lowest && hint < lo) {
             void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
             if (p == MAP_FAILED) {
                 if (errno == EINVAL && with_flag)
                     break;
-            } else if ((uintptr_t)p >= lo && (uintptr_t)p < g_end + reach)
+            } else if ((uintptr_t)p >= lowest && (uintptr_t)p < highest)
                 return p;
             else
                 munmap(p, size);
             if (!with_flag)
                 break;
-            hint = hint > lo + step ? hint - step : lo;
+            hint = hint > lowest + step ? hint - step : lowest;
         }
     }
     return NULL;
@@ -1158,7 +1162,7 @@ static int install_raw(void) {
     }
     long page = sysconf(_SC_PAGESIZE);
     size_t size = (((size_t)g_raw_n * RAW_WORDS * 4) + (size_t)page - 1) & ~((size_t)page - 1);
-    uint8_t *mem = map_near(size);
+    uint8_t *mem = map_near(size, g_base, g_end);
     if (!mem) {
         say("raw: no page for the relays within reach of the engine's %d place(s) of direct calls: none is relayed", g_raw_n);
         g_raw_n = 0;
@@ -1839,6 +1843,111 @@ static void census_install(void) {
     }
 }
 
+/* ------------------------------------------------------------------ the game's tick
+   The time left in the engine's window is counted on tick(), a function of the game's script language: the count is the
+   key's end less tick(), and tick() is not a read of the wall clock. It is a starting value and a stopwatch (the game
+   made it so on purpose: a changed clock on the phone does not move it), so no hold on any clock reaches it, and it
+   kept the real time while all else was held.
+   So the game's tick (one function, named "tick" in the game's own table) is given a replacement: it asks the game's
+   helper for the real tick, and once the hold is engaged it answers with the held time of the engine's clock (as the
+   tick counts: from the epoch, in the phone's own time) plus the part of the time since that is less than half a
+   minute. The count in the window then stands still, whether the game's script rounds, floors or ceils it (up to a
+   minute under what it was when the hold came); and a script that measures short times with tick() still can, within
+   the half minute (twice a minute the tick goes back by up to half a minute).
+   The exchange is one instruction for one instruction, as with the engine's own calls (a thread in the function goes
+   on; a thread coming to it jumps to the replacement). The first word of the function is compared with the one this
+   build of the game's library has: in another build the tick is left alone and the log says so. The file "tick-place"
+   of the trace can name another: the library, +, the function's distance from its start, the helper's, the pusher's
+   (the function of the script system that puts a number on its stack), and the first word, all in hex. The file
+   "no-tick" leaves the game's tick alone. */
+#define TICK_PLACE_DEFAULT "libroblox.so+0x23c76d0 0x1fd0708 0x22781ec 0xa9be7bfd"
+static double (*game_tick_real)(void);                            /* double (void): the game's own tick */
+static void (*game_push_number)(void *, double);                  /* the script system's: a number onto its stack */
+static int g_tick_done;
+
+static int game_tick(void *L) {                                   /* the game's "tick" for the scripts */
+    double v = game_tick_real();
+    if (g_hold) {
+        time_t tt = (time_t)g_hold;
+        struct tm tm;
+        localtime_r(&tt, &tm);                                    /* the tick counts from the epoch in the phone's own time */
+        double h = (double)g_hold + (double)tm.tm_gmtoff;
+        if (v > h)
+            v = h + fmod(v - h, 30.0);                            /* the held time, and the part of the time since that is less than half a minute */
+    }
+    game_push_number(L, v);
+    return 1;
+}
+
+static int tick_install(void) {
+    if (g_tick_done || access(TP(F_NOTICK), F_OK) == 0)
+        return g_tick_done;
+    char line[256];
+    FILE *f = fopen(TP(F_TICKPLACE), "r");
+    if (!f)
+        snprintf(line, sizeof line, "%s", TICK_PLACE_DEFAULT);
+    else {
+        if (!fgets(line, sizeof line, f))
+            line[0] = 0;
+        fclose(f);
+    }
+    for (int i = 0; line[i]; i++)
+        if (line[i] == '\n' || line[i] == '\r')
+            line[i] = 0;
+    char *plus = strrchr(line, '+');
+    unsigned long long fn = 0, helper = 0, push = 0, first = 0;
+    if (!plus || plus == line || sscanf(plus + 1, "%llx %llx %llx %llx", &fn, &helper, &push, &first) != 4)
+        return 0;
+    *plus = 0;
+    struct module m;
+    memset(&m, 0, sizeof m);
+    struct needle_query q = {line, &m};
+    dl_iterate_phdr(census_find_module, &q);
+    if (!m.found)
+        return 0;                                                 /* not loaded yet: looked for again in two seconds */
+    uintptr_t at = (uintptr_t)m.base + (uintptr_t)fn;
+    if (*(const uint32_t *)(void *)at != (uint32_t)first) {
+        say("tick: the game's tick at %s+0x%llx does not begin with the word this build of the game's library has (0x%x): it is left alone", line, fn, *(const uint32_t *)(void *)at);
+        g_tick_done = -1;
+        return 0;
+    }
+    long page = sysconf(_SC_PAGESIZE);
+    uint8_t *stub = map_near((size_t)page, at, at + 4);
+    if (!stub) {
+        say("tick: no page for the jump within reach of the game's tick: it is left alone");
+        g_tick_done = -1;
+        return 0;
+    }
+    uint32_t code[4] = {0x58000050u, 0xD61F0200u, 0, 0};          /* ldr x16, #8; br x16; the address of the replacement */
+    uint64_t replacement = (uint64_t)(uintptr_t)&game_tick;
+    memcpy(&code[2], &replacement, sizeof replacement);
+    memcpy(stub, code, sizeof code);
+    __builtin___clear_cache((char *)stub, (char *)stub + sizeof code);
+    if (mprotect(stub, (size_t)page, PROT_READ | PROT_EXEC) != 0) {
+        say("tick: the page of the jump cannot be made executable: %s", strerror(errno));
+        munmap(stub, (size_t)page);
+        g_tick_done = -1;
+        return 0;
+    }
+    game_tick_real = (double (*)(void))(m.base + (uintptr_t)helper);
+    game_push_number = (void (*)(void *, double))(m.base + (uintptr_t)push);
+    uintptr_t pg = at & ~((uintptr_t)page - 1);
+    int prot = prot_of(at);
+    if (mprotect((void *)pg, (size_t)page, PROT_READ | PROT_EXEC | PROT_WRITE) != 0) {
+        say("tick: the page of the game's tick cannot be made writable: %s", strerror(errno));
+        g_tick_done = -1;
+        return 0;
+    }
+    long long d = (long long)(uintptr_t)stub - (long long)at;
+    *(volatile uint32_t *)at = 0x14000000u | (((unsigned int)(d >> 2)) & 0x03FFFFFFu);   /* b the stub */
+    __builtin___clear_cache((char *)at, (char *)at + 4);
+    if (prot & (PROT_READ | PROT_EXEC | PROT_WRITE))
+        mprotect((void *)pg, (size_t)page, prot);
+    g_tick_done = 1;
+    say("tick: the game's tick (%s+0x%llx) answers with the engine's clock when that is held; its helper at +0x%llx, the number is put at +0x%llx", line, fn, helper, push);
+    return 1;
+}
+
 /* Every ten seconds: which place read the clock how often */
 static void census_report(void) {
     if (!g_census_installed)
@@ -1935,6 +2044,7 @@ static void *tuner(void *arg) {
         if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */
             maps_refresh();
             census_install();
+            tick_install();
         }
         if (tick % 10 == 9)
             census_report();
