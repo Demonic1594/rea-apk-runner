@@ -165,9 +165,14 @@ instruction, so the work is in how many replays a chain makes and in what each d
 - The stream is logged light (`--fetch-light`): a fetch's number, handler and address, which is all `pipeline.py`
   reads. The full log (`--fetchlog` alone) reads 36 registers per fetch and works its key back; `authz-192.yml` still
   makes it.
-- A window (`--live-at`) opens where it is: the run is stopped at its fetch and taken up with the recording's hooks
-  (`emu/window.py`). Before, every instruction and every memory access of the whole prefix went through a callback that
-  did nothing.
+- A window (`--live-at`) opens where it is (`emu/window.py`): the fetch log marks the fetch the window opens at, the
+  run stops at the entry of the next block and is taken up there with the recording's hooks. Before, every instruction
+  and every memory access of the whole prefix went through a callback that did nothing. The stop must never be asked for
+  from inside the fetch's load (the first version did, `7820474` to `4c88e64`): a stop from a memory hook lets the load
+  run to its end, and it runs again after the resume with its register already written. That is nothing unless the load
+  reads the register it writes, and a handler of the engine does (`ldrh w1, [x25, x1]`): a window opened at such a fetch
+  sent the run to another place, and it stopped `permit-queue-4` at its third replay in the first full run. Such a flaw
+  can only stop a chain early; it cannot make a wrong stub.
 - `ctx.py --no-io` no longer installs the five hooks whose only work was writing to `/dev/null`.
 - The runs of an iteration go side by side, and from the second iteration on the experiment's own run records the
   window of the next jump when it lies within a window of the last one (a genuine run beside it records the same
@@ -182,6 +187,19 @@ instruction, so the work is in how many replays a chain makes and in what each d
   chain inside the limit of its job.
 - The pipeline's watcher returns the moment a replay ends. (Its first version polled every five seconds: every replay
   sat finished for up to five s, and `pipeline-test.py` took 160 s where it takes 16 on the phone now.)
+- The hook's table (`minihook.c`) compares three pairs at a site (`MAX_PAIRS`), and several chains can choose at one
+  site, each with its own pair. On 14 Dec four did at `E+32282b4` (x19): the merge kept the first three (the permit's
+  lines 2, 4 and 6) and dropped the lease-signature pair `2d4b1ff -> 2d4b140` without a word, although it named
+  `sig-authorize` at that site. So the table the phone's build is made from (29 stubs, 36 branches) lacks one of the
+  thirteen comparisons of the lease's signature. The merge now keeps every pair for the emulator (`stubs.spec`,
+  `stubs.json`) and lists the pairs the hook's table cannot hold in `report.md`, as an error annotation of the merge job,
+  and in `stubs.json` (`pairs_not_in_table`). To hold a fourth, `refuse[]` and `accept[]` in `minihook.c` must grow:
+  a change of the build inputs, not of the pipeline. It does not matter for the build of 15 Dec: asked of the emulator on
+  18 Dec, with the table as built (`nativeAuthorize`, the capture of 1.9.4), a lease whose signature has one bit flipped
+  and one whose signature is all zero (what `NoKey` makes at home) are both accepted (x0 = 1). The dropped pair is not
+  needed once the rest of the table is in place.
+- The finder places no stub in the code of a stub any more (the stubs of the iterations before are in a window too:
+  `time-queue` found its "chooser" inside one).
 
 What that gave on 17 Dec (run `50137691586`: 1.9.4, the four chains of run `49230431191` that had converged,
 `continue` 0): the same stubs, chain for chain, and the same table (5 stubs, 6 branches); the whole run 21 min (run 2:
@@ -190,6 +208,14 @@ against 9 min; `verify (queue)` 90 s against 11 min. About 4 min of a chain's jo
 for, the capture to open, the two self-tests). Where a chain's jumps lie far apart, its first on-the-way window is spent
 (it runs beside the experiment's run, so it costs no time) and the windows are made at the jump: about 160 s more for
 that iteration. On the phone, with the same capture, `begin` with the light log takes 16 s against 80 s with the full one.
+
+The whole set, 17-18 Dec. Run `50187119184` (all ten chains, `max_iterations` 12, `continue` 2) took 35 min, and its
+follow-up `50192417827` (the three chains that had run out of iterations: `permit-queue-2`, `permit-queue-6`,
+`sig-authorize`) 13 min; no third run was needed. Both ran on the commit with the flawed window (`4c88e64`): every chain
+came to what it came to on 14 Dec except `permit-queue-4`, which the flaw stopped at its third replay, so their table is
+that of 14 Dec without its two stubs (27 stubs, 34 branches). On 14 Dec the same work took ten runs over about 19 hours.
+Three chains need more than twelve iterations (`sig-authorize` thirteen stubs and a confirming replay; the permit's lines
+2 and 4 twelve tests each): with the default they go on in a follow-up run, as designed.
 
 A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
 and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application
