@@ -29,7 +29,7 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
   takes `App.apk.enc` from the release and opens it.
 - Evidence bundles land in the artifact under `out/`. Logs per command: `out/NN-*.log`.
 
-## Two workflows
+## The workflows
 
 - `analyze.yml` — JADX/Android analysis (`release_asset`/`apk_url`/`commands`, `{apk}` placeholder)
 - `delta-dump.yml` — a dump build of Delta (2.750.2046-03): the APK with the shim of `engine-analysis/delta` in the
