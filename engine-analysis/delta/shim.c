@@ -373,31 +373,43 @@ static const char *where(uintptr_t a) {                        /* an address as 
      real-time-callers    the places in the engine that are to be given the real time although the clock is held, one
                           "E+0x..." a line; the file replaces the places named in this source
      block                hosts the engine is never to reach: a part of a name on each line
-     block-licensed       hosts the engine is not to reach once a licence has been seen
+     block-licensed       hosts the engine is not to reach once a licence has been seen (platoboost and 0e.nz, the key
+                          service, unless the file says otherwise)
      no-restore           while this file exists, licence files that are gone are not put back
      licence/.license     the copy of the licence files
      licence/license
      licence/seen-at      when the copy was made: the moment the licence was first seen
      licence/previous/    the licence before the one in the copy
      licence/not-ours/    licence files that lay in Delta's folder and were not the copy's: put aside, not thrown away
-     raw-syscalls         while this file exists, the engine's own calls to the kernel (svc #0 in its code) are relayed
-                          by the shim, as the calls through the library are
+     raw-syscalls         (of the first builds: while it exists, the engine's own calls to the kernel, svc #0 in its
+                          code, are relayed by the shim, as the calls through the library are)
+     no-raw               while this file exists they are not relayed (they are unless it does)
      census               libraries (a part of the file's name on each line) whose reads of the wall clock are counted,
-                          place by place: every ten seconds the log says which read how often (nothing is changed)
+                          place by place: every ten seconds the log says which read how often (nothing is changed);
+                          libroblox, the game's, unless the file says otherwise
      held-callers         places of those libraries (the name, +, the distance from the library's start, in hex) that
-                          are given the engine's clock, held as the engine's is
+                          are given the engine's clock, held as the engine's is; unless the file says otherwise the
+                          clock of the game's script language (os.date, os.time) and the two clocks of the game that
+                          the time left in the engine's window is drawn from (DEFAULT_HELD_CALLERS, in this build of
+                          the game's library)
 
+   A file that is not there leaves the build its defaults: the key service is not reached once a licence was seen,
+   the engine's own calls to the kernel are relayed, and the clock of the game's script language is held. So on a
+   phone where nobody writes the files, one key entered once is the end of it.
    The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
+static const char *const DEFAULT_BLOCK_LICENSED[] = {"platoboost", "0e.nz"};
+static const char *const DEFAULT_CENSUS[] = {"libroblox"};
+static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "libroblox.so+0x415c6dc", "libroblox.so+0x23166a4", "libroblox.so+0x29ec3fc"};
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
-    F_CENSUS, F_HELD,
+    F_CENSUS, F_HELD, F_NORAW,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
     "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
-    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers",
+    "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -456,19 +468,24 @@ static int g_real_cur;
 static uintptr_t g_real[2][96];
 static int g_real_n[2];
 /* ---- the places of other libraries that are to be given the engine's clock (the file "held-callers") */
-static struct {
+struct held_list {
     char name[64][64];
     uintptr_t off[64];
     int n;
-} g_held[2];
+};
+static struct held_list g_held[2];
 static int g_held_cur;
 
 
-static void read_names(const char *path, char out[64][64], int *n) {
+/* The lines of a file that are not empty; a file that is not there gives the defaults (none when there are none) */
+static void read_names(const char *path, char out[64][64], int *n, const char *const *defaults, int ndefaults) {
     *n = 0;
     FILE *f = fopen(path, "r");
-    if (!f)
+    if (!f) {
+        for (int i = 0; i < ndefaults && *n < 64; i++)
+            snprintf(out[(*n)++], 64, "%s", defaults[i]);
         return;
+    }
     char line[96];
     while (*n < 64 && fgets(line, sizeof line, f)) {
         for (int i = 0; line[i]; i++)
@@ -499,6 +516,20 @@ static int read_offsets(const char *path, uintptr_t *out, int max) {
     return n;
 }
 
+/* "libroblox.so+0x1234": the name and the distance from the library's start, in the list (64 at most) */
+static void held_place(const char *text, struct held_list *list) {
+    char line[160];
+    snprintf(line, sizeof line, "%s", text);
+    char *plus = strrchr(line, '+');
+    if (!plus || plus == line || strncmp(plus + 1, "0x", 2) != 0 || list->n >= 64)
+        return;
+    uintptr_t off = (uintptr_t)strtoull(plus + 3, NULL, 16);
+    int k = list->n++;
+    *plus = 0;
+    snprintf(list->name[k], 64, "%s", line);
+    list->off[k] = off;
+}
+
 /* Reads the files of the trace and sets what the engine is given from them. Says what changed. */
 static void tune_refresh(void) {
     static int first = 1;
@@ -512,25 +543,21 @@ static void tune_refresh(void) {
     g_held[hr].n = 0;
     {
         FILE *f = fopen(TP(F_HELD), "r");
+        for (int di = 0; !f && di < (int)(sizeof DEFAULT_HELD_CALLERS / sizeof DEFAULT_HELD_CALLERS[0]); di++)
+            held_place(DEFAULT_HELD_CALLERS[di], &g_held[hr]);
         char line[160];
         while (f && fgets(line, sizeof line, f) && g_held[hr].n < 64) {
             for (int i = 0; line[i]; i++)
                 if (line[i] == '\n' || line[i] == '\r' || line[i] == ' ' || line[i] == '\t')
                     line[i] = 0;
-            char *plus = strrchr(line, '+');
-            if (!plus || plus == line || strncmp(plus + 1, "0x", 2) != 0)
-                continue;
-            uintptr_t off = (uintptr_t)strtoull(plus + 3, NULL, 16);
-            int k = g_held[hr].n++;
-            *plus = 0;
-            snprintf(g_held[hr].name[k], 64, "%s", line);
-            g_held[hr].off[k] = off;
+            if (line[0])
+                held_place(line, &g_held[hr]);
         }
         if (f)
             fclose(f);
     }
-    read_names(TP(F_BLOCK), g_block[nb][0], &g_block_n[nb][0]);
-    read_names(TP(F_BLOCK_LICENCED), g_block[nb][1], &g_block_n[nb][1]);
+    read_names(TP(F_BLOCK), g_block[nb][0], &g_block_n[nb][0], NULL, 0);
+    read_names(TP(F_BLOCK_LICENCED), g_block[nb][1], &g_block_n[nb][1], DEFAULT_BLOCK_LICENSED, (int)(sizeof DEFAULT_BLOCK_LICENSED / sizeof DEFAULT_BLOCK_LICENSED[0]));
     int n = read_offsets(TP(F_REAL), g_real[nr], 96), from_file = n > 0;
     if (!from_file)
         for (n = 0; n < (int)(sizeof REAL_TIME_CALLERS / sizeof REAL_TIME_CALLERS[0]); n++)
@@ -1641,7 +1668,8 @@ static const char *where_any(uintptr_t a) {
 struct census_entry {
     uintptr_t caller;
     unsigned char kind;                                            /* 0 clock_gettime, 1 gettimeofday, 2 time */
-    unsigned short n_win, n_all;
+    unsigned short n_win;
+    unsigned n_all;
 };
 static struct census_entry g_census[CENSUS_MAX];
 static int g_census_n;
@@ -1759,7 +1787,7 @@ static int census_find_module(struct dl_phdr_info *info, size_t size, void *data
 static void census_install(void) {
     char names[64][64];
     int n = 0;
-    read_names(TP(F_CENSUS), names, &n);
+    read_names(TP(F_CENSUS), names, &n, DEFAULT_CENSUS, (int)(sizeof DEFAULT_CENSUS / sizeof DEFAULT_CENSUS[0]));
     for (int i = 0; i < n; i++) {
         int k;
         for (k = 0; k < g_census_mod_n && strcmp(g_census_mod[k].needle, names[i]) != 0; k++);
@@ -1776,8 +1804,18 @@ static void census_install(void) {
         memset(&m, 0, sizeof m);
         struct needle_query q = {names[i], &m};
         dl_iterate_phdr(census_find_module, &q);
-        if (!m.found)
-            continue;                                              /* not loaded yet: looked for again in two seconds */
+        if (!m.found) {                                           /* not loaded yet: looked for again in two seconds */
+            static char said[8][64];
+            static int said_n;
+            int k2, known2 = 0;
+            for (k2 = 0; k2 < said_n; k2++)
+                known2 |= strcmp(said[k2], names[i]) == 0;
+            if (!known2 && said_n < 8)
+                snprintf(said[said_n++], 64, "%s", names[i]);
+            if (!known2)
+                say("census: no library loaded yet whose name holds \"%s\" (it is looked for again)", names[i]);
+            continue;
+        }
         const char *nm = m.name, *s;
         for (s = m.name; *s; s++)
             if (*s == '/')
@@ -1950,7 +1988,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_handle = h;
     hook_imports();
     tune_refresh();                                              /* what the engine is given, from the files of the trace */
-    if (access(TP(F_RAW), F_OK) == 0)                            /* the engine's own calls to the kernel are relayed */
+    if (access(TP(F_NORAW), F_OK) != 0 || access(TP(F_RAW), F_OK) == 0)   /* the engine's own calls to the kernel are relayed (not while no-raw exists; raw-syscalls of the first builds forces it) */
         install_raw();
 #if DELTA_KEEP_LICENCE
     keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */

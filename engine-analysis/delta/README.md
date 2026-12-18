@@ -111,7 +111,9 @@ So the shim does two things, and nothing in the engine is touched:
   copy follows the files: a new key gives a new licence, and a new moment for the hold.
 
 What this gives: one key, entered once on a phone, the normal way; the build does not ask again. On another phone: the
-same, with a key of that phone's own. It needs the access to all files (the copy lives on the shared storage).
+same, with a key of that phone's own. It needs the access to all files (the copy lives on the shared storage). The key
+service can be kept from the engine (`block-licensed`: by default the build does so once a licence has been seen), and
+a start with it unreachable was tried: the engine signs in from its licence all the same.
 
 The files in `/sdcard/KawaiiDebug/delta-trace/` are read again every second while the app runs, so that things can be
 tried without a new build:
@@ -121,11 +123,11 @@ tried without a new build:
 | `shift` | seconds (they may be negative) added to the engine's wall clock |
 | `hold-hours` | how many hours after the licence was first seen the clock is not to go on; `0`: no hold |
 | `real-time-callers` | places in the engine (`E+0x...`, one a line) that keep the real time; replaces those in the source |
-| `block`, `block-licensed` | hosts the engine does not reach, a part of a name on each line: always, and once a licence has been seen |
+| `block`, `block-licensed` | hosts the engine does not reach, a part of a name on each line: always, and once a licence has been seen (`platoboost`, `0e.nz`: the key service, unless the file says otherwise) |
 | `no-restore` | while it exists, licence files that are gone are not put back |
-| `raw-syscalls` | while it exists at the app's start, the engine's own calls to the kernel (`svc #0` in its code) are relayed by the shim |
-| `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them |
-| `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is |
+| `no-raw` | while it exists at the app's start, the engine's own calls to the kernel (`svc #0` in its code) are *not* relayed by the shim (they are unless it does; `raw-syscalls` of the first builds forces it) |
+| `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
+| `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language, and the two clocks of the game that the time left in the engine's window is drawn from (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
 
 A build with `keep_licence=0` keeps no licence, and for it there is no hold.
@@ -133,8 +135,16 @@ A build with `keep_licence=0` keeps no licence, and for it there is no hold.
 **Where the engine's window gets its clock.** With all of the above the engine's own check is held, but the clock and
 the time left shown in the corner of its window kept the real time: they are not computed from a read of the engine's
 (through the library, by `syscall()`, by name through `dlsym`, nor through its own `svc #0` stubs, all watched now).
-They come from another library of the process. The census (`census`, `held-callers`) names the place, and that one
-place is given the held clock.
+The window is drawn by scripts of the game's language: the clock is `os.date` (it reads `time()` once a second), the
+time left `os.time()` (about once in ten seconds), and both are functions of the game's own library, `libroblox.so`.
+The census (`census`) named the places and `held-callers` gives them the held clock; the two busy clocks of the game
+that a script can draw on besides (`gettimeofday` once a frame, `clock_gettime` about 1200 times a second: the game's
+"now") are held as well, until a run shows that the two of the script language are enough.
+
+**A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
+been seen the key service is not reached, the engine's own calls to the kernel are relayed, and the clock of the
+game's script language is held. So on another phone: install, give the access to all files, enter one key once; the
+copy of the licence is made when the key is accepted, and the hold is counted from that moment.
 
 ## On the phone
 
