@@ -402,6 +402,9 @@ static const char *where(uintptr_t a) {                        /* an address as 
      jni-starts           the shim's count of the starts of this build (for the number in jni-watch)
      jni-watch-failed     made when the watching begins, taken away when the run has stood a minute: while it is there
                           a start leaves the watching off (a run that died with it on is not followed by another)
+     helper-hooks         the engine's helpers for the licence that say who asks them: a distance from the engine's
+                          start in hex, a name, on each line (the six of this build unless the file says otherwise)
+     no-helper-hooks      while it exists, they are left alone
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
 
@@ -415,14 +418,14 @@ static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "li
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
-    F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED,
+    F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
     "shift", "hold-hours", "real-time-callers", "block", "block-licensed", "no-restore",
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
-    "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed",
+    "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -2269,6 +2272,240 @@ static int jni_begin(JavaVM *vm) {
 }
 
 
+/* ------------------------------------------------------------------ who asks the engine's licence helpers
+   The engine's calls to its own functions are indirect: each target is worked out at the moment of the call, so the
+   callers of a function cannot be found in the code. But a start goes through six small helpers for the licence (found
+   by watching its calls to the library: does a file exist; read a file; the time now; remove a file; write a file;
+   one more clock), and each begins with the allocation of its stack frame, an instruction that can stand anywhere.
+   So that first instruction is exchanged for a jump to a stub of the shim's: the stub keeps the registers, has the
+   shim write down where the call came from and the frames above it (the engine keeps frame pointers), puts
+   everything back, does the instruction, and goes on with the helper. As with the engine's own calls to the kernel,
+   the old word and the new are each a whole instruction.
+   The helpers are named in the file "helper-hooks" of the trace: a distance from the engine's start in hex, a name,
+   on each line; unless the file says otherwise, the six of this build (HELPER_HOOKS). The first word of each is
+   checked: it has to be the allocation of a stack frame. The file "no-helper-hooks" leaves them alone. */
+#define HELPER_MAX 24
+static const struct {
+    uintptr_t off;
+    const char *name;
+} HELPER_HOOKS[] = {
+    {0xb60190, "exists"}, {0xb60848, "read_file"}, {0xb609c0, "time_now"},
+    {0xb64360, "remove_file"}, {0xb62c00, "write_file"}, {0xb645c4, "the_other_clock"},
+};
+static struct {
+    uintptr_t at;
+    size_t stub;
+    char name[32];
+} g_helper[HELPER_MAX];
+static int g_helper_n;
+static int g_helper_done;
+
+/* a text out of memory that may not be readable: through a pipe, so that the kernel says no instead of the process
+   dying (the pipe is made once) */
+static int copy_text(const void *p, char *out, size_t max) {
+    static int fd[2] = {-1, -1};
+    out[0] = 0;
+    if (!p || pipe(fd) != 0)
+        return 0;
+    ssize_t n = write(fd[1], p, max - 1);                       /* what the kernel could read of it */
+    char sink[256];
+    ssize_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd[0], sink + got, (size_t)(n - got));
+        if (r <= 0)
+            break;
+        got += r;
+    }
+    close(fd[0]);
+    close(fd[1]);
+    if (got <= 0)
+        return 0;
+    size_t len = strnlen(sink, (size_t)got);
+    memcpy(out, sink, len);
+    out[len] = 0;
+    return 1;
+}
+
+/* The helper was asked for: the place the call came from (the address the helper goes back to), and the frames above */
+static void helper_seen(uintptr_t helper, uintptr_t site, uintptr_t fp, uintptr_t a0, uintptr_t a1) {
+    (void)a1;
+    const char *name = "?";
+    for (int i = 0; i < g_helper_n; i++)
+        if (g_helper[i].at == helper)
+            name = g_helper[i].name;
+    if (!key_trace((long)site | 1))
+        return;
+    char path[152];
+    if ((name[0] == 'e' || name[0] == 'r') && copy_text((const void *)(uintptr_t)a0, path, sizeof path))
+        say("helper: %s asked from %s, for \"%s\"; the frames above:", name, where(site), path);
+    else
+        say("helper: %s asked from %s; the frames above:", name, where(site));
+    uintptr_t here = (uintptr_t)&name;                            /* this thread's stack is around here; the frames above lie higher */
+    if (fp <= here || fp - here > (32u << 20))
+        fp = 0;                                                   /* not a frame pointer of this stack (a caller that keeps none) */
+    for (int i = 0; i < 16 && fp; i++) {
+        uintptr_t *f = (uintptr_t *)(uintptr_t)fp;
+        uintptr_t next = f[0], ret = f[1];
+        if (next <= fp || next - fp > (1u << 24) || !in_engine(ret))
+            break;
+        say("      #%d %s", i + 1, where(ret));
+        fp = next;
+    }
+}
+
+/* One stub for one helper (the helper's first word, `first`, is the allocation of its stack frame) */
+static size_t emit_helper_stub(uint32_t *c, uintptr_t helper, uint32_t first, uintptr_t stub, uintptr_t seen) {
+    size_t w = 0;
+#define P(x) (c[w++] = (uint32_t)(x))
+#define STPX(a, b, off) P(0xA9000000u | ((unsigned)((off) / 8) << 15) | ((unsigned)(b) << 10) | (31u << 5) | (unsigned)(a))
+#define LDPX(a, b, off) P(0xA9400000u | ((unsigned)((off) / 8) << 15) | ((unsigned)(b) << 10) | (31u << 5) | (unsigned)(a))
+#define STPQ(a, off) P(0xAD000000u | ((unsigned)((off) / 16) << 15) | (((unsigned)(a) + 1) << 10) | (31u << 5) | (unsigned)(a))
+#define LDPQ(a, off) P(0xAD400000u | ((unsigned)((off) / 16) << 15) | (((unsigned)(a) + 1) << 10) | (31u << 5) | (unsigned)(a))
+    P(0xA9800000u | (0x5Cu << 15) | (30u << 10) | (31u << 5) | 29u);  /* stp x29, x30, [sp, #-0x120]! */
+    P(0x910003FDu);                                               /* mov x29, sp */
+    STPX(0, 1, 0x10); STPX(2, 3, 0x20); STPX(4, 5, 0x30); STPX(6, 7, 0x40);
+    STPX(8, 9, 0x50); STPX(10, 11, 0x60); STPX(12, 13, 0x70); STPX(14, 15, 0x80);
+    STPQ(0, 0x90); STPQ(2, 0xB0); STPQ(4, 0xD0); STPQ(6, 0xF0);
+    size_t l1 = w;
+    P(0x58000000u | 0u);                                          /* ldr x0, the helper's address */
+    P(0xF94003E1u | (1u << 10));                                  /* ldr x1, [sp, #8]: where the helper goes back to (the offsets count in eights) */
+    P(0xF94003E2u);                                               /* ldr x2, [sp]: the caller's frame pointer */
+    P(0xF94003E3u | (2u << 10));                                  /* ldr x3, [sp, #0x10]: the first argument */
+    P(0xF94003E4u | (3u << 10));                                  /* ldr x4, [sp, #0x18]: the second */
+    size_t l2 = w;
+    P(0x58000000u | 16u);                                         /* ldr x16, helper_seen */
+    P(0xD63F0000u | (16u << 5));                                  /* blr x16 */
+    LDPX(0, 1, 0x10); LDPX(2, 3, 0x20); LDPX(4, 5, 0x30); LDPX(6, 7, 0x40);
+    LDPX(8, 9, 0x50); LDPX(10, 11, 0x60); LDPX(12, 13, 0x70); LDPX(14, 15, 0x80);
+    LDPQ(0, 0x90); LDPQ(2, 0xB0); LDPQ(4, 0xD0); LDPQ(6, 0xF0);
+    P(0xA8C00000u | (0x24u << 15) | (30u << 10) | (31u << 5) | 29u);   /* ldp x29, x30, [sp], #0x120 */
+    P(first);                                                     /* the helper's first instruction, where it stands now */
+    uint32_t back = 0x14000000u | ((unsigned int)(((long long)(helper + 4) - (long long)(stub + w * 4)) >> 2) & 0x03FFFFFFu);   /* a branch counts from its own address */
+    P(back);                                                      /* b the helper, past its first word */
+    if (w & 1)
+        P(0xD503201Fu);
+    c[l1] = 0x58000000u | ((unsigned)(w - l1) << 5) | 0u;
+    uint64_t v = helper;
+    memcpy(&c[w], &v, 8);
+    w += 2;
+    c[l2] = 0x58000000u | ((unsigned)(w - l2) << 5) | 16u;
+    v = seen;
+    memcpy(&c[w], &v, 8);
+    w += 2;
+#undef P
+#undef STPX
+#undef LDPX
+#undef STPQ
+#undef LDPQ
+    return w;
+}
+
+/* The helpers read from the file, or the ones of this build */
+static void helper_hooks_read(void) {
+    g_helper_n = 0;
+    FILE *f = fopen(TP(F_HELPER_HOOKS), "r");
+    char line[160];
+    while (f && fgets(line, sizeof line, f) && g_helper_n < HELPER_MAX) {
+        unsigned long long off;
+        char name[32] = "";
+        for (int i = 0; line[i]; i++)
+            if (line[i] == '\n' || line[i] == '\r')
+                line[i] = 0;
+        if (sscanf(line, "%llx %31s", &off, name) == 2) {
+            g_helper[g_helper_n].at = g_base + (uintptr_t)off;
+            snprintf(g_helper[g_helper_n].name, sizeof g_helper[g_helper_n].name, "%s", name);
+            g_helper_n++;
+        }
+    }
+    if (f)
+        fclose(f);
+    for (size_t i = 0; !f && i < sizeof HELPER_HOOKS / sizeof HELPER_HOOKS[0]; i++) {
+        g_helper[g_helper_n].at = g_base + HELPER_HOOKS[i].off;
+        snprintf(g_helper[g_helper_n].name, sizeof g_helper[g_helper_n].name, "%s", HELPER_HOOKS[i].name);
+        g_helper_n++;
+    }
+}
+
+static int helper_hooks_install(void) {
+    if (g_helper_done || !g_base || access(TP(F_NO_HELPER_HOOKS), F_OK) == 0)
+        return g_helper_done;
+    helper_hooks_read();
+    long page = sysconf(_SC_PAGESIZE);
+    int in = 0;
+    for (int i = 0; i < g_helper_n; i++) {                        /* only what lies in the engine's code: the rest is not read */
+        if (g_helper[i].at < g_base || g_helper[i].at + 4 > g_end)
+            g_helper[i].at = 0;
+        else
+            in++;
+    }
+    if (!in) {                                                   /* none of them in this engine (another build, or the test's small one) */
+        g_helper_done = 0;
+        return 0;
+    }
+    uint32_t *code = calloc(HELPER_MAX * 64, sizeof(uint32_t));
+    if (!code)
+        return 0;
+    size_t used = 0;
+    for (int i = 0; i < g_helper_n; i++) {
+        if (used & 1)
+            used++;
+        if (!g_helper[i].at)
+            continue;
+        uint32_t first = *(const uint32_t *)(void *)g_helper[i].at;
+        int frame = (first & 0xFF8003FFu) == 0xD10003FFu              /* sub sp, sp, #N */
+                 || ((first & 0xFFC07FFFu) == 0xA9807BFDu);            /* stp x29, x30, [sp, #-N]! */
+        if (!frame) {
+            say("helper: %s at %s does not begin with the allocation of a stack frame (0x%x): it is left alone", g_helper[i].name, where(g_helper[i].at), first);
+            g_helper[i].at = 0;
+            continue;
+        }
+        g_helper[i].stub = used;                                   /* where its stub lies, in words of the page */
+        used += 48;
+    }
+    uint8_t *mem = map_near(used * 4, g_base, g_end);
+    if (!mem) {
+        say("helper: no page for the stubs within reach of the engine: the helpers are left alone");
+        free(code);
+        g_helper_done = -1;
+        return 0;
+    }
+    size_t w = 0;
+    for (int i = 0; i < g_helper_n; i++)
+        if (g_helper[i].at)
+            w = emit_helper_stub(code + g_helper[i].stub, g_helper[i].at, *(const uint32_t *)(void *)g_helper[i].at, (uintptr_t)mem + g_helper[i].stub * 4, (uintptr_t)&helper_seen);
+    (void)w;
+    memcpy(mem, code, used * 4);
+    __builtin___clear_cache((char *)mem, (char *)mem + used * 4);
+    if (mprotect(mem, (((used * 4) + (size_t)page - 1) / (size_t)page) * (size_t)page, PROT_READ | PROT_EXEC) != 0) {
+        say("helper: the page of the stubs cannot be made executable: %s", strerror(errno));
+        free(code);
+        g_helper_done = -1;
+        return 0;
+    }
+    int done = 0;
+    for (int i = 0; i < g_helper_n; i++) {
+        if (!g_helper[i].at)
+            continue;
+        uintptr_t stub = (uintptr_t)mem + g_helper[i].stub * 4;
+        long long d = (long long)stub - (long long)g_helper[i].at;
+        uintptr_t pg = g_helper[i].at & ~((uintptr_t)page - 1);
+        int prot = prot_of(g_helper[i].at);
+        if (d >= (1LL << 27) || d < -(1LL << 27) || mprotect((void *)pg, (size_t)page, PROT_READ | PROT_EXEC | PROT_WRITE) != 0) {
+            say("helper: %s at %s cannot be reached: it is left alone", g_helper[i].name, where(g_helper[i].at));
+            continue;
+        }
+        *(volatile uint32_t *)g_helper[i].at = 0x14000000u | (((unsigned int)(d >> 2)) & 0x03FFFFFFu);   /* b the stub */
+        __builtin___clear_cache((char *)g_helper[i].at, (char *)g_helper[i].at + 4);
+        if (prot & (PROT_READ | PROT_EXEC | PROT_WRITE))
+            mprotect((void *)pg, (size_t)page, prot);
+        done++;
+    }
+    free(code);
+    g_helper_done = done;
+    say("helper: %d of the engine's %d helper(s) for the licence say who asks them (the stubs are on a page at 0x%llx)", done, in, (unsigned long long)mem);
+    return done;
+}
+
 /* ------------------------------------------------------------------ how the engine leaves
    With the places in the engine that led there: the return addresses up the chain of frame pointers. */
 static void frames(uintptr_t *fp) {
@@ -3040,6 +3277,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     tune_refresh();                                              /* what the engine is given, from the files of the trace */
     if (access(TP(F_NORAW), F_OK) != 0 || access(TP(F_RAW), F_OK) == 0)   /* the engine's own calls to the kernel are relayed (not while no-raw exists; raw-syscalls of the first builds forces it) */
         install_raw();
+    helper_hooks_install();                                       /* the engine's helpers for the licence say who asks them */
 #if DELTA_KEEP_LICENCE
     keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */
 #endif

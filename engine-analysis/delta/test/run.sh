@@ -89,6 +89,7 @@ long fake_via_dlsym(void) {
     return ts.tv_sec;
 }
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
+long fake_helper(long a, long b) { volatile char pad[96]; pad[0] = (char)a; return a + b + pad[0]; }   /* a helper as the engine's for the licence: it begins with the allocation of its stack frame */
 ''')
 PY
 cat >> "$WORK/fake_engine.c" <<'C'

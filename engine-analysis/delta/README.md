@@ -129,6 +129,8 @@ tried without a new build:
 | `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
 | `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
 | `no-tick` | while it exists, the game's `tick` is left alone |
+| `helper-hooks` | the engine's helpers for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The six of this build unless the file says otherwise |
+| `no-helper-hooks` | while it exists, they are left alone |
 | `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
 | `jni-classes` | a part of a class's name on each line: the natives of those classes, and only those, are wrapped (`gloop`, the engine's loader class, unless the file says otherwise) |
 | `jni-starts` | the shim's count of the starts of this build (for the number in `jni-watch`) |
@@ -161,6 +163,16 @@ instruction of the engine's code is not touched: the relay sits between Java's c
 engine is handed the shim's table. Only the natives of the classes named in `jni-classes` are wrapped. It has not
 run on a phone before this build: it is off unless `jni-watch` is there, a run that dies with it on is not followed
 by another that has it (`jni-watch-failed`), and a number in `jni-watch` says from which start of the build on.
+
+**Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
+each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be
+found by following branches in the plain dumps. But a start goes through six small helpers for the licence, each
+beginning with the allocation of its stack frame (an instruction that can stand anywhere): `exists`, `read_file`,
+`time_now`, `remove_file`, `write_file` and one more clock, found by watching the engine's calls to the library. The
+shim exchanges that first word for a jump to a stub of its own that writes down the place the call came from and
+the chain of frames above it, then does the word and goes on. So one start of the build draws the map of the licence
+check — the functions to read in Ghidra (`ghidra.yml`) — for the patch that would make the check say yes, which is
+what a build like Kawaii's must have done.
 
 **A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
 been seen the key service is not reached, the engine's own calls to the kernel are relayed, the clock of the game's
