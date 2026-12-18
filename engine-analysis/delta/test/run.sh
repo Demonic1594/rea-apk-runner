@@ -13,8 +13,7 @@ import sys
 names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 with open(sys.argv[2], "w") as f:
     f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number; then what the\n   test of the hooks needs: an engine that reads the clock, opens a file, logs, and leaves, through the imports the shim watches */\n")
-    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n#include <dlfcn.h>\n\n')
-    f.write("int JNI_OnLoad(void *vm, void *reserved) { (void)vm; (void)reserved; return 0x00010006; }\n")
+    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n#include <dlfcn.h>\n#include <string.h>\n#include <jni.h>\n#include <jni_table.h>\n\n')
     for i, n in enumerate(names):
         if n != "JNI_OnLoad":
             f.write("int %s(void) { return %d; }\n" % (n, 1000 + i))
@@ -92,10 +91,41 @@ long fake_via_dlsym(void) {
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 ''')
 PY
-"$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
+cat >> "$WORK/fake_engine.c" <<'C'
+/* the engine as Java sees it: its JNI_OnLoad asks for the table of its thread, registers its natives, and finds the
+   Java it will call; a native, called by Java with a table of its own, asks Java for the time and for a string */
+static jclass g_system, g_secure;
+static jmethodID m_time, m_get;
+jlong fake_native_start(JNIEnv *env, jclass c, jint a, jstring s) {
+    (void)c; (void)s;
+    jlong t = JNI_TABLE(env)->CallStaticLongMethod(env, g_system, m_time);
+    jobject id = JNI_TABLE(env)->CallStaticObjectMethod(env, g_secure, m_get, (jobject)0, (jstring) "android_id");
+    const char *u = JNI_TABLE(env)->GetStringUTFChars(env, id, 0);
+    jlong r = t + (u ? (jlong)strlen(u) : 0) + a;
+    JNI_TABLE(env)->ReleaseStringUTFChars(env, id, u);
+    return r;
+}
+jstring fake_native_context(JNIEnv *env, jclass c) { (void)c; return JNI_TABLE(env)->NewStringUTF(env, "https://platoboost.com/key/1/check?x=1"); }
+jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    JNIEnv *env = NULL;
+    if (!vm || JNI_INVOKE(vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env)
+        return JNI_VERSION_1_6;
+    jclass c = JNI_TABLE(env)->FindClass(env, "com/roblox/gloop/Loader");
+    JNINativeMethod m[2] = {{"nativeStart", "(ILjava/lang/String;)J", (void *)fake_native_start},
+                            {"nativeContext", "()Ljava/lang/String;", (void *)fake_native_context}};
+    JNI_TABLE(env)->RegisterNatives(env, c, m, 2);
+    g_system = JNI_TABLE(env)->FindClass(env, "java/lang/System");
+    m_time = JNI_TABLE(env)->GetStaticMethodID(env, g_system, "currentTimeMillis", "()J");
+    g_secure = JNI_TABLE(env)->FindClass(env, "android/provider/Settings$Secure");
+    m_get = JNI_TABLE(env)->GetStaticMethodID(env, g_secure, "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;");
+    return JNI_VERSION_1_6;
+}
+C
+"$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -I"$SRC" -I"$HERE/stubs" -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
 "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
     -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread -lm
-"$CC" -std=gnu11 -O1 -I"$HERE/stubs" -o "$WORK/driver" "$HERE/driver.c" -ldl
+"$CC" -std=gnu11 -O1 -I"$HERE/stubs" -I"$SRC" -o "$WORK/driver" "$HERE/driver.c" -ldl
 cat > "$WORK/libcensus.c" <<'C'                                  # another library of the process, as the game's own: it reads the clock through the library's table
 #include <time.h>
 #include <sys/time.h>

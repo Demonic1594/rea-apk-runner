@@ -4,6 +4,12 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <jni.h>
+#include <jni_table.h>
+#include <string.h>
+#include <stdarg.h>
+#include <signal.h>
+#include <unistd.h>
+#include <ucontext.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +24,73 @@ struct seg { uint64_t vaddr, memsz, filesz, flags; };
 struct hdr { char magic[8]; uint32_t version, nseg; uint64_t base, when_ms; char name[256]; struct seg seg[24]; };
 #pragma pack(pop)
 
+/* A small Java for the test: the tables the engine is given, and what they answer. A class is its name; a string is its
+   characters; a method is its name. */
+static struct jni_table g_j;
+static struct jni_invoke g_v;
+static struct JavaVM_ g_vm;
+static struct JNIEnv_ g_env;
+static jlong g_java_ms;
+static const char *const g_android_id = "0123456789abcdef";
+static JNINativeMethod g_natives[8];
+static jint g_natives_n;
+
+static jclass j_FindClass(JNIEnv *e, const char *name) { (void)e; return (jclass)name; }
+static jmethodID j_GetStaticMethodID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jmethodID)name; }
+static jmethodID j_GetMethodID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jmethodID)name; }
+static jboolean j_ExceptionCheck(JNIEnv *e) { (void)e; return 0; }
+static jstring j_NewStringUTF(JNIEnv *e, const char *s) { (void)e; return (jstring)s; }
+static jsize j_GetStringUTFLength(JNIEnv *e, jstring s) { (void)e; return s ? (jsize)strlen((const char *)s) : 0; }
+static const char *j_GetStringUTFChars(JNIEnv *e, jstring s, jboolean *copy) { (void)e; if (copy) *copy = 0; return (const char *)s; }
+static void j_ReleaseStringUTFChars(JNIEnv *e, jstring s, const char *u) { (void)e; (void)s; (void)u; }
+static void j_GetStringUTFRegion(JNIEnv *e, jstring s, jsize a, jsize n, char *b) { (void)e; (void)s; (void)a; (void)n; (void)b; }
+static jboolean j_IsInstanceOf(JNIEnv *e, jobject o, jclass c) { (void)e; return c && strcmp((const char *)c, "java/lang/String") == 0 && o != NULL; }
+static jobject j_NewGlobalRef(JNIEnv *e, jobject o) { (void)e; return o; }
+static void j_DeleteLocalRef(JNIEnv *e, jobject o) { (void)e; (void)o; }
+static jint j_GetJavaVM(JNIEnv *e, JavaVM *vm) { (void)e; if (vm) vm->functions = (const struct JNIInvokeInterface_ *)&g_v; return 0; }
+static jlong j_CallStaticLongMethodV(JNIEnv *e, jclass c, jmethodID m, va_list ap) {
+    (void)e; (void)c; (void)ap;
+    return strcmp((const char *)m, "currentTimeMillis") == 0 ? g_java_ms : 0;
+}
+static jobject j_CallStaticObjectMethodV(JNIEnv *e, jclass c, jmethodID m, va_list ap) {
+    (void)e; (void)c;
+    if (strcmp((const char *)m, "getString") == 0) {
+        (void)va_arg(ap, jobject);
+        (void)va_arg(ap, jstring);
+        return (jobject)g_android_id;
+    }
+    return NULL;
+}
+static jlong j_CallStaticLongMethod(JNIEnv *e, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); jlong r = j_CallStaticLongMethodV(e, c, m, ap); va_end(ap); return r; }
+static jobject j_CallStaticObjectMethod(JNIEnv *e, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); jobject r = j_CallStaticObjectMethodV(e, c, m, ap); va_end(ap); return r; }
+static jint j_RegisterNatives(JNIEnv *e, jclass c, const JNINativeMethod *m, jint n) {
+    (void)e; (void)c;
+    g_natives_n = n < 8 ? n : 8;
+    for (jint i = 0; i < g_natives_n; i++)
+        g_natives[i] = m[i];
+    return 0;
+}
+static jint v_GetEnv(JavaVM *vm, void **penv, jint version) { (void)vm; (void)version; *penv = (void *)&g_env; return 0; }
+static jint v_Attach(JavaVM *vm, JNIEnv **penv, void *a) { (void)vm; (void)a; *penv = (JNIEnv *)&g_env; return 0; }   /* a JNIEnv is a pointer to the table pointer */
+static jint v_Detach(JavaVM *vm) { (void)vm; return 0; }
+
+static void java_make(void) {
+    memset(&g_j, 0, sizeof g_j);
+    g_j.FindClass = j_FindClass; g_j.GetStaticMethodID = j_GetStaticMethodID; g_j.GetMethodID = j_GetMethodID;
+    g_j.ExceptionCheck = j_ExceptionCheck; g_j.NewStringUTF = j_NewStringUTF; g_j.GetStringUTFLength = j_GetStringUTFLength;
+    g_j.GetStringUTFChars = j_GetStringUTFChars; g_j.ReleaseStringUTFChars = j_ReleaseStringUTFChars; g_j.GetStringUTFRegion = j_GetStringUTFRegion;
+    g_j.IsInstanceOf = j_IsInstanceOf; g_j.NewGlobalRef = j_NewGlobalRef; g_j.DeleteLocalRef = j_DeleteLocalRef; g_j.GetJavaVM = j_GetJavaVM;
+    g_j.CallStaticLongMethodV = j_CallStaticLongMethodV; g_j.CallStaticLongMethod = j_CallStaticLongMethod;
+    g_j.CallStaticObjectMethodV = j_CallStaticObjectMethodV; g_j.CallStaticObjectMethod = j_CallStaticObjectMethod;
+    g_j.RegisterNatives = j_RegisterNatives;
+    memset(&g_v, 0, sizeof g_v);
+    g_v.GetEnv = v_GetEnv; g_v.AttachCurrentThread = v_Attach; g_v.AttachCurrentThreadAsDaemon = v_Attach; g_v.DetachCurrentThread = v_Detach;
+    g_env.functions = (const struct JNINativeInterface_ *)&g_j;
+    g_vm.functions = (const struct JNIInvokeInterface_ *)&g_v;
+}
+
 static int failures;
+
 static void check(int ok, const char *what) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok)
@@ -44,8 +116,31 @@ static int file_is(const char *path, const char *text) {       /* does the file 
     return strcmp(buf, text) == 0;
 }
 
+/* where a crash is: the faulting instruction and the registers */
+static void crash(int sig, siginfo_t *si, void *ctx) {
+    ucontext_t *uc = (ucontext_t *)ctx;
+    fprintf(stderr, "CRASH signal %d at %p: pc 0x%llx lr 0x%llx sp 0x%llx x0 0x%llx x1 0x%llx x2 0x%llx x8 0x%llx x9 0x%llx x16 0x%llx x17 0x%llx\n", sig, si->si_addr,
+            (unsigned long long)uc->uc_mcontext.pc, (unsigned long long)uc->uc_mcontext.regs[30], (unsigned long long)uc->uc_mcontext.sp,
+            (unsigned long long)uc->uc_mcontext.regs[0], (unsigned long long)uc->uc_mcontext.regs[1], (unsigned long long)uc->uc_mcontext.regs[2],
+            (unsigned long long)uc->uc_mcontext.regs[8], (unsigned long long)uc->uc_mcontext.regs[9], (unsigned long long)uc->uc_mcontext.regs[16], (unsigned long long)uc->uc_mcontext.regs[17]);
+    Dl_info di;
+    if (dladdr((void *)(uintptr_t)uc->uc_mcontext.pc, &di))
+        fprintf(stderr, "CRASH the pc is in %s+0x%llx\n", di.dli_fname, (unsigned long long)((uintptr_t)uc->uc_mcontext.pc - (uintptr_t)di.dli_fbase));
+    if (dladdr((void *)(uintptr_t)uc->uc_mcontext.regs[30], &di))
+        fprintf(stderr, "CRASH the lr is in %s+0x%llx\n", di.dli_fname, (unsigned long long)((uintptr_t)uc->uc_mcontext.regs[30] - (uintptr_t)di.dli_fbase));
+    _exit(99);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);                             /* a line is out when it is printed: the last says where a crash is */
+    java_make();
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crash;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
     const char *dir = argv[1];
     char p[4096];
     snprintf(p, sizeof p, "%s/libzstd-jni-1.5.7-6.so", dir);
@@ -55,7 +150,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(shim, "JNI_OnLoad");
-    check(onload && onload((JavaVM *)0x1234, (void *)0x5678) == 0x00010006, "the shim's JNI_OnLoad returns what the engine's did (the engine's got the arguments through)");
+    check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006, "the shim's JNI_OnLoad returns what the engine's did (the engine's got the arguments through)");
+    check(g_natives_n == 2 && g_natives[0].fnPtr != NULL, "the engine registered its 2 natives with Java, through the JavaVM it was given");
     int (*f147)(void) = (int (*)(void))dlsym(shim, "Java_com_github_luben_zstd_Zstd_windowLogMin");
     int (*f1)(void) = (int (*)(void))dlsym(shim, "Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_createDStreamNative");
     check(f147 && f147() == 1000 + 148 && f1 && f1() == 1000 + 1, "forwarders reach the engine's functions (two tried: the last and the first of the list, each returning its own number)");
@@ -172,7 +268,6 @@ int main(int argc, char **argv) {
     check(nnames == 26 && hooked > 26, what);
     check(seen_open && seen_stat, "the engine's open and stat are in the log");
     check(seen_raw, "the log says how many of the engine's own calls to the kernel are relayed");
-
     /* ---- the hold. A licence lies in Delta's folder: the shim copies it while the engine runs. Dated five hours back,
        the hold (4 h after it was first seen) lies one hour back, and the engine's clock, 100000 s ahead by the shift,
        is held there */
@@ -307,6 +402,39 @@ int main(int argc, char **argv) {
               "the game's tick (a starting value and a stopwatch, as the game's own), replaced, answers with the engine's clock once that is held, and the part of the time since that is less than half a minute");
     } else
         check(0, "the fake game's tick is not in the other library");
+    /* ---- what the engine asks of Java: with the file "jni-watch" (a number: from which start of the build on), the engine
+       is given the shim's tables; a run that did not stand a minute with them is not followed by another that has them */
+    {
+        char npath[4096], fpath[4096], spath[4096];
+        snprintf(npath, sizeof npath, "%s/trace/jni-watch", dir);
+        snprintf(fpath, sizeof fpath, "%s/trace/jni-watch-failed", dir);
+        snprintf(spath, sizeof spath, "%s/trace/jni-starts", dir);
+        put_text(npath, "2\n");                                 /* from the second start of the build on */
+        void *own = dlsym(real, "fake_native_start");
+        g_natives_n = 0;
+        onload(&g_vm, (void *)0x5678);                           /* the first start: not watched */
+        check(g_natives_n == 2 && g_natives[0].fnPtr == own && file_is(spath, "1\n"),
+              "the starts of the build are counted (jni-starts), and with 2 in jni-watch the first is not watched: Java gets the engine's own natives");
+        g_natives_n = 0;
+        check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006 && g_natives_n == 2 && g_natives[0].fnPtr != own,
+              "from the second start on the engine's JNI_OnLoad goes through the shim's tables, and its natives are registered behind the shim's relays");
+        check(file_is(spath, "2\n") && file_is(fpath, "the watching began in a run that did not stand a minute\n"),
+              "while the run has not stood a minute with the watching on, the valve's file is there (the thread that reads the files takes it away after a minute)");
+        g_java_ms = (jlong)time(NULL) * 1000 + 7;
+        JNIEnv *env = (JNIEnv *)&g_env;                         /* Java's own table, as Java hands it to a native */
+        jlong (*native)(JNIEnv *, jclass, jint, jstring) = (jlong (*)(JNIEnv *, jclass, jint, jstring))g_natives[0].fnPtr;
+        jlong r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
+        check(r == g_java_ms + (jlong)strlen(g_android_id) + 5, "a native called by Java with Java's own table asks Java through the shim's, and gets Java's answers (the time, a string of 16 characters)");
+        jstring (*native2)(JNIEnv *, jclass) = (jstring (*)(JNIEnv *, jclass))g_natives[1].fnPtr;
+        jstring url = native2 ? native2(env, (jclass) "com/roblox/gloop/Loader") : NULL;
+        check(url && strncmp((const char *)url, "https://", 8) == 0, "a native that makes a string for Java still gets what it made");
+        g_natives_n = 0;
+        onload(&g_vm, (void *)0x5678);                           /* a third start while the valve's file is there */
+        check(g_natives_n == 2 && g_natives[0].fnPtr == own, "while the valve's file is there (the run before died with the watching on), a start leaves the watching off");
+        remove(fpath);
+        remove(npath);
+        remove(spath);
+    }
     /* ---- the block */
     int (*fake_resolve)(const char *) = (int (*)(const char *))dlsym(real, "fake_resolve");
     snprintf(p, sizeof p, "%s/trace/block", dir);
@@ -329,22 +457,47 @@ int main(int argc, char **argv) {
     snprintf(c, sizeof c, "%s/trace/no-restore", dir);
     remove(a);
     remove(b);
-    check(onload((JavaVM *)0x1234, (void *)0x5678) == 0x00010006 && file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"),
+    check(onload(&g_vm, (void *)0x5678) == 0x00010006 && file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"),
           "licence files that are gone are put back before the engine starts");
     put_text(c, "no\n");
     remove(a);
     remove(b);
-    onload((JavaVM *)0x1234, (void *)0x5678);
+    onload(&g_vm, (void *)0x5678);
     check(access(a, R_OK) != 0 && access(b, R_OK) != 0, "not while the file \"no-restore\" exists");
     remove(c);
-    onload((JavaVM *)0x1234, (void *)0x5678);
+    onload(&g_vm, (void *)0x5678);
     check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "and again once it is gone");
     put_text(a, "another build's licence\n");
     put_text(b, "another build's key\n");
-    onload((JavaVM *)0x1234, (void *)0x5678);
+    onload(&g_vm, (void *)0x5678);
     snprintf(p, sizeof p, "%s/trace/licence/not-ours/.license", dir);
     check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n") && file_is(p, "another build's licence\n"),
           "licence files that are not the copy's (another build's) are replaced by the copy's, and kept aside in licence/not-ours");
+    /* the lines of the JNI watching: each looked for in the log */
+    static const char *const j_needles[] = {
+        "jni: the class \"java/lang/System\"",
+        "jni: the method java/lang/System.currentTimeMillis ()J (static)",
+        "jni: call java/lang/System.currentTimeMillis ()J (static) (CallStaticLongMethod) -> a number of",
+        "jni: call android/provider/Settings$Secure.getString (Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String; (static) (CallStaticObjectMethod) -> a string of 16 character(s)",
+        "jni: the engine reads a string from Java: a string of 16 character(s)",
+        "jni: 2 native(s) of com/roblox/gloop/Loader registered; Java's call hands each the shim's table",
+        "jni: the engine makes a string for Java: an address on the web, on the host platoboost.com (",
+        "jni: the watching of Java's interface is left alone in this run",
+    };
+    int j_seen[8] = {0};
+    snprintf(p, sizeof p, "%s/test-log.txt", dir);
+    f = fopen(p, "r");
+    while (f && fgets(line, sizeof line, f))
+        for (int k = 0; k < 8; k++)
+            j_seen[k] += strstr(line, j_needles[k]) != NULL;
+    if (f)
+        fclose(f);
+    check(j_seen[0] && j_seen[1], "the log names the class and the method the engine asked Java for");
+    check(j_seen[2], "the log says the engine called java.lang.System.currentTimeMillis, and what came back (as a number)");
+    check(j_seen[3] && j_seen[4], "the log says a string of 16 characters came from Settings.Secure.getString, and that the engine read it: its length, never what it says");
+    check(j_seen[5], "the log says the natives were registered so that Java's call hands each the shim's table");
+    check(j_seen[6], "a web address the engine makes for Java is written down by its host only (the rest could hold a key)");
+    check(j_seen[7], "the log says when a start leaves the watching off because of the valve");
     printf("%s in %s\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
     if (failures)
         return 1;

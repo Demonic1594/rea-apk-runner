@@ -129,6 +129,10 @@ tried without a new build:
 | `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
 | `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
 | `no-tick` | while it exists, the game's `tick` is left alone |
+| `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
+| `jni-classes` | a part of a class's name on each line: the natives of those classes, and only those, are wrapped (`gloop`, the engine's loader class, unless the file says otherwise) |
+| `jni-starts` | the shim's count of the starts of this build (for the number in `jni-watch`) |
+| `jni-watch-failed` | made when the watching begins and taken away once the run has stood a minute: while it is there a start leaves the watching off, so that a run that died with it on is not followed by another |
 | `tick-place` | the game's `tick` in another build of its library: the name, `+`, the function's distance from the library's start, the helper's, the pusher's, the first word, in hex |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
 
@@ -145,6 +149,18 @@ by its name in the game's own tables: `named-tables.yml` on the runner reads the
 replacement of the shim's: it asks the game's helper for the real tick and, once the hold is engaged, answers with the
 held time plus the part of the time since that is less than half a minute. The count in the window stands still, and
 scripts that measure short times with `tick()` still can; twice a minute the tick goes back by up to half a minute.
+
+**What the engine asks of Java (`jni-watch`).** The licence's identity changes with the app's signature, and the
+engine reads no property and no file of the phone through anything watched: whatever it holds of the phone it gets
+from Java, which calls its natives and hands them an `Activity`. To see what it asks — for the identity, and for the
+time — the engine can be given the shim's tables in place of Android's: copies of the JNI specification's table
+(`jni_table.h`) in which every place goes through the shim; the places that name a class, a method or a field, make
+or read a string, or call a method write the call down (names; lengths of strings, never what they say), and all do
+what was asked with the thread's real table. The natives the engine registers are wrapped by a small relay (one
+instruction of the engine's code is not touched: the relay sits between Java's call and the native) so that the
+engine is handed the shim's table. Only the natives of the classes named in `jni-classes` are wrapped. It has not
+run on a phone before this build: it is off unless `jni-watch` is there, a run that dies with it on is not followed
+by another that has it (`jni-watch-failed`), and a number in `jni-watch` says from which start of the build on.
 
 **A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
 been seen the key service is not reached, the engine's own calls to the kernel are relayed, the clock of the game's
