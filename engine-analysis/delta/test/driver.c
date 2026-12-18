@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 #pragma pack(push, 1)
 struct seg { uint64_t vaddr, memsz, filesz, flags; };
@@ -91,6 +92,57 @@ int main(int argc, char **argv) {
         fclose(f);
     check(forwarded, "the log says all 149 functions were forwarded");
     check(written, "the log says the dump was written");
+    /* the hooks: the fake engine reads the clock, opens a file and stats one, through the slots the shim rewrote */
+    long (*fake_now)(void) = (long (*)(void))dlsym(real, "fake_now");
+    long (*fake_mono)(void) = (long (*)(void))dlsym(real, "fake_mono");
+    long (*fake_time)(void) = (long (*)(void))dlsym(real, "fake_time");
+    long (*fake_day)(void) = (long (*)(void))dlsym(real, "fake_day");
+    int (*fake_open)(void) = (int (*)(void))dlsym(real, "fake_open");
+    int (*fake_stat)(void) = (int (*)(void))dlsym(real, "fake_stat");
+    void (*fake_touch)(void) = (void (*)(void))dlsym(real, "fake_touch");
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long real_wall = (long)time(NULL), real_mono = ts.tv_sec;
+    long shifted = 100000;                                     /* run.sh wrote it to the file of the clock */
+    check(fake_now && fake_now() - real_wall >= shifted - 2 && fake_now() - real_wall <= shifted + 2, "the engine's clock_gettime(CLOCK_REALTIME) runs 100000 s ahead, as the file says");
+    check(fake_time && fake_time() - real_wall >= shifted - 2 && fake_time() - real_wall <= shifted + 2, "the engine's time() too");
+    check(fake_day && fake_day() - real_wall >= shifted - 2 && fake_day() - real_wall <= shifted + 2, "the engine's gettimeofday() too");
+    check(fake_mono && fake_mono() - real_mono >= -2 && fake_mono() - real_mono <= 2, "the engine's CLOCK_MONOTONIC is not moved (a clock that measures durations)");
+    check(fake_open && fake_open() >= 0 && fake_stat && fake_stat() == 0, "the engine's open and stat still work through the hooks");
+    if (fake_touch)
+        fake_touch();
+    snprintf(p, sizeof p, "%s/test-log.txt", dir);
+    f = fopen(p, "r");
+    int hooked = 0, seen_open = 0, seen_stat = 0;
+    char names[64][40] = {{0}};
+    int nnames = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        const char *h = strstr(line, "hook: ");
+        if (h && strstr(line, " in the slot at ")) {
+            hooked++;                                          /* slots */
+            char nm[40] = {0};
+            sscanf(h + 6, "%39[^,]", nm);
+            int known = 0;
+            for (int k = 0; k < nnames; k++)
+                known |= strcmp(names[k], nm) == 0;
+            if (!known && nnames < 64)
+                snprintf(names[nnames++], 40, "%s", nm);
+        }
+        if (strstr(line, "file: open(\"/dev/null\""))
+            seen_open = 1;
+        if (strstr(line, "file: stat(\"/dev/null\")"))
+            seen_stat = 1;
+    }
+    if (f)
+        fclose(f);
+    char what[200];
+    snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (24 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
+    check(nnames == 24 && hooked > 24, what);
+    check(seen_open && seen_stat, "the engine's open and stat are in the log");
     printf("%s in %s\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
-    return failures ? 1 : 0;
+    if (failures)
+        return 1;
+    void (*fake_exit)(int) = (void (*)(int))dlsym(real, "fake_exit");
+    fake_exit(7);                                              /* through the hook: the log must say so (run.sh looks) */
+    return 0;
 }

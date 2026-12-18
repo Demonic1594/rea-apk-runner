@@ -8,9 +8,11 @@ name: delta-dump
 #   package        the application's package in the build. Default com.roblox.delta: another application, which installs
 #                  beside the app the APK was taken from (com.roblox.client, the package of Roblox's client, of Delta and
 #                  of the Kawaii builds alike) and touches nothing of it. Empty: the APK's own package.
-#   signing        throwaway: a key made on the runner for this build and gone with it (the default). debug2: the key
-#                  the user's Kawaii builds carry (the secrets of kawaii-build.yml), for a build that is to install over
-#                  one of them: only with the APK's own package, since Android matches package and certificate together.
+#   signing        deltadump: the one key of the dump builds, kept sealed on the release (deltadump-key.tar.gz.enc), so
+#                  that every dump build installs over the one before it, and what the user granted it stays granted (the
+#                  default). throwaway: a key made on the runner for this build and gone with it. debug2: the key the
+#                  user's Kawaii builds carry (the secrets of kawaii-build.yml), for a build that is to install over one
+#                  of them: only with the APK's own package, since Android matches package and certificate together.
 #   label          the application's name on the screen (the app's is Roblox): the dump builds are told apart from it
 #   out_name       the name of the build, without .apk
 #   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
@@ -34,9 +36,9 @@ on:
         required: false
         default: 'Delta dump'
       signing:
-        description: 'throwaway (a key made here, gone with the runner) or debug2 (the key of the user''s Kawaii builds)'
+        description: 'deltadump (the one key of the dump builds, sealed on the release), throwaway (a key made here, gone with the runner) or debug2 (the key of the user''s Kawaii builds)'
         required: false
-        default: 'throwaway'
+        default: 'deltadump'
       out_name:
         description: 'The name of the dump build, without .apk'
         required: false
@@ -100,8 +102,9 @@ jobs:
         env:
           OUT_NAME: ${{ inputs.out_name || 'delta-2.750.2046-03-dump' }}
           PACKAGE: ${{ inputs.package }}
-          SIGNING: ${{ inputs.signing || 'throwaway' }}
+          SIGNING: ${{ inputs.signing || 'deltadump' }}
           LABEL: ${{ inputs.label }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
@@ -110,6 +113,12 @@ jobs:
             [ -z "$PACKAGE" ] || { echo "::error::debug2 is for a build with the APK's own package: with another package it is another application, and any key will do"; exit 1; }
             printf '%s' "$KEYSTORE_DEBUG2" | base64 -d > keys/debug2.keystore
             KS=keys/debug2.keystore; ALIAS="$KEYSTORE_ALIAS"; export KS_PASS="$KEYSTORE_STORE_PASS"
+          elif [ "$SIGNING" = "deltadump" ]; then
+            source tools/assets.sh                                 # the one key of the dump builds, sealed on the release
+            assets work deltadump-key.tar.gz
+            tar -xzf work/deltadump-key.tar.gz -C work
+            rm -rf work/deltadump-key.tar.gz
+            KS=work/kd/dump.keystore; ALIAS=dump; KS_PASS="$(cat work/kd/pass.txt)"; export KS_PASS
           else
             KS_PASS="$(head -c 48 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 28)"; export KS_PASS
             keytool -genkeypair -keystore keys/dump.keystore -storepass:env KS_PASS -keypass:env KS_PASS -alias dump \
@@ -118,7 +127,7 @@ jobs:
           fi
           "$BT/zipalign" -f -p 4 work/unsigned.apk work/aligned.apk
           "$BT/apksigner" sign --ks "$KS" --ks-pass env:KS_PASS --ks-key-alias "$ALIAS" --out "work/$OUT_NAME.apk" work/aligned.apk
-          rm -rf keys
+          rm -rf keys work/kd
           unset KS_PASS
           "$BT/aapt2" dump badging "work/$OUT_NAME.apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-label:" | sed 's/^ *//' | tee out/badging.txt
           GOT="$(sed -nE "s/^package: name='([^']+)'.*/\1/p" out/badging.txt)"

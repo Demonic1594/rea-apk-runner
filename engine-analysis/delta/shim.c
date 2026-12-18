@@ -3,21 +3,30 @@
 Delta's engine library is the file the app loads as the compression library zstd-jni (Roblox's own code loads it by
 that name; Delta's loader class only declares its natives, which the library registers from JNI_OnLoad). The engine's
 code is packed: 19,661 functions encrypted in 11.8 MB, made plain by an obfuscated initialiser when the library is
-loaded. This shim takes the library's name in the APK; the real library sits next to it as
-libzstd-jni-1.5.7-6.real.so. When the app loads "its" library, this one:
+loaded, and obfuscated afresh at every build, its text encrypted too: it cannot be read, only watched. This shim takes
+the library's name in the APK; the real library sits next to it as libzstd-jni-1.5.7-6.real.so. When the app loads
+"its" library, this one:
 
   1. loads the real one with dlopen (its initialisers run there, the unpacker with them);
   2. fills the table the generated forwarders.S jumps through, one entry per exported function;
-  3. starts a thread that writes the real library's mapped memory to storage, 1.5 s and 30 s after the load;
-  4. calls the real JNI_OnLoad with the arguments it was given, and returns what it returns.
+  3. puts its own functions between the engine and the library for the imports it watches (hooks): what the engine
+     opens, whom it asks the network for, what it logs, how it leaves, and the clock it reads. The engine's clock is
+     the phone's plus a shift read from a file, so that it can be moved while the app runs;
+  4. starts a thread that writes the real library's mapped memory to storage;
+  5. calls the real JNI_OnLoad with the arguments it was given, and returns what it returns.
 
-So the app sees its library, and the engine is on disk in plain. Nothing of the app's Java side is touched.
+So the app sees its library, the engine is on disk in plain, and its doings at the boundary of the world are in the log.
+Nothing of the app's Java side is touched.
 
-The dump (engine-<build>-<tag>.dmp): a header, then for each loadable segment its memory as it is mapped, memsz bytes
-a time. <build>-log.txt says what happened; maps-<build>-<tag>.txt has the engine's lines of /proc/self/maps.
-The build is the name the workflow gives the shim (-DBUILD_TAG); the tag is t1 or t30.
+The dumps (engine-<build>-<t>.dmp, t = t0, t1, late, t30): a header, then for each loadable segment its memory as
+it is mapped, memsz bytes a time. <build>-log.txt says what happened: the dumps, the hooks, and what they saw.
+maps-<build>-<t>.txt has the engine's lines of /proc/self/maps.
 
-Build: build.sh <ndk> <output.so> [tag] (the Android NDK). The repack of the APK and its signing: repack.py, .github/workflows/delta-dump.yml.
+The file of the clock: /sdcard/KawaiiDebug/delta-trace/shift holds a number of seconds (it may be negative) that is
+added to the engine's wall clock (CLOCK_REALTIME, gettimeofday, time); read again every second. No file: no shift.
+
+Build: build.sh (the Android NDK). The repack of the APK and its signing: repack.py, rename.py,
+.github/workflows/delta-dump.yml.
 */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -34,8 +43,19 @@ Build: build.sh <ndk> <output.so> [tag] (the Android NDK). The repack of the APK
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <poll.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#else
+int __system_property_get(const char *name, char *value);       /* Android's; named here so that the test on a desktop builds */
+#endif
 #include <android/log.h>
 #include <jni.h>
 #include "names.h"
@@ -47,6 +67,7 @@ Build: build.sh <ndk> <output.so> [tag] (the Android NDK). The repack of the APK
 #define BUILD_TAG     "delta"                                   /* which build this shim is in: it names the files */
 #endif
 #define MAX_SEGS      24
+#define TRACE_DIR     "/storage/emulated/0/KawaiiDebug/delta-trace"
 
 __attribute__((visibility("hidden"))) void *g_fwd[kNameCount];   /* forwarders.S jumps through this table */
 
@@ -80,6 +101,8 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static void say(const char *fmt, ...) {
     char line[1024];
     va_list ap;
@@ -87,8 +110,8 @@ static void say(const char *fmt, ...) {
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s", line);
-    if (g_dir[0]) {
-        char p[PATH_MAX];
+    pthread_mutex_lock(&g_log_lock);
+    if (g_dir[0]) {        char p[PATH_MAX];
         snprintf(p, sizeof p, "%s/" BUILD_TAG "-log.txt", g_dir);
         FILE *f = fopen(p, "a");
         if (f) {
@@ -99,6 +122,7 @@ static void say(const char *fmt, ...) {
             fclose(f);
         }
     }
+    pthread_mutex_unlock(&g_log_lock);
 }
 
 static int mkdirs(const char *path) {
@@ -293,6 +317,488 @@ static int dump(const char *tag) {
     return written;
 }
 
+/* =====================================================================================================================
+   What the engine asks of the world. The engine calls the library through one table of slots (its GOT: the linker fills
+   each with the address of an imported function when the library is loaded). After the load, the slots of the imports
+   watched here are made to point at the functions below, which note the call and do what the engine asked for. The
+   engine's own code is not touched: it is obfuscated, and need not be read for this.
+   ===================================================================================================================== */
+
+static void *g_handle;                                          /* the engine, as dlopen gave it */
+static uintptr_t g_base, g_end;                                 /* where the engine is mapped */
+
+static int in_engine(uintptr_t a) {
+    return g_base <= a && a < g_end;
+}
+
+static const char *where(uintptr_t a) {                        /* an address as "E+0x..." in the engine, or as it is */
+    static char buf[2][48];
+    static int k;
+    char *b = buf[k++ & 1];
+    if (in_engine(a))
+        snprintf(b, 48, "E+0x%llx", (unsigned long long)(a - g_base));
+    else
+        snprintf(b, 48, "0x%llx", (unsigned long long)a);
+    return b;
+}
+
+#define CALLER ((uintptr_t)__builtin_return_address(0))
+/* to log: the first `limit` calls, then one in a thousand (each place of use keeps its own count) */
+#define TRACE(limit, ...) do { \
+    static unsigned long n_ = 0, said_ = 0; \
+    n_++; \
+    if (said_ < (unsigned long)(limit) || n_ % 1000 == 0) { \
+        said_++; \
+        say(__VA_ARGS__); \
+    } \
+} while (0)
+
+/* ------------------------------------------------------------------ the clock
+   The engine's wall clock is the phone's plus a shift: a number of seconds in TRACE_DIR/shift (it may be negative), read
+   again every second, so that it can be moved while the app runs. The clocks that measure durations are left alone. */
+static long long g_shift;
+static uint64_t g_shift_read;
+static long long g_shift_said = 0x7fffffffffffffffLL;
+
+static const char *shift_path(void) {
+    const char *p = getenv("DELTA_DUMP_SHIFT_FILE");            /* the test on a desktop names the file with it; no app has it */
+    return (p && *p) ? p : TRACE_DIR "/shift";
+}
+
+static long long shift_seconds(void) {
+    uint64_t now = now_ms();
+    if (now - g_shift_read >= 1000) {
+        g_shift_read = now;
+        long long v = 0;
+        FILE *f = fopen(shift_path(), "r");
+        if (f) {
+            if (fscanf(f, "%lld", &v) != 1)
+                v = 0;
+            fclose(f);
+        }
+        g_shift = v;
+    }
+    return g_shift;
+}
+
+static void note_shift(void) {
+    long long v = shift_seconds();
+    if (v != g_shift_said) {
+        g_shift_said = v;
+        say("the engine's clock runs %+.0f s against the phone's (the file %s)", (double)v, shift_path());
+    }
+}
+
+static void shift_timespec(struct timespec *ts) {
+    ts->tv_sec += shift_seconds();
+}
+
+static int (*real_clock_gettime)(clockid_t, struct timespec *);
+static int (*real_gettimeofday)(struct timeval *, void *);
+static time_t (*real_time)(time_t *);
+static clock_t (*real_clock)(void);
+
+static int hook_clock_gettime(clockid_t clk, struct timespec *ts) {
+    int r = real_clock_gettime(clk, ts);
+    if (clk >= 0 && clk < 16)
+        if (clk != CLOCK_MONOTONIC && clk != CLOCK_MONOTONIC_RAW && clk != CLOCK_MONOTONIC_COARSE && clk != CLOCK_PROCESS_CPUTIME_ID && clk != CLOCK_THREAD_CPUTIME_ID)
+            TRACE(12, "clock: clock_gettime(%d) from %s", (int)clk, where(CALLER));
+    if (r == 0 && ts && (clk == CLOCK_REALTIME || clk == CLOCK_REALTIME_COARSE)) {
+        shift_timespec(ts);
+        note_shift();
+    }
+    return r;
+}
+
+static int hook_gettimeofday(struct timeval *tv, void *tz) {
+    int r = real_gettimeofday(tv, tz);
+    TRACE(12, "clock: gettimeofday from %s", where(CALLER));
+    if (r == 0 && tv) {
+        tv->tv_sec += shift_seconds();
+        note_shift();
+    }
+    return r;
+}
+
+static time_t hook_time(time_t *t) {
+    time_t r = real_time(t);
+    TRACE(12, "clock: time from %s", where(CALLER));
+    if (t)
+        *t += shift_seconds();
+    note_shift();
+    return r + shift_seconds();
+}
+
+static clock_t hook_clock(void) {
+    TRACE(6, "clock: clock from %s", where(CALLER));
+    return real_clock();
+}
+
+/* ------------------------------------------------------------------ files */
+static int (*real_open)(const char *, int, ...);
+static FILE *(*real_fopen)(const char *, const char *);
+static FILE *(*real_fopen64)(const char *, const char *);
+static int (*real_stat)(const char *, struct stat *);
+static int (*real_lstat)(const char *, struct stat *);
+static int (*real_fstat)(int, struct stat *);
+static int (*real_mkdir)(const char *, mode_t);
+static int (*real_unlink)(const char *);
+static int (*real_remove)(const char *);
+static int (*real_rename)(const char *, const char *);
+static ssize_t (*real_readlink)(const char *, char *, size_t);
+
+static int hook_open(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int r = real_open(path, flags, mode);
+    TRACE(250, "file: open(\"%s\", 0x%x) -> %d, from %s", path ? path : "(null)", flags, r, where(CALLER));
+    return r;
+}
+
+static FILE *hook_fopen(const char *path, const char *mode) {
+    FILE *r = real_fopen(path, mode);
+    TRACE(250, "file: fopen(\"%s\", \"%s\") -> %s, from %s", path ? path : "(null)", mode ? mode : "", r ? "opened" : "failed", where(CALLER));
+    return r;
+}
+
+static FILE *hook_fopen64(const char *path, const char *mode) {
+    FILE *r = real_fopen64(path, mode);
+    TRACE(250, "file: fopen64(\"%s\", \"%s\") -> %s, from %s", path ? path : "(null)", mode ? mode : "", r ? "opened" : "failed", where(CALLER));
+    return r;
+}
+
+static int hook_stat(const char *path, struct stat *st) {
+    int r = real_stat(path, st);
+    TRACE(120, "file: stat(\"%s\") -> %d%s, from %s", path ? path : "(null)", r, (r == 0 && st && S_ISDIR(st->st_mode)) ? ", a directory" : "", where(CALLER));
+    return r;
+}
+
+static int hook_lstat(const char *path, struct stat *st) {
+    int r = real_lstat(path, st);
+    TRACE(60, "file: lstat(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
+    return r;
+}
+
+static int hook_fstat(int fd, struct stat *st) {
+    int r = real_fstat(fd, st);
+    TRACE(3, "file: fstat(%d) -> %d, from %s", fd, r, where(CALLER));
+    return r;
+}
+
+static int hook_mkdir(const char *path, mode_t mode) {
+    int r = real_mkdir(path, mode);
+    TRACE(40, "file: mkdir(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
+    return r;
+}
+
+static int hook_unlink(const char *path) {
+    int r = real_unlink(path);
+    TRACE(40, "file: unlink(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
+    return r;
+}
+
+static int hook_remove(const char *path) {
+    int r = real_remove(path);
+    TRACE(40, "file: remove(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
+    return r;
+}
+
+static int hook_rename(const char *from, const char *to) {
+    int r = real_rename(from, to);
+    TRACE(40, "file: rename(\"%s\", \"%s\") -> %d, from %s", from ? from : "(null)", to ? to : "(null)", r, where(CALLER));
+    return r;
+}
+
+static ssize_t hook_readlink(const char *path, char *buf, size_t n) {
+    ssize_t r = real_readlink(path, buf, n);
+    TRACE(20, "file: readlink(\"%s\") -> %d, from %s", path ? path : "(null)", (int)r, where(CALLER));
+    return r;
+}
+
+/* ------------------------------------------------------------------ the network: whom, never what (it is ciphered by the engine itself) */
+static int (*real_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+static int (*real_socket)(int, int, int);
+static int (*real_connect)(int, const struct sockaddr *, socklen_t);
+static ssize_t (*real_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+static ssize_t (*real_recvfrom)(int, void *, size_t, int, struct sockaddr *, socklen_t *);
+
+static int hook_getaddrinfo(const char *host, const char *serv, const struct addrinfo *hints, struct addrinfo **res) {
+    int r = real_getaddrinfo(host, serv, hints, res);
+    TRACE(60, "net: getaddrinfo(\"%s\", \"%s\") -> %d, from %s", host ? host : "(null)", serv ? serv : "(null)", r, where(CALLER));
+    return r;
+}
+
+static int hook_socket(int domain, int type, int protocol) {
+    int r = real_socket(domain, type, protocol);
+    TRACE(30, "net: socket(%d, %d, %d) -> %d, from %s", domain, type, protocol, r, where(CALLER));
+    return r;
+}
+
+static int hook_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    char text[80] = "?";
+    if (addr && addr->sa_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
+        struct sockaddr_in *a = (struct sockaddr_in *)(void *)addr;
+        unsigned char *ip = (unsigned char *)(void *)&a->sin_addr;
+        snprintf(text, sizeof text, "%u.%u.%u.%u:%u", ip[0], ip[1], ip[2], ip[3], (unsigned)ntohs(a->sin_port));
+    } else if (addr && addr->sa_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)(void *)addr;
+        char buf[INET6_ADDRSTRLEN + 1] = "?";
+        inet_ntop(AF_INET6, &a->sin6_addr, buf, sizeof buf);
+        snprintf(text, sizeof text, "[%s]:%u", buf, (unsigned)ntohs(a->sin6_port));
+    }
+    int r = real_connect(fd, addr, len);
+    TRACE(60, "net: connect(%s) -> %d, from %s", text, r, where(CALLER));
+    return r;
+}
+
+static ssize_t hook_sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t len) {
+    ssize_t r = real_sendto(fd, buf, n, flags, addr, len);
+    TRACE(30, "net: sendto(%d, %d byte(s)) -> %d, from %s", fd, (int)n, (int)r, where(CALLER));
+    return r;
+}
+
+static ssize_t hook_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *addr, socklen_t *len) {
+    ssize_t r = real_recvfrom(fd, buf, n, flags, addr, len);
+    TRACE(30, "net: recvfrom(%d) -> %d, from %s", fd, (int)r, where(CALLER));
+    return r;
+}
+
+/* ------------------------------------------------------------------ what the engine logs, and what it asks of the system */
+static int (*real___android_log_vprint)(int, const char *, const char *, va_list);
+static int (*real___system_property_get)(const char *, char *);
+static int (*real_getpid)(void);
+static int (*real_gettid)(void);
+
+static int hook___android_log_vprint(int prio, const char *tag, const char *fmt, va_list ap) {
+    char text[600];
+    va_list copy;
+    text[0] = 0;
+    va_copy(copy, ap);
+    if (fmt)
+        vsnprintf(text, sizeof text, fmt, copy);
+    va_end(copy);
+    text[sizeof text - 1] = 0;
+    TRACE(800, "the engine logs (%s): %s", tag ? tag : "?", text);
+    return real___android_log_vprint(prio, tag, fmt, ap);
+}
+
+static int hook___system_property_get(const char *name, char *value) {
+    int n = real___system_property_get(name, value);          /* the value is not written down: a property can name the phone */
+    TRACE(80, "property: %s (%d character(s))", name ? name : "(null)", n);
+    return n;
+}
+
+static int hook_getpid(void) {
+    TRACE(2, "system: getpid from %s", where(CALLER));
+    return real_getpid();
+}
+
+static int hook_gettid(void) {
+    return real_gettid();
+}
+
+/* ------------------------------------------------------------------ how the engine leaves
+   With the places in the engine that led there: the return addresses up the chain of frame pointers. */
+static void frames(uintptr_t *fp) {
+    for (int i = 0; i < 20 && fp; i++) {
+        uintptr_t *next = (uintptr_t *)fp[0], ret = fp[1];
+        if ((uintptr_t)next <= (uintptr_t)fp || !in_engine(ret))
+            break;
+        say("      #%d %s", i + 1, where(ret));
+        fp = next;
+    }
+}
+
+static void (*real_exit)(int);
+static void (*real__exit)(int);
+static void (*real_abort)(void);
+static long (*real_syscall)(long, ...);
+
+static void hook_exit(int status) {
+    say("the engine leaves: exit(%d), from %s", status, where(CALLER));
+    frames((uintptr_t *)__builtin_frame_address(0));
+    real_exit(status);
+}
+
+static void hook__exit(int status) {
+    say("the engine leaves: _exit(%d), from %s", status, where(CALLER));
+    frames((uintptr_t *)__builtin_frame_address(0));
+    real__exit(status);
+}
+
+static void hook_abort(void) {
+    say("the engine leaves: abort(), from %s", where(CALLER));
+    frames((uintptr_t *)__builtin_frame_address(0));
+    real_abort();
+}
+
+static long hook_syscall(long n, ...) {
+    long a[6] = {0, 0, 0, 0, 0, 0};
+    va_list ap;
+    va_start(ap, n);
+    for (int i = 0; i < 6; i++)
+        a[i] = va_arg(ap, long);
+    va_end(ap);
+    if (n == 129 || n == 131 || n == 93 || n == 94 || n == 117)       /* kill, tgkill, exit, exit_group, ptrace */
+        say("the engine's own syscall %ld(%ld, %ld, %ld), from %s", n, a[0], a[1], a[2], where(CALLER));
+    else
+        TRACE(60, "syscall: %ld, from %s", n, where(CALLER));
+    return real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+
+/* ------------------------------------------------------------------ putting them in the engine's table */
+struct hook {
+    const char *name;                                            /* the import's name */
+    void *fn;                                                    /* what the engine will call */
+    void **real;                                                 /* where the library's own function is kept */
+};
+
+static struct hook g_hook_table[] = {
+    {"clock_gettime", (void *)hook_clock_gettime, (void **)&real_clock_gettime},
+    {"gettimeofday", (void *)hook_gettimeofday, (void **)&real_gettimeofday},
+    {"time", (void *)hook_time, (void **)&real_time},
+    {"clock", (void *)hook_clock, (void **)&real_clock},
+    {"open", (void *)hook_open, (void **)&real_open},
+    {"fopen", (void *)hook_fopen, (void **)&real_fopen},
+    {"fopen64", (void *)hook_fopen64, (void **)&real_fopen64},
+    {"stat", (void *)hook_stat, (void **)&real_stat},
+    {"lstat", (void *)hook_lstat, (void **)&real_lstat},
+    {"fstat", (void *)hook_fstat, (void **)&real_fstat},
+    {"mkdir", (void *)hook_mkdir, (void **)&real_mkdir},
+    {"unlink", (void *)hook_unlink, (void **)&real_unlink},
+    {"remove", (void *)hook_remove, (void **)&real_remove},
+    {"rename", (void *)hook_rename, (void **)&real_rename},
+    {"readlink", (void *)hook_readlink, (void **)&real_readlink},
+    {"getaddrinfo", (void *)hook_getaddrinfo, (void **)&real_getaddrinfo},
+    {"socket", (void *)hook_socket, (void **)&real_socket},
+    {"connect", (void *)hook_connect, (void **)&real_connect},
+    {"sendto", (void *)hook_sendto, (void **)&real_sendto},
+    {"recvfrom", (void *)hook_recvfrom, (void **)&real_recvfrom},
+    {"__android_log_vprint", (void *)hook___android_log_vprint, (void **)&real___android_log_vprint},
+    {"__system_property_get", (void *)hook___system_property_get, (void **)&real___system_property_get},
+    {"getpid", (void *)hook_getpid, (void **)&real_getpid},
+    {"gettid", (void *)hook_gettid, (void **)&real_gettid},
+    {"exit", (void *)hook_exit, (void **)&real_exit},
+    {"_exit", (void *)hook__exit, (void **)&real__exit},
+    {"abort", (void *)hook_abort, (void **)&real_abort},
+    {"syscall", (void *)hook_syscall, (void **)&real_syscall},
+};
+
+static int prot_of(uintptr_t a) {                              /* how the page of a is mapped (the bits of mprotect), 0 if unknown */
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[512];
+    int prot = 0;
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long lo, hi;
+        char r, w, x;
+        if (sscanf(line, "%lx-%lx %c%c%c", &lo, &hi, &r, &w, &x) == 5 && lo <= a && a < hi) {
+            prot = (r == "r"[0] ? PROT_READ : 0) | (w == "w"[0] ? PROT_WRITE : 0) | (x == "x"[0] ? PROT_EXEC : 0);
+            break;
+        }
+    }
+    fclose(f);
+    return prot;
+}
+
+static void patch_slot(uintptr_t slot, void *value) {
+    long page = sysconf(_SC_PAGESIZE);
+    uintptr_t pg = slot & ~((uintptr_t)page - 1);
+    int prot = prot_of(slot);
+    if (mprotect((void *)pg, (size_t)page, PROT_READ | PROT_WRITE) != 0)
+        say("hook: the page of 0x%llx cannot be made writable: %s", (unsigned long long)slot, strerror(errno));
+    *(void *volatile *)slot = value;
+    if (prot & (PROT_READ | PROT_WRITE | PROT_EXEC))
+        mprotect((void *)pg, (size_t)page, prot);             /* as it was: the linker makes part of the table read-only on purpose */
+}
+
+static int patch_relocations(const Elf64_Rela *r, size_t n, uintptr_t symtab, uintptr_t strtab, size_t syment, int *slots) {
+    int done = 0;
+    for (size_t k = 0; k < n; k++, r++) {
+        int type = (int)(r->r_info & 0xffffffffu);
+        size_t sym = (size_t)(r->r_info >> 32);
+        if ((type != 1025 && type != 1026) || sym == 0)      /* GLOB_DAT and JUMP_SLOT: the slots of named functions */
+            continue;
+        (*slots)++;
+        const char *name = (const char *)(strtab + ((const Elf64_Sym *)(symtab + sym * syment))->st_name);
+        for (size_t i = 0; i < sizeof g_hook_table / sizeof g_hook_table[0]; i++) {
+            struct hook *h = &g_hook_table[i];
+            if (strcmp(h->name, name) != 0)
+                continue;
+            uintptr_t slot = g_base + (uintptr_t)r->r_offset;    /* an import can have two slots: one for calls, one where its address is taken: both */
+            void *cur = *(void *volatile *)slot;
+            if (!cur || in_engine((uintptr_t)cur))              /* not bound yet (or bound to the engine's own stub): the library's own */
+                cur = dlsym(g_handle, name);
+            if (!cur)
+                break;
+            if (!*h->real) {
+                *h->real = cur;
+                done++;
+            }
+            patch_slot(slot, h->fn);
+            say("hook: %s, in the slot at E+0x%llx (was %s)", name, (unsigned long long)(slot - g_base), where((uintptr_t)cur));
+        }
+    }
+    return done;
+}
+
+static int hook_imports(void) {
+    struct module m;
+    memset(&m, 0, sizeof m);
+    dl_iterate_phdr(find_module, &m);
+    if (!m.found)
+        return 0;
+    g_base = (uintptr_t)m.base;
+    g_end = g_base;
+    for (size_t i = 0; i < m.phnum; i++)
+        if (m.phdr[i].p_type == PT_LOAD && g_base + m.phdr[i].p_vaddr + m.phdr[i].p_memsz > g_end)
+            g_end = g_base + m.phdr[i].p_vaddr + m.phdr[i].p_memsz;
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)(void *)g_base;
+    const Elf64_Dyn *dyn = NULL;
+    for (size_t i = 0; i < m.phnum; i++)
+        if (m.phdr[i].p_type == PT_DYNAMIC)
+            dyn = (const Elf64_Dyn *)(void *)(g_base + m.phdr[i].p_vaddr);
+    if (!dyn || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0) {
+        say("hooks: the engine's header is not where it was looked for");
+        return 0;
+    }
+    uintptr_t symtab = 0, strtab = 0, rela = 0, jmprel = 0, syment = sizeof(Elf64_Sym), relasz = 0, pltrelsz = 0;
+    for (; dyn->d_tag; dyn++) {
+        uintptr_t v = (uintptr_t)dyn->d_un.d_ptr;
+        if (v && v < g_base)                                   /* the linker may have added the load address already */
+            v += g_base;
+        switch (dyn->d_tag) {
+            case DT_SYMTAB: symtab = v; break;
+            case DT_STRTAB: strtab = v; break;
+            case DT_SYMENT: syment = dyn->d_un.d_val; break;           /* a number, not an address */
+            case DT_RELA: rela = v; break;
+            case DT_RELASZ: relasz = dyn->d_un.d_val; break;
+            case DT_JMPREL: jmprel = v; break;
+            case DT_PLTRELSZ: pltrelsz = dyn->d_un.d_val; break;
+            default: break;
+        }
+    }
+    if (!symtab || !strtab || (!rela && !jmprel)) {
+        say("hooks: the engine's table of imports is not where it was looked for");
+        return 0;
+    }
+    int slots = 0, done = 0;
+    if (rela)
+        done += patch_relocations((const Elf64_Rela *)(void *)rela, relasz / sizeof(Elf64_Rela), symtab, strtab, syment, &slots);
+    if (jmprel)
+        done += patch_relocations((const Elf64_Rela *)(void *)jmprel, pltrelsz / sizeof(Elf64_Rela), symtab, strtab, syment, &slots);
+    say("hooks: %d of %d watched imports put between the engine and the library (the engine's table holds %d named slots; the engine is 0x%llx..0x%llx)",
+        done, (int)(sizeof g_hook_table / sizeof g_hook_table[0]), slots, (unsigned long long)g_base, (unsigned long long)g_end);
+    note_shift();
+    return done;
+}
+
 /* The engine is plain from the moment its initialisers have run, before the app's JNI_OnLoad call returns: the first
    dump comes at once. A build that sits beside the app under another package starts without the access to all files,
    which the app asks for at its start: until a directory is writable (and no longer than three minutes) it is asked
@@ -357,6 +863,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         }
     }
     say("%d of %d exported functions forwarded to the engine", kNameCount - missing, kNameCount);
+    g_handle = h;
+    hook_imports();
     pthread_t t;
     if (pthread_create(&t, NULL, dumper, NULL) == 0) {
         pthread_detach(t);

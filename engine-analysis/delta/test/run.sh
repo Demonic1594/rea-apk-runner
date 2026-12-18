@@ -12,14 +12,36 @@ python3 - "$SRC/exports.txt" "$WORK/fake_engine.c" <<'PY'
 import sys
 names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 with open(sys.argv[2], "w") as f:
-    f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number */\n")
+    f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number; then what the\n   test of the hooks needs: an engine that reads the clock, opens a file, logs, and leaves, through the imports the shim watches */\n")
+    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n\n')
     f.write("int JNI_OnLoad(void *vm, void *reserved) { (void)vm; (void)reserved; return 0x00010006; }\n")
     for i, n in enumerate(names):
         if n != "JNI_OnLoad":
             f.write("int %s(void) { return %d; }\n" % (n, 1000 + i))
+    f.write('''
+long fake_now(void) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); return ts.tv_sec; }
+long fake_mono(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec; }
+long fake_time(void) { return (long)time(NULL); }
+long fake_day(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec; }
+int fake_open(void) { int fd = open("/dev/null", O_WRONLY); if (fd >= 0) close(fd); return fd; }
+int fake_stat(void) { struct stat st; return stat("/dev/null", &st); }
+FILE *fake_fopen(void) { FILE *f = fopen("/dev/null", "r"); if (f) fclose(f); return f; }
+void fake_touch(void) {
+    /* every watched import the desktop has (25: fopen64 and two of Android's own are not among them): so that the fake engine holds a slot for each */
+    void *volatile p[40];
+    int k = 0;
+    p[k++] = (void *)clock_gettime; p[k++] = (void *)gettimeofday; p[k++] = (void *)time; p[k++] = (void *)clock;
+    p[k++] = (void *)open; p[k++] = (void *)fopen; p[k++] = (void *)stat; p[k++] = (void *)lstat; p[k++] = (void *)fstat;
+    p[k++] = (void *)mkdir; p[k++] = (void *)unlink; p[k++] = (void *)remove; p[k++] = (void *)rename; p[k++] = (void *)readlink;
+    p[k++] = (void *)getaddrinfo; p[k++] = (void *)socket; p[k++] = (void *)connect; p[k++] = (void *)sendto; p[k++] = (void *)recvfrom;
+    p[k++] = (void *)getpid; p[k++] = (void *)gettid; p[k++] = (void *)syscall; p[k++] = (void *)abort;
+    (void)p;
+}
+void fake_exit(int status) { exit(status); }
+''')
 PY
 "$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
-"$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
+"$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
     -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread
 "$CC" -std=gnu11 -O1 -I"$HERE/stubs" -o "$WORK/driver" "$HERE/driver.c" -ldl
 nm -D --defined-only "$WORK/libzstd-jni-1.5.7-6.so" | awk '$2 == "T" && $3 !~ /^_(init|fini)$/ {print $3}' | sort -u > "$WORK/exported"
@@ -28,9 +50,19 @@ if ! cmp -s "$WORK/exported" "$WORK/expected"; then echo "FAIL the host build do
 echo "ok   the host build of the shim exports exactly the $(wc -l < "$WORK/expected" | tr -d ' ') names"
 export LD_LIBRARY_PATH="$WORK"
 export DELTA_DUMP_DIR="$WORK"
-rm -f "$WORK"/engine-test-*.dmp "$WORK"/test-log.txt
+export DELTA_DUMP_SHIFT_FILE="$WORK/shift"
+echo 100000 > "$WORK/shift"                                   # the engine is to see the phone's clock 100000 s ahead
+rm -f "$WORK"/engine-test-*.dmp "$WORK"/test-log.txt "$WORK"/test-maps-*.txt
+set +e
 "$WORK/driver" "$WORK" 2> "$WORK/driver.err"
 rc=$?
+set -e
+if [ $rc -eq 7 ]; then                                        # the driver ends through the fake engine's exit(7): the hook must report it
+    if grep -q "the engine leaves: exit(7)" "$WORK/test-log.txt"; then echo "ok   the engine's exit is reported in the log"; else echo "FAIL the engine's exit(7) is not in the log"; rc=1; fi
+elif [ $rc -eq 0 ]; then
+    echo "FAIL the driver did not end through the engine's exit"; rc=1
+fi
 echo "--- the shim's log ---"
-cat "$WORK/test-log.txt" 2>/dev/null || true
+grep -v " in the slot at " "$WORK/test-log.txt" 2>/dev/null || true
+echo "   ($(grep -c " in the slot at " "$WORK/test-log.txt" 2>/dev/null || echo 0) hook(s) placed in slots)"
 exit $rc

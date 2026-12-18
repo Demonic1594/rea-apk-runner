@@ -11,7 +11,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 case "$TAG" in ''|*[!A-Za-z0-9_-]*) echo "the tag may hold letters, digits, - and _ only: '$TAG'"; exit 1 ;; esac
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 [ -x "$BIN/clang" ] || { echo "no clang in $BIN"; exit 1; }
-"$BIN/clang" --target=aarch64-linux-android26 -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -Wall -Wextra \
+"$BIN/clang" --target=aarch64-linux-android26 -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra \
     -Wno-unused-parameter -DBUILD_TAG="\"$TAG\"" -Wl,--build-id=none -Wl,-z,max-page-size=16384 \
     -o "$OUT" "$HERE/shim.c" "$HERE/forwarders.S" -ldl -llog
 "$BIN/llvm-readelf" --dyn-syms -W "$OUT" | awk 'NR>3 && $7 != "UND" && $8 != "" && $8 !~ /^_init$/ && $8 !~ /^_fini$/ {sub(/@.*/, "", $8); print $8}' | sort -u > "$OUT.exported"
