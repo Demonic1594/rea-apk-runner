@@ -235,6 +235,17 @@ truth) and found twelve stubs. That run took twice as long as the flawed one bec
 `sig-authorize` 66 min against 27, each of its replays about 200 s against 80-100 s, for the same blocks and the same
 refusals. Hence the window of `emu/window.py` as it is now (no block hook) and the replays without a block count.
 
+With both (`61ec4f6`): run `50217240982` (the same inputs) took 29 min, its chains coming to the same points as before
+(the four long ones go on in the follow-up, as designed), and every stub of its merge is 14 Dec's. `sig-authorize`'s job
+took 20 min against 66: its twelve replays 50 s each against 206, for the same work. On the phone, the same capture and
+only the flag changed: `authorize` 204 s with the count and 109 s without, `begin` 12.9 s and 8.8 s; a window late in
+`authorize` adds 8 s by the new way and 13 s by the block way. There the field logs are the plain run's byte for byte in
+every case, and the new way's windows are the block way's from the next block on, instruction for instruction (599,998
+lines compared on the replay that broke). Take one chain's seconds on the runner with care: the runners are not equally
+fast, and in that one run the replays of one native took from 29 s (`permit-queue-3`) to 74 s (`permit-queue-2`) each;
+the run's 29 min are `permit-queue-2`'s 27 plus the merge and the verifies. A chain's log says how its windows opened
+on the machine that ran it.
+
 A chain job that stops by itself still ends "success": read `chain-<name>/chain.md` or the run's summary. `time-begin`
 and `time-queue` (the age checks inside a script's natives) are loops and are NOT stubbed, on purpose: the application
 takes a new lease before a script when the last one is 40 s old. Every native is verified with the merged table (the
