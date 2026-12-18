@@ -131,6 +131,7 @@ tried without a new build:
 | `no-tick` | while it exists, the game's `tick` is left alone |
 | `helper-hooks` | the engine's helpers for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The six of this build unless the file says otherwise |
 | `no-helper-hooks` | while it exists, they are left alone |
+| `helper-hooks-failed` | the same valve for the stubs at the engine's helpers: a start leaves them off while it is there |
 | `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
 | `jni-classes` | a part of a class's name on each line: the natives of those classes, and only those, are wrapped (`gloop`, the engine's loader class, unless the file says otherwise) |
 | `jni-starts` | the shim's count of the starts of this build (for the number in `jni-watch`) |

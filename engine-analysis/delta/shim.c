@@ -402,6 +402,7 @@ static const char *where(uintptr_t a) {                        /* an address as 
      jni-starts           the shim's count of the starts of this build (for the number in jni-watch)
      jni-watch-failed     made when the watching begins, taken away when the run has stood a minute: while it is there
                           a start leaves the watching off (a run that died with it on is not followed by another)
+     helper-hooks-failed  the same valve for the stubs at the engine's helpers
      helper-hooks         the engine's helpers for the licence that say who asks them: a distance from the engine's
                           start in hex, a name, on each line (the six of this build unless the file says otherwise)
      no-helper-hooks      while it exists, they are left alone
@@ -418,7 +419,7 @@ static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "li
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
-    F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS,
+    F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -426,6 +427,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
+    "helper-hooks-failed",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -1954,7 +1956,6 @@ static jlong fwd_GetDirectBufferCapacity(JNIEnv *env, jobject a0) { return TBL(e
 static jobjectRefType fwd_GetObjectRefType(JNIEnv *env, jobject a0) { return TBL(env)->GetObjectRefType(REAL(env), a0); }
 
 static int g_jni_built;
-static uint64_t g_jni_since;                                   /* when the watching began in this run: the valve below */
 
 static void jni_table_build(const struct jni_table *real) {
     struct jni_table *t = calloc(1, sizeof *t);
@@ -2230,22 +2231,31 @@ static JNIEnv *jni_fake_of(JNIEnv *real) {
     return (JNIEnv *)f;
 }
 
-/* The valve. The watching of Java's interface has not run on a phone before this build: a run that dies with it on must
-   not be followed by another. So, when the watching begins, the file "jni-watch-failed" of the trace is made, and the
-   thread that reads the files again takes it away once the run has stood a minute with the watching on; while the file
-   is there, a start leaves the watching off, and says so. Returns 1 when the watching may begin. */
-static int jni_valve(void) {
-    if (access(TP(F_JNI_FAILED), F_OK) == 0) {
-        say("jni: the watching of Java's interface is left alone in this run: the run before did not stand a minute with it on (the file %s; it is taken away by hand to try again)", TP(F_JNI_FAILED));
+/* The valve. A part of the shim that has not run on a phone before this build (the watching of Java's interface, the
+   stubs at the engine's helpers) must not be able to crash start after start while nobody can look. So, when such a
+   part is switched on, a file of the trace is made, and the thread that reads the files again takes it away once the
+   run has stood a minute; while the file is there, a start leaves that part off, and says so. Returns 1 when the part
+   may be switched on. */
+static uint64_t g_valve_since;                                   /* when a valved part was last switched on in this run */
+
+static int valve_open(int file, const char *what) {
+    if (access(TP(file), F_OK) == 0) {
+        say("%s: left alone in this run: the run before did not stand a minute with it on (the file %s; it is taken away by hand to try again)", what, TP(file));
         return 0;
     }
-    FILE *f = fopen(TP(F_JNI_FAILED), "w");
+    FILE *f = fopen(TP(file), "w");
     if (!f)
         return 0;
-    fputs("the watching began in a run that did not stand a minute\n", f);
+    fputs("it was switched on in a run that did not stand a minute\n", f);
     fclose(f);
-    g_jni_since = now_ms();
+    g_valve_since = now_ms();
     return 1;
+}
+
+static void valves_closed(void) {                                /* the run stood a minute: the files go */
+    remove(TP(F_JNI_FAILED));
+    remove(TP(F_HELPER_FAILED));
+    g_valve_since = 0;
 }
 
 /* At the app's start (the shim's JNI_OnLoad): the tables the engine will be given are made ready; 0 when they cannot be */
@@ -2440,6 +2450,10 @@ static int helper_hooks_install(void) {
     }
     if (!in) {                                                   /* none of them in this engine (another build, or the test's small one) */
         g_helper_done = 0;
+        return 0;
+    }
+    if (!valve_open(F_HELPER_FAILED, "helper: the stubs at the engine's helpers")) {   /* something is to be switched on: the valve */
+        g_helper_done = -1;
         return 0;
     }
     uint32_t *code = calloc(HELPER_MAX * 64, sizeof(uint32_t));
@@ -3201,10 +3215,8 @@ static void *tuner(void *arg) {
     (void)arg;
     for (int tick = 0;; tick++) {
         tune_refresh();
-        if (g_jni_since && now_ms() - g_jni_since > 60000) {        /* the valve: the run stood a minute with the watching on */
-            remove(TP(F_JNI_FAILED));
-            g_jni_since = 0;
-        }
+        if (g_valve_since && now_ms() - g_valve_since > 60000)       /* the valve: the run stood a minute with what was switched on */
+            valves_closed();
         if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */
             maps_refresh();
             census_install();
@@ -3238,7 +3250,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         }
         if (starts < from)
             say("jni: the watching of Java's interface begins with start number %.0f of this build (this is number %.0f)", from, starts);
-        else if (jni_valve())
+        else if (valve_open(F_JNI_FAILED, "jni: the watching of Java's interface"))
             watching = jni_begin(vm);
     }
     say("shim %s: pid %d%s", SHIM_VERSION, (int)getpid(), g_dir[0] ? "" : ": no directory is writable yet (is the access to all files granted to the app?)");

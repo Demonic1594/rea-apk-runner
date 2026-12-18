@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
         g_natives_n = 0;
         check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006 && g_natives_n == 2 && g_natives[0].fnPtr != own,
               "from the second start on the engine's JNI_OnLoad goes through the shim's tables, and its natives are registered behind the shim's relays");
-        check(file_is(spath, "2\n") && file_is(fpath, "the watching began in a run that did not stand a minute\n"),
+        check(file_is(spath, "2\n") && file_is(fpath, "it was switched on in a run that did not stand a minute\n"),
               "while the run has not stood a minute with the watching on, the valve's file is there (the thread that reads the files takes it away after a minute)");
         g_java_ms = (jlong)time(NULL) * 1000 + 7;
         JNIEnv *env = (JNIEnv *)&g_env;                         /* Java's own table, as Java hands it to a native */
@@ -445,6 +445,10 @@ int main(int argc, char **argv) {
             snprintf(p, sizeof p, "%s/trace/helper-hooks", dir);
             put_text(p, text);
             check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006, "a start after the file names the helper");
+            char hpath[4096];
+            snprintf(hpath, sizeof hpath, "%s/trace/helper-hooks-failed", dir);
+            check(file_is(hpath, "it was switched on in a run that did not stand a minute\n"), "the stubs at the engine's helpers have the same valve: the file is there until the run has stood a minute");
+            remove(hpath);
             long plain = 20 + 3 + 20;
             long through = fake_helper(20, 3);
             check(through == plain, "the helper, its first word exchanged for a jump to the shim's stub, gives the same answer (the stub does the word and goes on)");
@@ -498,7 +502,7 @@ int main(int argc, char **argv) {
         "jni: the engine reads a string from Java: a string of 16 character(s)",
         "jni: 2 native(s) of com/roblox/gloop/Loader registered; Java's call hands each the shim's table",
         "jni: the engine makes a string for Java: an address on the web, on the host platoboost.com (",
-        "jni: the watching of Java's interface is left alone in this run",
+        "jni: the watching of Java's interface: left alone in this run",
         "helper: the_helper asked from ",
         "helper: 1 of the engine's 1 helper(s) for the licence say who asks them",
     };
