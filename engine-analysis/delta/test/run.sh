@@ -13,7 +13,7 @@ import sys
 names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 with open(sys.argv[2], "w") as f:
     f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number; then what the\n   test of the hooks needs: an engine that reads the clock, opens a file, logs, and leaves, through the imports the shim watches */\n")
-    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n\n')
+    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n\n')
     f.write("int JNI_OnLoad(void *vm, void *reserved) { (void)vm; (void)reserved; return 0x00010006; }\n")
     for i, n in enumerate(names):
         if n != "JNI_OnLoad":
@@ -27,17 +27,33 @@ int fake_open(void) { int fd = open("/dev/null", O_WRONLY); if (fd >= 0) close(f
 int fake_stat(void) { struct stat st; return stat("/dev/null", &st); }
 FILE *fake_fopen(void) { FILE *f = fopen("/dev/null", "r"); if (f) fclose(f); return f; }
 void fake_touch(void) {
-    /* every watched import the desktop has (25: fopen64 and two of Android's own are not among them): so that the fake engine holds a slot for each */
+    /* every watched import the desktop has (25: fopen64 and three of Android's own are not among them): so that the fake engine holds a slot for each */
     void *volatile p[40];
     int k = 0;
     p[k++] = (void *)clock_gettime; p[k++] = (void *)gettimeofday; p[k++] = (void *)time; p[k++] = (void *)clock;
     p[k++] = (void *)open; p[k++] = (void *)fopen; p[k++] = (void *)stat; p[k++] = (void *)lstat; p[k++] = (void *)fstat;
     p[k++] = (void *)mkdir; p[k++] = (void *)unlink; p[k++] = (void *)remove; p[k++] = (void *)rename; p[k++] = (void *)readlink;
     p[k++] = (void *)getaddrinfo; p[k++] = (void *)socket; p[k++] = (void *)connect; p[k++] = (void *)sendto; p[k++] = (void *)recvfrom;
-    p[k++] = (void *)getpid; p[k++] = (void *)gettid; p[k++] = (void *)syscall; p[k++] = (void *)abort;
+    p[k++] = (void *)getpid; p[k++] = (void *)gettid; p[k++] = (void *)syscall; p[k++] = (void *)abort; p[k++] = (void *)pthread_cond_timedwait;
     (void)p;
 }
 void fake_exit(int status) { exit(status); }
+long fake_wait(void) {
+    /* waits a fifth of a second of the engine's clock with a wait until an absolute moment; returns how long it took in ms
+       (+100000 if it did not end by the time-out) */
+    pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER, *mp = &m;
+    pthread_cond_t c = PTHREAD_COND_INITIALIZER, *cp = &c;
+    struct timespec now, until, a, b;
+    clock_gettime(CLOCK_REALTIME, &now);
+    until.tv_sec = now.tv_sec; until.tv_nsec = now.tv_nsec + 200000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    pthread_mutex_lock(mp);
+    int r = pthread_cond_timedwait(cp, mp, &until);
+    pthread_mutex_unlock(mp);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    return (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 + (r == ETIMEDOUT ? 0 : 100000);
+}
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 ''')
 PY

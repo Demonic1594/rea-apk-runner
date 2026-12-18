@@ -612,6 +612,29 @@ static clock_t hook_clock(void) {
     return real_clock();
 }
 
+/* A wait until an absolute time (pthread_cond_timedwait) is on the phone's clock, whatever clock the engine was
+   told: the library reads the clock itself. The engine computes the moment from the clock it reads (the shift, the
+   hold), so the moment is brought back to the phone's clock, and the wait lasts what the engine meant. Every
+   condition variable of the engine is on the phone's clock: it does not import pthread_condattr_setclock. */
+static int (*real_pthread_cond_timedwait)(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
+
+static long long engine_offset(void) {                           /* what the engine's clock reads, less the phone's */
+    struct timespec now;
+    int held;
+    clock_gettime(CLOCK_REALTIME, &now);                         /* the shim's own call: the real time */
+    return engine_time((long long)now.tv_sec, 0, &held) - (long long)now.tv_sec;
+}
+
+static int hook_pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *abstime) {
+    struct timespec adj;
+    if (abstime) {
+        adj = *abstime;
+        adj.tv_sec -= engine_offset();
+        abstime = &adj;
+    }
+    return real_pthread_cond_timedwait(c, m, abstime);
+}
+
 /* ------------------------------------------------------------------ files */
 static int (*real_open)(const char *, int, ...);
 static FILE *(*real_fopen)(const char *, const char *);
@@ -1015,6 +1038,7 @@ static struct hook g_hook_table[] = {
     {"_exit", (void *)hook__exit, (void **)&real__exit},
     {"abort", (void *)hook_abort, (void **)&real_abort},
     {"syscall", (void *)hook_syscall, (void **)&real_syscall},
+    {"pthread_cond_timedwait", (void *)hook_pthread_cond_timedwait, (void **)&real_pthread_cond_timedwait},
 };
 
 static int prot_of(uintptr_t a) {                              /* how the page of a is mapped (the bits of mprotect), 0 if unknown */

@@ -8,13 +8,14 @@ it has to be taken out of a running process.
 ## What the shim watches
 
 The engine is obfuscated afresh at every build and keeps its text encrypted: it cannot be read, only watched. It calls
-the library through one table of slots, and the shim points the slots of 28 watched imports at its own functions, which
+the library through one table of slots, and the shim points the slots of 29 watched imports at its own functions, which
 note the call in `<build>-log.txt` and do what the engine asked for:
 
 - **the clock**: `CLOCK_REALTIME`, `gettimeofday`, `time` give the phone's time plus a shift (`shift` in
   `/sdcard/KawaiiDebug/delta-trace/`), and held: see below. Each place in the engine that reads the clock is written
   down (the first three times, then one in five hundred), as `clock: ... from E+0x...`. The clocks that measure
-  durations (`CLOCK_MONOTONIC`, …) are left alone.
+  durations (`CLOCK_MONOTONIC`, …) are left alone. A wait until an absolute moment (`pthread_cond_timedwait`: on the
+  phone's clock, whatever the engine was told) is moved with the engine's clock, so that it lasts what the engine meant.
 - **files**: `open`, `fopen`, `stat`, `lstat`, `mkdir`, `unlink`, `remove`, `rename`, `readlink`: the path, the result,
   and where in the engine it was asked (`E+0x...`: the address of the call in the engine).
 - **the network**: `getaddrinfo`, `socket`, `connect`, `sendto`, `recvfrom`: whom, never what (the engine ciphers it).

@@ -120,6 +120,7 @@ int main(int argc, char **argv) {
     int (*fake_open)(void) = (int (*)(void))dlsym(real, "fake_open");
     int (*fake_stat)(void) = (int (*)(void))dlsym(real, "fake_stat");
     void (*fake_touch)(void) = (void (*)(void))dlsym(real, "fake_touch");
+    long (*fake_wait)(void) = (long (*)(void))dlsym(real, "fake_wait");
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long real_wall = (long)time(NULL), real_mono = ts.tv_sec;
@@ -128,6 +129,8 @@ int main(int argc, char **argv) {
     check(fake_time && fake_time() - real_wall >= shifted - 2 && fake_time() - real_wall <= shifted + 2, "the engine's time() too");
     check(fake_day && fake_day() - real_wall >= shifted - 2 && fake_day() - real_wall <= shifted + 2, "the engine's gettimeofday() too");
     check(fake_mono && fake_mono() - real_mono >= -2 && fake_mono() - real_mono <= 2, "the engine's CLOCK_MONOTONIC is not moved (a clock that measures durations)");
+    long w = fake_wait ? fake_wait() : -1;
+    check(w >= 150 && w < 5000, "a wait until a moment of the engine's clock (pthread_cond_timedwait) takes its fifth of a second although the clock is shifted: without more it would wait 100000 s");
     check(fake_open && fake_open() >= 0 && fake_stat && fake_stat() == 0, "the engine's open and stat still work through the hooks");
     if (fake_touch)
         fake_touch();
@@ -156,8 +159,8 @@ int main(int argc, char **argv) {
     if (f)
         fclose(f);
     char what[200];
-    snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (24 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
-    check(nnames == 24 && hooked > 24, what);
+    snprintf(what, sizeof what, "%d of the engine's imports watched, in %d slot(s) (25 are to be found in the fake engine on a desktop: the other four are fopen64, _exit and Android's log and property calls)", nnames, hooked);
+    check(nnames == 25 && hooked > 25, what);
     check(seen_open && seen_stat, "the engine's open and stat are in the log");
 
     /* ---- the hold. A licence lies in Delta's folder: the shim copies it while the engine runs. Dated five hours back,
@@ -189,13 +192,15 @@ int main(int argc, char **argv) {
     check(v && v >= held_at - 3 && v <= held_at + 3, "gettimeofday() too");
     v = fake_mono ? fake_mono() : 0;
     check(v && v >= m0 - 3 && v <= m0 + 3, "CLOCK_MONOTONIC is not held (it measures durations)");
+    w = fake_wait ? fake_wait() : -1;
+    check(w >= 150 && w < 5000, "the wait takes its fifth of a second although the clock is held: without more it would end at once");
     /* ---- the places given the real time: the place of the engine's own clock_gettime, read from the log, is named in the file */
     snprintf(p, sizeof p, "%s/test-log.txt", dir);
     f = fopen(p, "r");
-    char site[32] = "";
+    char site[32] = "";                                           /* the first line of the kind is fake_now's: it was the engine's first read */
     while (f && fgets(line, sizeof line, f)) {
         const char *q = strstr(line, "clock: clock_gettime(0) from E+0x");
-        if (q)
+        if (q && !site[0])
             sscanf(q + strlen("clock: clock_gettime(0) from E+0x"), "%31[0-9a-f]", site);
     }
     if (f)
