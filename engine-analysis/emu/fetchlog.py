@@ -27,9 +27,9 @@ a line with "?" is a fetch whose key could not be followed.
 register is read (the full log reads 36 of them for each fetch and works the key back through the handler's
 blocks). engine-analysis/pipeline.py, which reads only the number, the handler and the address, runs with it.
 
-With --live-at N:L (ctx.py) the run is stopped just before fetch N is counted (stop_before), resumed with the
-recording's hooks in place, and records L instructions from that fetch on: without the window's hooks a run
-is many times faster, and they were called for every instruction and every memory access before.
+With --live-at N:L (ctx.py) the fetch log tells window.py when fetch N is being made; the run is stopped at the entry
+of the next block and resumed with the recording's hooks, and records L instructions from there on. Before the window
+nothing is called per instruction: the hooks were called for every instruction and every memory access of the whole run.
 """
 import array
 import os
@@ -77,8 +77,8 @@ class FetchLog:
         self.out = out
         self.first, self.last = first, last
         self.light = light                  # light: only the number, the handler and the address of a fetch are written; no key is followed
-        self.stop_before = None             # the number of the fetch at which the run is stopped before it is counted (the window of ctx.py --live-at)
-        self.on_stop = None                 # ... and what ctx.py asked to be called then (it stops the run and resumes it with the window's hooks)
+        self.stop_before = None             # the number of the fetch at which the window of ctx.py --live-at opens
+        self.on_stop = None                 # ... and what is called when that fetch is being made (window.py)
         lively.bind(arm64_const)
         self.blocks = {}                  # first address of a block -> one number per instruction: the registers it writes, and the register an `eor` names
         self.dcache = {}                  # address -> (mnemonic, operands, reads, writes)
@@ -233,12 +233,10 @@ class FetchLog:
         if not m.startswith("ld") or not writes:
             return
         if self.stop_before is not None and self.n == self.stop_before - 1:
-            # this is the fetch at which the window of ctx.py --live-at opens. The run is stopped here, before the fetch
-            # is counted, and resumed with the recording's hooks in place: a load stopped from its own memory hook runs
-            # again, so this fetch is counted and recorded once, as the first instruction of the window.
+            # this is the fetch at which the window of ctx.py --live-at opens: the fetch is told of here, and counted
+            # like any other (window.py stops the run at the entry of the next block, never from inside this load)
             self.stop_before = None
             self.on_stop()
-            return
         if self.light:
             self.n += 1
             if self.first <= self.n <= self.last:

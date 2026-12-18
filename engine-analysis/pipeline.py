@@ -217,25 +217,28 @@ def with_caves(stubs, cave0=CAVE0):
 
 
 def minihook_lines(stubs):
-    """the rows of STUB_PATCHES in engine-analysis/capture/minihook.c"""
+    """the rows of STUB_PATCHES in engine-analysis/capture/minihook.c: at most MAX_PAIRS comparisons at a site (the hook's
+    table has refuse[3] and accept[3]); the pairs beyond them are in stubs.json and in report.md"""
     rows = []
     for st in stubs:
-        refuse = ", ".join("0x%x" % f for f, t in st["pairs"])
-        accept = ", ".join("0x%x" % t for f, t in st["pairs"])
+        pairs = st["pairs"][:MAX_PAIRS]
+        refuse = ", ".join("0x%x" % f for f, t in pairs)
+        accept = ", ".join("0x%x" % t for f, t in pairs)
         reg2 = (("0xfcu" if st.get("middle") == 2 else "0xfdu") if st.get("middle") else "0xfeu") if (st.get("middle") or st.get("absolute")) else ("%du" % st["reg2"] if st.get("reg2") is not None else "0xffu")
         rows.append("    {0x%x, 0x%x, %d, {%s}, {%s}, %d, {0x%08x, 0x%08x}, \"%s\", %s}," % (
-            st["site"], st["cave"], st["reg"], refuse, accept, len(st["pairs"]), st["words"][0], st["words"][1], st["what"], reg2))
+            st["site"], st["cave"], st["reg"], refuse, accept, len(pairs), st["words"][0], st["words"][1], st["what"], reg2))
     return rows
 
 
 def stubgen_lines(stubs):
-    """the rows of STUBS in engine-analysis/patchkit-stubgen.py"""
+    """the rows of STUBS in engine-analysis/patchkit-stubgen.py: three comparisons at a site at most, as the hook's table"""
     rows = []
     for st in stubs:
-        if len(st["pairs"]) == 1:
-            pairs = "0x%X, 0x%X" % tuple(st["pairs"][0])
+        kept = st["pairs"][:MAX_PAIRS]
+        if len(kept) == 1:
+            pairs = "0x%X, 0x%X" % tuple(kept[0])
         else:
-            pairs = "[%s]" % ", ".join("(0x%X, 0x%X)" % pr for pr in st["pairs"])
+            pairs = "[%s]" % ", ".join("(0x%X, 0x%X)" % pr for pr in kept)
         rows.append("         (0x%X, %d, %s, 0x%08X, 0x%08X, 0x%X%s%s)," % (
             st["site"], st["reg"], pairs, st["words"][0], st["words"][1], st["cave"], (", %d" % st["reg2"]) if st.get("reg2") is not None else "",
             ", ABSOLUTE" if st.get("absolute") else ""))
@@ -853,7 +856,7 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         res, *beside = emu.together(runs)
         if res["stopped"] is None:
             if str(res["rc"]).startswith("killed") and steps and "stub" in steps[-1]:
-                status = ("stopped at iteration %d: with the stub at E+0x%x the run %s - a jump is forced that the genuine run "
+                status = ("stopped at iteration %d: with the stub at E+0x%x the run %s: a jump is forced that the genuine run "
                           "takes the other way (the second passage of a loop, or another jump through the same choice)" % (
                               it, steps[-1]["stub"]["site"], str(res["rc"]).split(": ", 1)[1]))
             else:
@@ -863,7 +866,8 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         if steps and "stub" in steps[-1] and res["stopped"] not in (None, "returned_to_the_caller:_x0_=_0x%x" % (res["x0"] or 0)) and res["stopped"].startswith(("instruction_limit", "unmapped", "max_")):
             # the stub made the run go round in circles (or off the rails): the jump is the test of a loop, whose
             # accepted block comes back to it, and the stub turns that passage too (section 10 of the report)
-            status = "stopped at iteration %d: with the stub at E+0x%x the run %s - the test of a loop, which a stub cannot force once" % (
+            status = ("stopped at iteration %d: with the stub at E+0x%x the run %s: a jump is forced that the genuine run takes the other way "
+                      "(the test of a loop, or a passage of that site that is not its own), which a stub cannot force once") % (
                 it, steps[-1]["stub"]["site"], "goes round in circles" if res["stopped"].startswith("instruction_limit") else "ends in " + res["stopped"])
             log.append(status)
             os.remove(tag + ".fetch.txt")
@@ -932,6 +936,8 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         for f in (trace_o, trace_t, tag + ".fetch.txt", tag + "-other.fetch.txt", tag + "-true.fetch.txt"):
             if os.path.exists(f):
                 os.remove(f)
+        if stub is not None and any(st["cave"] <= stub["site"] < st["cave"] + slot_of(st) for st in stubs):
+            stub, why = None, "the instruction said to choose lies in the code of a stub itself (E+0x%x): the stubs of the iterations before are in the window too" % stub["site"]
         if stub is None:
             step["why"] = why
             steps.append(step)
@@ -1000,10 +1006,17 @@ def cmd_merge(o):
                 seen[key] = dict(st)
                 stubs.append(seen[key])
     stubs = with_caves(stubs, o.cave)
+    # Several chains can choose at one site, each with its own pair. The emulator's table (stubs.spec, --patch) takes them
+    # all; the hook's table in minihook.c compares three at a site: the pairs beyond them are kept in stubs.json and
+    # listed in report.md. (On 14 Dec the fourth pair of a site was dropped without a word: the table the phone's build
+    # was made from lacks one of the thirteen comparisons of the lease's signature.)
+    for st in stubs:
+        st["in_table"], st["not_in_table"] = [list(p) for p in st["pairs"][:MAX_PAIRS]], [list(p) for p in st["pairs"][MAX_PAIRS:]]
     engine = Engine(o.engine)
     not_zero = ["0x%x" % st["cave"] for st in stubs if engine.pieces and not engine.is_zero(st["cave"], slot_of(st))]
     with open(os.path.join(o.out, "stubs.json"), "w") as f:
-        json.dump({"version": o.version, "stubs": stubs, "chains": report, "not_converged": bad, "caves_not_zero": not_zero}, f, indent=1)
+        json.dump({"version": o.version, "stubs": stubs, "chains": report, "not_converged": bad, "caves_not_zero": not_zero,
+                   "pairs_not_in_table": sum(len(st["not_in_table"]) for st in stubs)}, f, indent=1)
     with open(os.path.join(o.out, "stubs.spec"), "w") as f:
         f.write(spec_of(stubs))
     with open(os.path.join(o.out, "minihook-lines.c"), "w") as f:
@@ -1019,6 +1032,14 @@ def cmd_merge(o):
             st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "",
             ", ".join("`%x -> %x`" % pr for pr in st["pairs"]), "address" if st.get("absolute") else ("offset and pointer" if st.get("reg2") is not None else "offset"),
             st.get("what", "")))
+    outside = [(st, pr) for st in stubs for pr in st["not_in_table"]]
+    if outside:
+        lines += ["", "**%d pair(s) do not fit the hook's table** (minihook.c compares three at a site): they are in stubs.spec and stubs.json, "
+                  "not in minihook-lines.c. The build forces the other comparisons of their chains, not these." % len(outside),
+                  "", "| where | register | refused -> accepted | what |", "|---|---|---|---|"]
+        lines += ["| `E+0x%x` | x%d%s | `%x -> %x` | %s |" % (st["site"], st["reg"], "/x%d" % st["reg2"] if st.get("reg2") is not None else "", pr[0], pr[1], st.get("what", "")) for st, pr in outside]
+        print("::error::%d pair(s) do not fit the hook's table (three comparisons at a site): %s" % (
+            len(outside), "; ".join("E+0x%x x%d %x -> %x" % (st["site"], st["reg"], pr[0], pr[1]) for st, pr in outside)))
     if bad:
         lines += ["", "**Not converged** (their stubs are not in the table): %s." % ", ".join(bad)]
         if unused:

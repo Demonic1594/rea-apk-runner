@@ -2,11 +2,12 @@
 """The emulator's own checks, on a toy engine in emulated memory (no capture needed). Run on the machine that will do a
 long run, before it: .github/workflows/stub-pipeline.yml does, in every chain job.
 
-  1. a run stopped from a memory hook and resumed ends as an uninterrupted one (that is how a window of --live-at opens)
+  1. a run stopped at the entry of a block and resumed there is the uninterrupted one (that is how a window of --live-at
+     opens; a stop asked for from inside a load's memory hook is not: the load runs to its end first)
   2. the light field log (--fetch-light) says of every fetch what the full log says that a chain reads: its number, its
      handler, the address of its field
-  3. a window records exactly L instructions from its fetch on, the first being that fetch's own load, and the run ends
-     as without the window; the window whose hooks are gated from the start (for a machine where a run cannot be stopped
+  3. a window records exactly L instructions from the block after its fetch on, the run makes the same fetches as without
+     it, and ends as without the window; the window whose hooks are gated from the start (for a machine where a run cannot be stopped
      and resumed) records the same instructions
 
 The exit status is 0 when all is well.
@@ -103,7 +104,7 @@ if __name__ == "__main__":
 
     # 1. stopping and resuming
     r = windowmod.resume_works()
-    check(r, "1. a run stopped from a memory hook and resumed ends as an uninterrupted one")
+    check(r, "1. a run stopped at the entry of a block and resumed there reads where the uninterrupted one reads, and ends as it ends (the load reads the register it writes)")
 
     # 2. the light field log against the full one
     x0l, nl, light, _ = run(light=True)
@@ -124,13 +125,14 @@ if __name__ == "__main__":
     x0g, ng, logg, wng = run(light=True, window_at=at, window_count=count, gated=True)
     check(x0w == x0p == N and nw == np_ == N and len(logw) == N, "3. with a window the run ends as without it (x0 %d, %d fetches against %d)" % (x0w, nw, np_))
     check(len(win) == count, "   the window has %d line(s) of %d" % (len(win), count))
-    check(bool(win) and win[0][1] == cycle[0] and win[0][5].startswith("F"), "   its first line is the load of fetch %d, with the fetch's memory event: %s" % (
+    check(bool(win) and win[0][1] == cycle[0] and win[0][5].startswith("F"), "   its first line is a fetch's own load, the first instruction of the block after fetch %d's: %s" % (
         at, " | ".join(c[:44] for c in win[0][1:3]) + " | " + (win[0][5][:40] if win else "")))
     check(all(l[1] == cycle[i % 4] for i, l in enumerate(win)), "   the %d lines are %d turns of the loop in order" % (len(win), len(win) // 4))
-    check(len(win) > 1 and ("0=%x" % (at - 1)) in win[1][3].split(","),
-          "   the second line reads x0 = %d: the fetch %d was at its turn (%s)" % (at - 1, at, win[1][3] if len(win) > 1 else ""))
+    check(len(win) > 1 and ("0=%x" % at) in win[1][3].split(","),
+          "   the second line reads x0 = %d: fetch %d's block had run to its end before the stop (%s)" % (at, at, win[1][3] if len(win) > 1 else ""))
+    check(logw == plain, "   with the window the run made the same fetches as without it: its field log is the plain run's, line for line (%d)" % len(logw))
     check(x0g == N and ng == N and len(wng) == count, "   the gated window: the run ends as without it (x0 %d, %d fetches) and it has %d line(s)" % (x0g, ng, len(wng)))
-    check(len(win) == len(wng) and win[0][1:] != wng[0][1:] and all(a[1:5] == b[1:5] for a, b in zip(win[1:], wng[:-1])),
-          "   the gated window records the same instructions from the one after the load on (%d line(s) compared)" % max(0, len(win) - 1))
+    check(len(win) == len(wng) and win[0][1:] != wng[0][1:] and all(a[1:5] == b[1:5] for a, b in zip(win, wng[3:])),
+          "   the gated window records the same instructions from three lines earlier (it begins right after the fetch's load, with the rest of the fetch's block: %d line(s) compared)" % max(0, len(win) - 3))
     print("%s in %.1f s" % ("ALL GOOD" if not bad else "%d CHECK(S) FAILED" % len(bad), time.time() - t0), flush=True)
     sys.exit(1 if bad else 0)
