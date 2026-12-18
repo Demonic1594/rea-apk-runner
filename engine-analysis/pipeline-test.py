@@ -60,7 +60,7 @@ passed, opened, recorded, closed, closed_at, idx, n = True, False, 0, False, 0, 
 for n in range(1, F + 1):
     if live and not opened and n == at:
         opened = True
-        print("ctx: the window opens at fetch %d (pc E+0x%x)" % (n, H(n)), flush=True)
+        print("ctx: the window opens at fetch %d (pc E+0x%x; stopped in the fetch's load, which runs again: the first instruction of the window)" % (n, H(n)), flush=True)
     k = CHECKS.index(n) if n in CHECKS else -1
     ok = not (tampered and k >= 0 and not stubbed[k])
     pos = POS(n) + (0x10 if ok and k >= 0 else 0x20 if k >= 0 else 0)
@@ -165,6 +165,8 @@ if __name__ == "__main__":
         check(way.count(True) == sum(on_the_way) and way.count(False) == len(checks) - sum(on_the_way),
               "the windows were recorded on the way in %d iteration(s), made at the jump in %d (%s)" % (
                   way.count(True), way.count(False), " ".join("on the way" if w else "at the jump" for w in way)))
+        check(sum("the windows open on this machine by a stop" in l for l in c["log"]) == 1 and any("by a stop in the fetch's load" in l for l in c["log"]),
+              "the chain's log says once how its windows opened on the machine (a stop in the fetch's load)")
         merged = run(["merge", "--chains", os.path.join(case.work, "chains"), "--out", os.path.join(case.work, "stubs"), "--version", "1.9.4",
                       "--engine", os.path.join(case.work, "cap192", "1", "engine")], {})
         check("3 stub(s), 3 branch(es)" in merged and "`sig-authorize`: converged" in merged, "the merge makes one table of them")

@@ -557,6 +557,20 @@ def nblocks(res):
     return "?" if res.get("blocks") is None else res["blocks"]
 
 
+HOW = {"load": "in the fetch's load, taken up again at that load (nothing is called per block before a window)",
+       "block": "at the entry of the block after the fetch, from a block hook (slower: emu/window.py)",
+       "gated": "nowhere: the hooks are there from the start and gated (much slower: emu/window.py)"}
+
+
+def say_how(log, *runs):
+    """how the windows of a chain opened on the machine that runs it, said once per way in the chain's log (emu/window.py:
+    the emulator takes the block way or the gated one where the load way does not work on a machine)"""
+    for r in runs:
+        how = (r or {}).get("window_how")
+        if how and not any(HOW.get(how, "\x00") in l for l in log):
+            log.append("  the windows open on this machine by a stop %s" % HOW.get(how, how))
+
+
 class Emu:
     def __init__(self, o):
         self.o = o
@@ -646,6 +660,10 @@ class Emu:
                 m = re.match(r"ctx: window: fetch (\d+) \.\. (\d+), (\d+) instruction\(s\) recorded", l)
                 if m:
                     res["window"] = {"from": int(m.group(1)), "to": int(m.group(2)), "instructions": int(m.group(3))}
+                if l.startswith("ctx: the window opens at fetch"):
+                    res["window_how"] = "load" if "stopped in the fetch's load" in l else "block"
+                elif l.startswith("ctx: the window's hooks are there from the start"):
+                    res["window_how"] = "gated"
         return res
 
     def run(self, native, tag, **kw):
@@ -923,6 +941,7 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
         stub, why = None, None
         if beside:
             ends = [r["window"]["to"] if r["window"] else -1 for r in (res, beside[0])]
+            say_how(log, res, beside[0])
             if min(ends) > d["agreed"]:
                 stub, why = find_select(trace_t, trace_o, refused, accepted, engine)        # the windows the two runs opened on the way
                 log.append("  the windows were recorded on the way: they end at fetch %d and %d (%d s beside the experiment's %d s)" % (
@@ -943,6 +962,7 @@ def the_chain(o, native, truth, emu, engine, tamper, shift, what, stubs, steps, 
                 (native, tag + "-window-true", {"patch": spec_of(stubs) or None, "fetchlog": tag + "-true.fetch.txt", "fetch_first": first,
                                                 "live": trace_t, "live_at": live_at, "limit": limit})])
             log.append("  the windows at fetch %d: %d s and %d s" % (first, ro["seconds"], rt["seconds"]))
+            say_how(log, ro, rt)
             stub, why = find_select(trace_t, trace_o, refused, accepted, engine)
         if stub is None and "do not meet again" in why:
             stub, why = at_the_jump(o, native, tag, truth, emu, engine, spec_of(stubs) or None, tamper, shift, refused, accepted, d["agreed"])
