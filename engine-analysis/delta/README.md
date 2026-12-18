@@ -5,20 +5,27 @@ the compression library zstd-jni. The engine is packed: 19,661 functions encrypt
 obfuscated initialiser when the library is loaded. To read the engine (its key system, or what Delta-C changed in it)
 it has to be taken out of a running process.
 
-## What the shim does
+## What a dump build is
 
-A dump build is the APK as it is, with two files changed in `lib/arm64-v8a/`:
+The APK as it is, with:
 
-- `libzstd-jni-1.5.7-6.so` is now the shim (`shim.c`, a few KB);
-- the engine itself is `libzstd-jni-1.5.7-6.real.so`.
+- `lib/arm64-v8a/libzstd-jni-1.5.7-6.so` the shim (`shim.c`, about 60 KB);
+- the engine itself as `lib/arm64-v8a/libzstd-jni-1.5.7-6.real.so`;
+- the application renamed in its manifest (`rename.py`): by default to `com.roblox.delta`.
 
 When the app loads "its" library, the shim loads the real one (the unpacker runs there), fills the table its generated
 forwarders jump through (one per function the engine exports: `forwarders.S`, `names.h`, from `exports.txt`), starts a
 thread, and calls the engine's `JNI_OnLoad` with the arguments it was given. The thread writes the engine's mapped memory
-to storage 1.5 s and 30 s after the load. Nothing of the app's Java side is touched.
+to storage: 0.3 s and 2 s after the load, then 30 s after the first that worked. Nothing of the app's Java is touched.
 
-The build is signed with the key the user's other builds carry (`debug2`): Delta's package is `com.roblox.client`, the
-same as Kawaii's, so the dump build installs over a Kawaii build, and a Kawaii build installs back over it.
+The rename makes the build another application. Delta's package is `com.roblox.client` — Roblox's client's, and the
+Kawaii builds' — so without it a dump build can only be installed *over* a Kawaii build (with the same signing key), and
+a Kawaii build can only be put back by uninstalling first (its version number is the lower: Android refuses the
+downgrade). As `com.roblox.delta` it installs beside it, touches nothing of it, and is uninstalled when done; so it is
+signed with a key made for the build and discarded with the runner. What the rename changes is in the manifest alone:
+the package, eight authorities of providers and two names of permissions (unique on a phone), and a task affinity if
+one is written. The classes keep their names (the manifest writes them in full), and the code has the package name as a
+value in three places only: checks of the *calling* app's name in two of Roblox's providers.
 
 ## Build one
 
@@ -33,22 +40,32 @@ gh run download RUN -R Demonic1594/rea-apk-runner --name delta-dump-build -D DIR
 The artifact holds `out_name.apk.enc` (sealed). For Delta-C: `release_asset='Delta-2.750.2046-03-patched.apk'`,
 `out_name='delta-c-2.750.2046-03-dump'`, `tag='delta-c'` (the tag keeps the two builds' files apart).
 
+Inputs `package` (default `com.roblox.delta`; empty keeps `com.roblox.client`) and `signing` (default `throwaway`;
+`debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
+signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
+
 `build.sh <ndk> <output .so> [tag]` builds the shim alone and refuses it unless it exports exactly `exports.txt`.
 To regenerate `forwarders.S` and `names.h` (a new Delta with other exports): put the names in `exports.txt`
 (`readelf --dyn-syms -W lib.so | awk 'NR>3 && $7 != "UND" && $8 != "" {sub(/@.*/, "", $8); print $8}' | sort -u`),
 then `gen_forwarders.py`.
 
+`test/run.sh` tries the shim on a desktop (arm64: the forwarders are arm64 code): built for the host with stand-ins for
+Android's headers, against a fake engine with the same exports.
+
 ## On the phone
 
-The user installs the build and starts the app; the engine is loaded at once (the app asks for the access to all
-files at its start). The files are in the first of these directories the app can write:
+The user installs the build beside their own and starts the app; the engine is loaded at once (the app's splash
+activity starts it before anything else). No sign-in and no game are needed for the dump. The app asks at its start for
+the access to all files: it has to be given (the page opens by itself), or the dumps stay in a directory nothing else
+can read. The files are in the first of these directories the app can write:
 
 - `/sdcard/KawaiiDebug/delta-dump/` (the usual one),
 - `/sdcard/Delta/Internals/Cache/delta-dump/`,
 - the app's own directories (always writable, but a reader on the phone may not reach them).
 
-`engine-<tag>-t1.dmp`, `engine-<tag>-t30.dmp`, `maps-<tag>-t1.txt`, `maps-<tag>-t30.txt`, `<tag>-log.txt`. The log
-also goes to logcat under the tag `DeltaDump`. Then the user puts their usual build back.
+`engine-<tag>-t0.dmp`, `engine-<tag>-t1.dmp`, `engine-<tag>-t30.dmp` (`-late-` if the first writable moment came
+late), `maps-<tag>-<t>.txt`, `<tag>-log.txt`. The log also goes to logcat under the tag `DeltaDump`. Then the user
+uninstalls the build.
 
 ## The dump's format
 
@@ -67,3 +84,6 @@ char name[256]       the engine's path as it is mapped
 followed by `memsz` bytes for segment 0, then segment 1, and so on. A page the kernel would not read is written as
 zeros and counted in the log. The code segment is the one with the execute flag (1): in the file it was encrypted; in
 the dump it is what the engine runs.
+
+`undump.py DUMP OUT.so [ENGINE.so]` writes a dump back as a library file (the segments keep their file offsets, so
+the ELF header stays valid: Ghidra, readelf and objdump read it) and says how much of the code differs from the file.

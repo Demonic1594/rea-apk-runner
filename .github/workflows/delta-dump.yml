@@ -1,13 +1,18 @@
 name: delta-dump
 
 # A dump build of Delta (2.750.2046-03): the APK as it is, with the dump shim of engine-analysis/delta in the place of
-# the engine library (the engine sits next to it, renamed), signed with the key the user's other builds carry, so that it
-# installs over them and they over it (one package: com.roblox.client).
+# the engine library (the engine sits next to it, renamed), which writes the engine to storage once it is unpacked.
 #
 #   release_asset  an APK on the release `targets`, kept there sealed: Delta-2.750.2046-03-unmodified.apk, or
 #                  Delta-2.750.2046-03-patched.apk (Delta-C)
+#   package        the application's package in the build. Default com.roblox.delta: another application, which installs
+#                  beside the app the APK was taken from (com.roblox.client, the package of Roblox's client, of Delta and
+#                  of the Kawaii builds alike) and touches nothing of it. Empty: the APK's own package.
+#   signing        throwaway: a key made on the runner for this build and gone with it (the default). debug2: the key
+#                  the user's Kawaii builds carry (the secrets of kawaii-build.yml), for a build that is to install over
+#                  one of them: only with the APK's own package, since Android matches package and certificate together.
 #   out_name       the name of the build, without .apk
-#   tag            names the shim's files on the phone: engine-<tag>-t1.dmp, engine-<tag>-t30.dmp, <tag>-log.txt
+#   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
 #
 # The output is the artifact delta-dump-build, holding <out_name>.apk.enc (sealed with ASSET_KEY). Nothing here runs
 # the app: the first run is on the user's phone (engine-analysis/delta/README.md).
@@ -19,12 +24,20 @@ on:
         description: 'APK on the release targets, without .enc: Delta-2.750.2046-03-unmodified.apk or Delta-2.750.2046-03-patched.apk'
         required: true
         default: 'Delta-2.750.2046-03-unmodified.apk'
+      package:
+        description: 'The application''s package in the build (default com.roblox.delta: beside the app it was taken from; empty: its own)'
+        required: false
+        default: 'com.roblox.delta'
+      signing:
+        description: 'throwaway (a key made here, gone with the runner) or debug2 (the key of the user''s Kawaii builds)'
+        required: false
+        default: 'throwaway'
       out_name:
         description: 'The name of the dump build, without .apk'
         required: false
         default: 'delta-2.750.2046-03-dump'
       tag:
-        description: 'Names the shim''s files on the phone (engine-<tag>-t1.dmp, ...): one word, - and _ only'
+        description: 'Names the shim''s files on the phone (engine-<tag>-t0.dmp, ...): one word, - and _ only'
         required: false
         default: 'delta'
 
@@ -65,26 +78,46 @@ jobs:
       - name: Take the APK and put the shim in the place of the engine library
         env:
           RELEASE_ASSET: ${{ inputs.release_asset }}
+          PACKAGE: ${{ inputs.package }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
           assets work "$RELEASE_ASSET"
-          python3 engine-analysis/delta/repack.py "work/$RELEASE_ASSET" work/libzstd-jni-1.5.7-6.so work/unsigned.apk
+          set -- "work/$RELEASE_ASSET" work/libzstd-jni-1.5.7-6.so work/unsigned.apk
+          if [ -n "$PACKAGE" ]; then set -- "$@" --package "$PACKAGE"; fi
+          python3 engine-analysis/delta/repack.py "$@"
 
-      - name: Sign, and seal
+      - name: Sign, check with Android's own tools, and seal
         env:
           OUT_NAME: ${{ inputs.out_name || 'delta-2.750.2046-03-dump' }}
+          PACKAGE: ${{ inputs.package }}
+          SIGNING: ${{ inputs.signing || 'throwaway' }}
         run: |
           set -euo pipefail
           umask 077
-          printf '%s' "$KEYSTORE_DEBUG2" | base64 -d > keys/debug2.keystore
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          if [ "$SIGNING" = "debug2" ]; then
+            [ -z "$PACKAGE" ] || { echo "::error::debug2 is for a build with the APK's own package: with another package it is another application, and any key will do"; exit 1; }
+            printf '%s' "$KEYSTORE_DEBUG2" | base64 -d > keys/debug2.keystore
+            KS=keys/debug2.keystore; ALIAS="$KEYSTORE_ALIAS"; export KS_PASS="$KEYSTORE_STORE_PASS"
+          else
+            KS_PASS="$(head -c 48 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 28)"; export KS_PASS
+            keytool -genkeypair -keystore keys/dump.keystore -storepass:env KS_PASS -keypass:env KS_PASS -alias dump \
+              -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Delta Dump" > /dev/null 2>&1
+            KS=keys/dump.keystore; ALIAS=dump
+          fi
           "$BT/zipalign" -f -p 4 work/unsigned.apk work/aligned.apk
-          "$BT/apksigner" sign --ks keys/debug2.keystore --ks-pass env:KEYSTORE_STORE_PASS --ks-key-alias "$KEYSTORE_ALIAS" --out "work/$OUT_NAME.apk" work/aligned.apk
-          rm -f keys/debug2.keystore
-          "$BT/apksigner" verify --print-certs "work/$OUT_NAME.apk" | grep -E "Verified using|certificate SHA-256" | sed 's/^ *//'
+          "$BT/apksigner" sign --ks "$KS" --ks-pass env:KS_PASS --ks-key-alias "$ALIAS" --out "work/$OUT_NAME.apk" work/aligned.apk
+          rm -rf keys
+          unset KS_PASS
+          "$BT/aapt2" dump badging "work/$OUT_NAME.apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-label:" | sed 's/^ *//' | tee out/badging.txt
+          GOT="$(sed -nE "s/^package: name='([^']+)'.*/\1/p" out/badging.txt)"
+          WANT="${PACKAGE:-com.roblox.client}"
+          [ "$GOT" = "$WANT" ] || { echo "::error::the package is $GOT, not $WANT"; exit 1; }
+          "$BT/zipalign" -c -p 4 "work/$OUT_NAME.apk" && echo "zipalign: ok"
+          "$BT/apksigner" verify --verbose --print-certs "work/$OUT_NAME.apk" | grep -E "Verified using|certificate SHA-256" | sed 's/^ *//'
           python3 tools/assetcrypt.py encrypt "work/$OUT_NAME.apk" "out/$OUT_NAME.apk.enc"
           echo "sealed: $OUT_NAME.apk.enc ($(stat -c %s "out/$OUT_NAME.apk.enc") bytes)"
 

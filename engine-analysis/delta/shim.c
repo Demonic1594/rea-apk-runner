@@ -237,19 +237,20 @@ static int write_range(int fd, const void *addr, size_t n, uint64_t *zero_pages)
     return 0;
 }
 
-static void dump(const char *tag) {
+static int dump(const char *tag) {
+    int written = 0;
     struct module m;
     memset(&m, 0, sizeof m);
     dl_iterate_phdr(find_module, &m);
     if (!m.found) {
         say("dump %s: the engine is not mapped", tag);
-        return;
+        return 0;
     }
     if (!g_dir[0])
         pick_dir();
     if (!g_dir[0]) {
         say("dump %s: no directory is writable (is the access to all files granted to the app?)", tag);
-        return;
+        return 0;
     }
     struct hdr h;
     memset(&h, 0, sizeof h);
@@ -272,7 +273,7 @@ static void dump(const char *tag) {
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         say("dump %s: cannot open %s: %s", tag, p, strerror(errno));
-        return;
+        return 0;
     }
     uint64_t total = 0, zero_pages = 0;
     int bad = write_all(fd, &h, sizeof h) != 0;
@@ -286,18 +287,40 @@ static void dump(const char *tag) {
     fsync(fd);
     close(fd);
     write_maps(&m, tag);
+    written = !bad;
     say("dump %s: %s %s: %d segment(s), %llu bytes of memory%s, the engine at 0x%llx", tag, bad ? "FAILED" : "written", p,
          (int)h.nseg, (unsigned long long)total, zero_pages ? " (unreadable pages written as zeros)" : "", (unsigned long long)m.base);
+    return written;
 }
 
+/* The engine is plain from the moment its initialisers have run, before the app's JNI_OnLoad call returns: the first
+   dump comes at once. A build that sits beside the app under another package starts without the access to all files,
+   which the app asks for at its start: until a directory is writable (and no longer than three minutes) it is asked
+   again every five seconds. The last dump is 30 seconds after the first that worked: by then the engine has run. */
 static void *dumper(void *arg) {
     (void)arg;
-    say("the dump thread: 1.5 s and 30 s from now");
-    usleep(1500 * 1000);
-    dump("t1");
-    usleep(30000 * 1000);
+    uint64_t first = 0;
+    pick_dir();
+    say("the dump thread: at 0.3 s and at 2 s%s", g_dir[0] ? ", then at 30 s" : "; no directory is writable yet: it is tried again every 5 s for three minutes");
+    usleep(300 * 1000);
+    if (dump("t0"))
+        first = now_ms();
+    usleep(1700 * 1000);
+    if (dump("t1") && !first)
+        first = now_ms();
+    for (int i = 0; i < 36 && !first; i++) {
+        usleep(5000 * 1000);
+        if (dump("late"))
+            first = now_ms();
+    }
+    if (!first) {
+        say("no dump in three minutes: giving up (no directory ever became writable)");
+        return NULL;
+    }
+    if (now_ms() - first < 30000)
+        usleep((useconds_t)(30000 - (now_ms() - first)) * 1000);
     dump("t30");
-    say("done: two dumps asked for");
+    say("done");
     return NULL;
 }
 
