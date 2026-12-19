@@ -121,8 +121,8 @@ def main():
     L.append("")
     rec = read(src, "standin-records")
     if rec is not None:
-        if len(rec) < 13 or rec[:9] != b"STANDIN01":
-            sys.stderr.write("bundle.py: standin-records is not the stand-in's recordings (they begin with STANDIN01)\n")
+        if len(rec) < 13 or rec[:8] != b"STANDIN0":
+            sys.stderr.write("bundle.py: standin-records is not the stand-in's recordings (they begin with STANDIN01 or STANDIN02)\n")
             return 1
         arr("BUNDLE_STANDIN_RECORDS", rec)
         n += 1

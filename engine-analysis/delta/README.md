@@ -151,7 +151,7 @@ tried without a new build:
 | `jni-watch-failed` | made when the watching begins and taken away once the run has stood a minute: while it is there a start leaves the watching off, so that a run that died with it on is not followed by another |
 | `tick-place` | the game's `tick` in another build of its library: the name, `+`, the function's distance from the library's start, the helper's, the pusher's, the first word, in hex |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
-| `standin-records` | what the stand-in keeps of the key service's answers: whole answers, never requests (a request may hold the key). It is the phone's and the build's alone. Deleted, the next request of that kind is asked of the real service again and kept anew |
+| `standin-records` | what the stand-in keeps of the key service's answers: for each kind of request (a name, a method, a path) the whole answer — never anything of the request (the query of the expiry request carries the key). It is the phone's and the build's alone. Deleted, the next request of each kind is asked of the real service again and kept anew |
 | `standin-off` | while it exists, the stand-in leads nothing: the engine talks to the key service itself |
 | `standin-ask` | while it exists, nothing is answered from the recordings: the real service is asked every time (answers are still kept) |
 | `standin-addresses` | addresses (`a.b.c.d`, `a.b.c.d/bits`, or IPv6; one on each line) whose connections of the engine's are led to the stand-in as well as Cloudflare's ranges and the refused names' addresses |
@@ -238,10 +238,17 @@ not be the default, for the reason above.
 **The stand-in for the key service.** The engine needs its exchange with the service at every start, so it is given
 one: with a server of the shim's own. The engine's connections to the service's addresses are led to the stand-in, a
 small TLS server on the loopback (`standin.c`; BearSSL 0.6 compiled into the shim). The first request of each kind
-(method and path) is passed on to the real service — over TLS, verified with the engine's own roots — and the answer
-is kept whole; every later request of that kind is answered from the recording. The real service is asked once, and
-never again: whatever it would then say about a key's end is not heard, and the decision stays the engine's own, with
-its clock held.
+(a name, a method and a path — never mind the query) is passed on to the real service — over TLS, verified with the
+engine's own roots — and the answer is kept whole; every later request of that kind is answered from the recording.
+The real service is asked once, and never again: whatever it would then say about a key's end is not heard, and the
+decision stays the engine's own, with its clock held.
+
+On the phone (20 Dec, 03:39 the user's time; a fresh install): the engine asked `GET /public/connectivity` of the
+service's four names and `GET /public/expires/6?identifier=…&key=…` of `api.platoboost.me` — five requests, each
+passed on once and kept (status 200), the sixth answered from the recording. At the next start (03:45) all four
+requests were answered from the recordings, and the real service was not asked. The engine (curl 8.21.0, OpenSSL
+3.5.8) trusted the stand-in: the exchange of the root stood. Its other connections, to `gloop-cdn.pages.dev` and
+`gtelem.net` (also behind Cloudflare), were passed on untouched.
 
 For the engine to trust the stand-in, one of the 113 roots in its own bundle of roots (curl's `cacert`, plain in the
 engine's memory from the moment it is loaded: `E+0x1208c33`, 189 KB) is made the stand-in's root before the engine's
@@ -263,15 +270,15 @@ What is written down (`stand-in:` lines): every connection taken (the name it as
 the stand-in answered or passed it on), and every exchange — the method, the path without its query, the host, the
 number of headers and the length of the body; whether it was answered from the recording, passed on and kept, or the
 real service could not be asked; the status and the length of the answer. Never a query, a header's value, or a
-body. The recordings (`standin-records` in the trace folder) hold whole answers, not requests: they are the phone's
-and the build's alone. An answer is kept only while the licence is in place, and only a success. A build may bring
-recordings (`standin-records` in its bundle, `bundle.py`): a phone where it is installed fresh answers from them, and
-never asks.
+body. The recordings (`standin-records` in the trace folder) hold the name, the method, the path without its query,
+and the whole answer — nothing of the request, so nothing of the key (the query of the expiry request carries it):
+they are the phone's and the build's alone all the same. An answer is kept only while the licence is in place, and
+only a success. A build may bring recordings (`standin-records` in its bundle, `bundle.py`): a phone where it is
+installed fresh answers from them, and never asks. A recording brought by a build, or kept by a build before this
+one, is for any name: it answers the same path asked of any of the service's names.
 
-Not yet seen on a phone (built and tried on a desktop only, 19 Dec): whether the engine's request carries anything its
-answer is bound to — a number of the moment, a signature over it. If the engine refuses an answer given again, the
-log says so at the first replay (`answered from the recording`, and the sign-in dialog after it); then the answer's
-make is to be read from `standin-records` (offline, and without printing it), and the stand-in taught to give it.
+Seen on the phone: the answer given again was accepted (two starts). What the expiry answer is bound to — the key's
+end as the service saw it then — does not matter: the engine's clock is held, so the same end is always ahead.
 
 **The licence is kept.** The engine takes its licence files away through the library's `unlink` (seen at a failed
 check: `exists`, `remove_file`, `unlink`, for each file). While a copy is kept, a request of the engine to `unlink`,

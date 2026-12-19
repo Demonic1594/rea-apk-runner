@@ -65,8 +65,8 @@ def key_pem(key):
     return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 
 
-def make_pair(name, ca_name):
-    """A root and a leaf for `name` signed by it: the leaf's PEM and key's PEM for a server, the root as a certificate"""
+def make_pair(name, ca_name, more=()):
+    """A root and a leaf for `name` (and `more` names) signed by it: the leaf's PEM and key's PEM for a server, the root as a certificate"""
     now = datetime.datetime.now(datetime.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
     who = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ca_name)])
@@ -79,12 +79,12 @@ def make_pair(name, ca_name):
             .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=30))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in (name,) + tuple(more)]), critical=False)
             .sign(ca_key, hashes.SHA256()))
     return pem(leaf) + key_pem(key), ca
 
 
-STATE = {"check": 0, "config": 0, "big": 0, "keptx": 0, "hits": 0, "seen": []}
+STATE = {"check": 0, "config": 0, "big": 0, "keptx": 0, "hosted": 0, "query": 0, "hits": 0, "seen": []}
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -142,6 +142,12 @@ class Upstream(BaseHTTPRequestHandler):
         elif path == "/v1/keptx":
             STATE["keptx"] += 1
             self._send(200, json.dumps({"k": STATE["keptx"]}).encode(), "application/json")
+        elif path == "/v1/hosted":                              # says which host it was asked of: each name keeps its own answer
+            STATE["hosted"] += 1
+            self._send(200, json.dumps({"host": self.headers.get("Host"), "n": STATE["hosted"]}).encode(), "application/json")
+        elif path == "/v1/query":                               # asked with a query: the path alone is kept with the answer
+            STATE["query"] += 1
+            self._send(200, json.dumps({"q": STATE["query"]}).encode(), "application/json")
         else:
             self._send(404, b"no such path", "text/plain")
 
@@ -256,7 +262,7 @@ def run():
 
     # ---- the real service of the test, and "the engine's bundle": its root, then the stand-in's in the place of one
     upstream_pem = os.path.join(work, "upstream.pem")
-    server_pem, upstream_ca = make_pair("api.platoboost.me", "The test's upstream root")
+    server_pem, upstream_ca = make_pair("api.platoboost.me", "The test's upstream root", ("pb.0e.nz", "api.platoboost.cc"))
     with open(upstream_pem, "wb") as f:
         f.write(server_pem)
     up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
@@ -324,6 +330,27 @@ def run():
     check(status == 200 and got.get("n") == 1 and STATE["check"] == 1, "POST /v1/check with a query is answered from the recording too")
     check(server.wait("with a query") is not None and all("x=2" not in line for line in server.lines), "the log says there was a query, and does not hold it")
 
+    # each name keeps its own answer to the same request
+    other = Engine(server.port, sni="pb.0e.nz")
+    status, head, data = ask(e2, "GET", "/v1/hosted")
+    status_b, head_b, data_b = ask(other, "GET", "/v1/hosted", headers={"Host": "pb.0e.nz"})
+    got, got_b = (json.loads(data.decode()) if status == 200 else {}), (json.loads(data_b.decode()) if status_b == 200 else {})
+    check(got == {"host": "api.platoboost.me", "n": 1} and got_b == {"host": "pb.0e.nz", "n": 2} and STATE["hosted"] == 2,
+          "the same path asked of two names reaches the real service for each (%s, %s)" % (got.get("host"), got_b.get("host")))
+    status, head, data = ask(e2, "GET", "/v1/hosted")
+    status_b, head_b, data_b = ask(other, "GET", "/v1/hosted", headers={"Host": "pb.0e.nz"})
+    check(status == 200 and json.loads(data)["host"] == "api.platoboost.me" and status_b == 200 and json.loads(data_b)["host"] == "pb.0e.nz" and STATE["hosted"] == 2,
+          "and each name is answered afterwards from its own recording (the real service was asked %d time(s))" % STATE["hosted"])
+
+    # a request with a query of a key's shape: the answer is kept, the query is not
+    status, head, data = ask(e2, "GET", "/v1/query?identifier=IDENTIFIER-OF-THE-TEST&key=KEY-OF-THE-TEST")
+    check(status == 200 and STATE["query"] == 1, "a request with a query reaches the real service and its answer is kept")
+    status, head, data = ask(e2, "GET", "/v1/query?identifier=ANOTHER&key=ANOTHER")
+    check(status == 200 and json.loads(data)["q"] == 1 and STATE["query"] == 1, "the same path with another query is answered from the recording")
+    kept_file = open(rec, "rb").read() if os.path.exists(rec) else b""
+    check(b"IDENTIFIER-OF-THE-TEST" not in kept_file and b"KEY-OF-THE-TEST" not in kept_file and b"/v1/query" in kept_file and kept_file[:9] == b"STANDIN02",
+          "the recordings file holds the path and the answer, and neither the query nor anything of it")
+
     # an answer in chunks, with a trailer: kept with its framing, and given back whole
     status, head, data = ask(e2, "GET", "/v1/config")
     got = json.loads(data.decode()) if status == 200 else {}
@@ -334,7 +361,7 @@ def run():
 
     # a request in chunks: the real service gets the bytes with their length
     e3 = Engine(server.port)
-    e3.request("POST", "/v1/echo", body=iter([b"ab", b"cde", b"f"]), encode_chunked=True, headers={"Content-Type": "application/octet-stream"})
+    e3.request("POST", "/v1/echo", body=iter([b"ab", b"cde", b"f"]), encode_chunked=True, headers={"Content-Type": "application/octet-stream", "Host": "api.platoboost.me"})
     r = e3.getresponse()
     data = r.read()
     check(r.status == 200 and data == b"ECHO:abcdef", "a request in chunks reaches the real service with the same bytes (%r)" % data[:40])
@@ -409,7 +436,8 @@ def run():
         closed = True
     check(closed and server.wait("for other.example: not a name the stand-in answers for") is not None, "a connection for another server's name is not answered")
     answered = [line for line in server.lines if line.endswith("): the stand-in answers")]
-    check(answered and all("for api.platoboost.me " in line for line in answered), "only connections for the key service's name were answered by the stand-in (%d connection(s))" % len(answered))
+    check(answered and all(("for api.platoboost.me " in line) or ("for pb.0e.nz " in line) for line in answered),
+          "only connections for the key service's names were answered by the stand-in (%d connection(s))" % len(answered))
 
     class NoName(Engine):
         def connect(self):
@@ -452,7 +480,7 @@ def run():
         if os.path.exists(rec):
             break
         time.sleep(0.1)
-    check(os.path.exists(rec) and open(rec, "rb").read(9) == b"STANDIN01", "the recordings reach their file")
+    check(os.path.exists(rec) and open(rec, "rb").read(9) == b"STANDIN02", "the recordings reach their file")
     server.stop()
 
     # ---- again, from the file: the real service still gone
@@ -465,6 +493,40 @@ def run():
     status, head, data = ask(e6, "POST", "/v1/check", body=b"{}")
     got = json.loads(data.decode()) if status == 200 else {}
     check(status == 200 and got.get("n") == 1, "after a restart, the request is answered from the file's recording")
+    server.stop()
+
+    # ---- a file of the first form (no host, the path with its query): read as any host, and written again without the query
+    v2 = open(rec, "rb").read()
+    at = 13
+    recs = []
+    for _ in range(int.from_bytes(v2[9:13], "big")):
+        hl = int.from_bytes(v2[at:at + 2], "big")
+        at += 2 + hl
+        m = int.from_bytes(v2[at:at + 2], "big")
+        method = v2[at + 2:at + 2 + m]
+        at += 2 + m
+        pl = int.from_bytes(v2[at:at + 2], "big")
+        path = v2[at + 2:at + 2 + pl]
+        at += 2 + pl
+        al = int.from_bytes(v2[at:at + 4], "big")
+        at += 4
+        answer = v2[at:at + al]
+        at += al
+        recs.append((method, path, answer))
+    u16 = lambda n: n.to_bytes(2, "big")                        # noqa: E731
+    query = b"?key=KEY-OF-THE-FIRST-FORM&identifier=IDENT-OF-IT"
+    first = b"STANDIN01" + (len(recs)).to_bytes(4, "big") + b"".join(u16(len(m)) + m + u16(len(p) + len(query)) + p + query + len(a).to_bytes(4, "big") + a for m, p, a in recs)
+    open(rec, "wb").write(first)
+    server = Server(binary, "serve", bundle, up_port, rec, portfile, rootfile)
+    if server.port is None:
+        print("FAIL the stand-in did not start for the first form: %s" % " | ".join(server.lines))
+        return 1
+    check(server.wait("of the first form: written again, without the queries") is not None, "a file of the first form is read, and written again without the queries")
+    again = open(rec, "rb").read()
+    check(again[:9] == b"STANDIN02" and b"KEY-OF-THE-FIRST-FORM" not in again and b"IDENT-OF-IT" not in again, "and the file holds neither the query nor anything of it now")
+    e8 = Engine(server.port)
+    status, head, data = ask(e8, "GET", "/v1/query?identifier=X&key=Y", headers={"Host": "pb.0e.nz"})
+    check(status == 200 and json.loads(data)["q"] == 1, "a recording of the first form answers for any query, and for any name")
     server.stop()
 
     # ---- and from what a build brings, with no file

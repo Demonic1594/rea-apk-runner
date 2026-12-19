@@ -61,8 +61,9 @@ static const char END_CERT[] = "-----END CERTIFICATE-----";
 
 /* ------------------------------------------------------------------ state */
 struct record {
+    char *host;                                                  /* the name it was asked of; nothing: any host (a recording of the first form, or a build's) */
     char *method;                                                /* as the engine sent it */
-    char *path;                                                  /* with its query (kept, never written down) */
+    char *path;                                                  /* without its query: the query may hold the key, and is not kept */
     unsigned char *answer;                                       /* the real service's answer, whole */
     size_t answer_len;
     time_t kept_at;                                              /* when it was kept on this run; 0 for one that was read from a file or a build */
@@ -763,24 +764,28 @@ static int answer_facts(const unsigned char *a, size_t len, int *close_delimited
 
 /* ------------------------------------------------------------------ recordings */
 static void record_clear(struct record *r) {
+    free(r->host);
     free(r->method);
     free(r->path);
     free(r->answer);
     memset(r, 0, sizeof *r);
 }
 
-/* Under the lock: the recording of this exact request, else of its path without the query; NULL when there is none. */
-static struct record *record_find(const char *method, const char *path) {
+/* Under the lock: the recording of this request — of this host, the latest first; else one for any host — by method and
+   path without the query; NULL when there is none. */
+static struct record *record_find(const char *host, const char *method, const char *path) {
     size_t plain = strcspn(path, "?");
     struct record *loose = NULL;
-    for (int i = g_records_n - 1; i >= 0; i--) {                /* the latest first */
+    for (int i = g_records_n - 1; i >= 0; i--) {
         struct record *r = &g_records[i];
         if (strcmp(r->method, method) != 0)
             continue;
-        if (strcmp(r->path, path) == 0)
-            return r;
-        size_t n = strcspn(r->path, "?");
-        if (!loose && n == plain && memcmp(r->path, path, n) == 0)
+        if (strncmp(r->path, path, plain) != 0 || r->path[plain] != 0)
+            continue;
+        if (r->host[0]) {
+            if (strcasecmp(r->host, host) == 0)
+                return r;
+        } else if (!loose)
             loose = r;
     }
     return loose;
@@ -788,22 +793,29 @@ static struct record *record_find(const char *method, const char *path) {
 
 /* Under the lock: the recording takes the place of the one for that request, or is added; the oldest goes when full.
    The recording, or NULL when it could not be kept. */
-static struct record *record_put(const char *method, const char *path, const unsigned char *answer, size_t len) {
-    struct record *r = record_find(method, path);
-    if (!r) {
-        if (g_records_n < RECORD_MAX)
-            r = &g_records[g_records_n++];
-        else {
-            record_clear(&g_records[0]);
-            memmove(&g_records[0], &g_records[1], (size_t)(RECORD_MAX - 1) * sizeof g_records[0]);
-            r = &g_records[RECORD_MAX - 1];
-        }
-    } else
+static struct record *record_put(const char *host, const char *method, const char *path, const unsigned char *answer, size_t len) {
+    char plain[2048];
+    size_t n = strcspn(path, "?");
+    if (n >= sizeof plain)
+        return NULL;
+    memcpy(plain, path, n);
+    plain[n] = 0;
+    path = plain;
+    struct record *r = record_find(host, method, path);        /* what lies there for it — this host's own, or one for any host — is replaced in its place */
+    if (r)
         record_clear(r);
+    else if (g_records_n < RECORD_MAX)
+        r = &g_records[g_records_n++];
+    else {
+        record_clear(&g_records[0]);                           /* the oldest goes when full */
+        memmove(&g_records[0], &g_records[1], (size_t)(RECORD_MAX - 1) * sizeof g_records[0]);
+        r = &g_records[RECORD_MAX - 1];
+    }
+    r->host = strdup(host);
     r->method = strdup(method);
     r->path = strdup(path);
     r->answer = malloc(len ? len : 1);
-    if (!r->method || !r->path || !r->answer) {
+    if (!r->host || !r->method || !r->path || !r->answer) {
         record_clear(r);
         return NULL;
     }
@@ -820,20 +832,39 @@ static uint32_t get32(const unsigned char *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-/* Under the lock: the recordings as a file or a bundle holds them. The number taken, or -1 when it is not the
-   recordings' (what could be taken before that was). */
-static int records_take(const unsigned char *p, size_t len) {
-    if (len < 13 || memcmp(p, "STANDIN01", 9) != 0)
+/* Under the lock: the recordings as a file or a bundle holds them, in either form. The number taken, or -1 when it is
+   not the recordings' (what could be taken before that was). `old` says whether it was the first form. */
+static int records_take(const unsigned char *p, size_t len, int *old) {
+    int second;
+    uint32_t count;
+    size_t at;
+    int taken = 0;
+    if (len < 13 || memcmp(p, "STANDIN0", 8) != 0 || (p[8] != '1' && p[8] != '2'))
         return -1;
-    uint32_t count = get32(p + 9);
+    second = p[8] == '2';
+    *old |= !second;
+    count = get32(p + 9);
     if (count > RECORD_MAX)
         return -1;
-    size_t at = 13;
-    int taken = 0;
+    at = 13;
     for (uint32_t i = 0; i < count; i++) {
-        uint16_t m, pl;
+        uint16_t hl = 0, m, pl;
         uint32_t al;
-        char method[64], path[2048];
+        char host[256] = "", method[64], path[2048];
+        if (second) {
+            if (at + 2 > len)
+                return -1;
+            hl = (uint16_t)get16(p + at);
+            at += 2;
+            if (at + hl > len)
+                return -1;
+            if (hl < sizeof path && hl) {
+                memcpy(host, p + at, hl);
+                host[hl] = 0;
+            } else
+                host[0] = 0;
+            at += hl;
+        }
         if (at + 2 > len)
             return -1;
         m = (uint16_t)get16(p + at);
@@ -854,7 +885,8 @@ static int records_take(const unsigned char *p, size_t len) {
             return -1;
         if (pl < sizeof path) {
             memcpy(path, p + at, pl);
-            path[pl] = 0;
+            path[pl] = 0;                                       /* of the first form, the query goes: it is not kept */
+            path[strcspn(path, "?")] = 0;
         } else
             path[0] = 0;
         at += pl;
@@ -864,7 +896,7 @@ static int records_take(const unsigned char *p, size_t len) {
         at += 4;
         if (al > ANSWER_MAX || at + al > len)
             return -1;
-        if (method[0] && path[0] && record_put(method, path, p + at, al))
+        if (method[0] && path[0] && record_put(host, method, path, p + at, al))
             taken++;
         at += al;
     }
@@ -881,30 +913,35 @@ static int records_save(void) {
     if (fd < 0)
         return -1;
     int bad = 0;
-    bad |= write(fd, "STANDIN01", 9) != 9;
-    unsigned char h[13];
+    bad |= write(fd, "STANDIN02", 9) != 9;
+    unsigned char h[8];
     h[0] = (unsigned char)(g_records_n >> 24);
     h[1] = (unsigned char)(g_records_n >> 16);
     h[2] = (unsigned char)(g_records_n >> 8);
     h[3] = (unsigned char)g_records_n;
     bad |= write(fd, h, 4) != 4;
-    for (int i = 0; i < g_records_n && !bad; i++) {               /* a record: the method's length, the method; the path's, the path; the answer's, the answer */
-        size_t m = strlen(g_records[i].method), pl = strlen(g_records[i].path), al = g_records[i].answer_len;
+    for (int i = 0; i < g_records_n && !bad; i++) {               /* a recording: the host's length, the host; the method's, the method; the path's, the path; the answer's, the answer */
+        const struct record *r = &g_records[i];
+        size_t hl = strlen(r->host), m = strlen(r->method), pl = strlen(r->path), al = r->answer_len;
+        h[0] = (unsigned char)(hl >> 8);
+        h[1] = (unsigned char)hl;
+        bad |= write(fd, h, 2) != 2;
+        bad |= write(fd, r->host, hl) != (ssize_t)hl;
         h[0] = (unsigned char)(m >> 8);
         h[1] = (unsigned char)m;
         bad |= write(fd, h, 2) != 2;
-        bad |= write(fd, g_records[i].method, m) != (ssize_t)m;
+        bad |= write(fd, r->method, m) != (ssize_t)m;
         h[0] = (unsigned char)(pl >> 8);
         h[1] = (unsigned char)pl;
         bad |= write(fd, h, 2) != 2;
-        bad |= write(fd, g_records[i].path, pl) != (ssize_t)pl;
+        bad |= write(fd, r->path, pl) != (ssize_t)pl;
         h[0] = (unsigned char)(al >> 24);
         h[1] = (unsigned char)(al >> 16);
         h[2] = (unsigned char)(al >> 8);
         h[3] = (unsigned char)al;
         bad |= write(fd, h, 4) != 4;
         if (al)
-            bad |= write(fd, g_records[i].answer, al) != (ssize_t)al;
+            bad |= write(fd, r->answer, al) != (ssize_t)al;
     }
     if (close(fd) != 0)
         bad = 1;
@@ -932,16 +969,21 @@ static void records_load(void) {
             len = fread(data, 1, cap, f);
     }
     fclose(f);
-    int taken = -1;
+    int taken = -1, old = 0;
     if (data) {
         pthread_mutex_lock(&g_records_lock);
-        taken = records_take(data, len);
+        taken = records_take(data, len, &old);
+        if (taken >= 0 && old) {                                 /* the first form: the file is written again, without the queries */
+            g_records_dirty = 1;
+            if (records_save() == 0)
+                g_records_dirty = 0;
+        }
         pthread_mutex_unlock(&g_records_lock);
         free(data);
     }
     if (taken >= 0) {
         g_file_loaded = 1;
-        say("%d recording(s) read from %s", taken, g_record_path);
+        say("%d recording(s) read from %s%s", taken, g_record_path, old ? " (of the first form: written again, without the queries)" : "");
     }
 }
 
@@ -1164,7 +1206,7 @@ static int exchange(br_sslio_context *ioc, struct http_head *h, struct request *
     int status = -1, close_delimited = 0, from_recording = 0;
     const char *how;
     pthread_mutex_lock(&g_records_lock);
-    struct record *r = g_replay ? record_find(x->method, x->path) : NULL;
+    struct record *r = g_replay ? record_find(x->host, x->method, x->path) : NULL;
     if (r) {
         if (buf_put(&a, r->answer, r->answer_len, ANSWER_MAX) == 0)
             from_recording = 1;
@@ -1188,7 +1230,7 @@ static int exchange(br_sslio_context *ioc, struct http_head *h, struct request *
                     how = "passed on to the real service (not kept: the licence is not in place now)";
                 else {
                     pthread_mutex_lock(&g_records_lock);
-                    struct record *kept = record_put(x->method, x->path, a.data, a.len);
+                    struct record *kept = record_put(x->host, x->method, x->path, a.data, a.len);
                     if (kept) {
                         kept->kept_at = time(NULL);
                         how = "passed on to the real service, and kept";
@@ -1603,7 +1645,8 @@ int standin_start(void) {
     }
     pthread_detach(t);
     say("listening on the loopback, port %d (%s%s)", g_port, g_listen4 >= 0 ? "IPv4" : "", g_listen6 >= 0 ? " and IPv6" : "");
-    records_load();                                              /* what was kept before (it is looked for again by standin_flush) */
+    if (!g_file_loaded)
+        records_load();                                          /* what was kept before (it is looked for again by standin_flush) */
     return g_port;
 }
 
@@ -1618,8 +1661,9 @@ void standin_record_file(const char *path) {
 void standin_records_data(const void *data, size_t len) {
     if (!data || !len)
         return;
+    int old = 0;
     pthread_mutex_lock(&g_records_lock);
-    int taken = records_take(data, len);
+    int taken = records_take(data, len, &old);
     pthread_mutex_unlock(&g_records_lock);
     say("the build brings %d recording(s)%s", taken > 0 ? taken : 0, taken < 0 ? " (its data is not the recordings': none taken)" : "");
 }
