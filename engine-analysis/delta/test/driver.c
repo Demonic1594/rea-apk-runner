@@ -20,6 +20,10 @@
 #include <sys/time.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <errno.h>
 
 #pragma pack(push, 1)
 struct seg { uint64_t vaddr, memsz, filesz, flags; };
@@ -368,7 +372,7 @@ static int bundled(const char *dir) {
             said_id |= strstr(line, "a fixed one, which the build brings") != NULL;
             said_facts |= strstr(line, "brought by the build") != NULL;
             said_hold |= strstr(line, "(1 h after it)") != NULL;
-            said_tick |= strstr(line, "moved by 0.25 hour(s) for the scripts (brought by the build)") != NULL;
+            said_tick |= strstr(line, "moved by 0.25 hour(s) for the scripts (brought by the build") != NULL;
             said_back |= strstr(line, "the engine looked for it and it was not there") != NULL;
         }
         if (f)
@@ -848,7 +852,38 @@ int main(int argc, char **argv) {
     sleep(2);
     check(fake_resolve("localhost") != 0, "a host named in \"block-licensed\" is not resolved once a licence has been seen");
     check(fake_resolve("127.0.0.1") == 0, "a host not named is resolved as before");
-    remove(p);
+    /* ---- the block holds by address: the engine asks a public resolver over a direct connection for a name it is refused, then connects by address */
+    {
+        int (*fake_connect_to)(const char *, int) = real ? (int (*)(const char *, int))dlsym(real, "fake_connect_to") : NULL;
+        struct sockaddr_in la;
+        socklen_t al = sizeof la;
+        int ls = socket(AF_INET, SOCK_STREAM, 0);
+        memset(&la, 0, sizeof la);
+        la.sin_family = AF_INET;
+        la.sin_addr.s_addr = htonl(0x7F000001);
+        int listening = ls >= 0 && bind(ls, (struct sockaddr *)&la, sizeof la) == 0 && listen(ls, 4) == 0 && getsockname(ls, (struct sockaddr *)&la, &al) == 0;
+        int lp = listening ? ntohs(la.sin_port) : 0;
+        sleep(2);                                              /* the shim looks the refused name up itself within a second or two */
+        check(fake_connect_to && listening && fake_connect_to("127.0.0.1", lp) == -ECONNREFUSED, "a name the engine was refused: connections to its address are refused too (the engine would ask a public resolver for the name and connect by address)");
+        check(fake_connect_to && fake_connect_to("8.8.8.8", 443) == -ECONNREFUSED, "while a name is blocked, the engine's connection to a public DNS resolver is refused (it asks it over a direct connection)");
+        char lpath[4096];
+        snprintf(lpath, sizeof lpath, "%s/test-log.txt", dir);
+        f = fopen(lpath, "r");
+        int said_addr = 0, said_resolver = 0;
+        while (f && fgets(line, sizeof line, f)) {
+            said_addr |= strstr(line, "refused: an address of a name the engine was refused") != NULL;
+            said_resolver |= strstr(line, "refused: a public DNS resolver, which the engine asks over a direct connection") != NULL;
+        }
+        if (f)
+            fclose(f);
+        check(said_addr && said_resolver, "the log says that both were refused, and why");
+        snprintf(p, sizeof p, "%s/trace/block-licensed", dir);   /* p again names the file of the block, as it did before this part */
+        remove(p);
+        sleep(3);
+        check(fake_connect_to && fake_connect_to("127.0.0.1", lp) == 0, "with the block gone, the connection to that address is made again");
+        if (listening)
+            close(ls);
+    }
     sleep(2);
     check(fake_resolve("localhost") == 0, "with the files gone, the host is resolved again");
     /* ---- before the engine starts, the licence files are made the copy's again */

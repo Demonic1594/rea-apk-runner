@@ -13,7 +13,7 @@ import sys
 names = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 with open(sys.argv[2], "w") as f:
     f.write("/* the fake engine of the test: one function per name of exports.txt, each returning its number; then what the\n   test of the hooks needs: an engine that reads the clock, opens a file, logs, and leaves, through the imports the shim watches */\n")
-    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n#include <dlfcn.h>\n#include <string.h>\n#include <jni.h>\n#include <jni_table.h>\n\n')
+    f.write('#define _GNU_SOURCE\n#include <stdlib.h>\n#include <time.h>\n#include <sys/time.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/stat.h>\n#include <sys/socket.h>\n#include <netdb.h>\n#include <stdarg.h>\n#include <pthread.h>\n#include <errno.h>\n#include <dlfcn.h>\n#include <string.h>\n#include <arpa/inet.h>\n#include <jni.h>\n#include <jni_table.h>\n\n')
     for i, n in enumerate(names):
         if n != "JNI_OnLoad":
             f.write("int %s(void) { return %d; }\n" % (n, 1000 + i))
@@ -91,6 +91,17 @@ long fake_via_dlsym(void) {
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 int fake_unlink(const char *path) { return unlink(path); }      /* the engine takes a file away, as it does the licence's */
 int fake_stat_lic(const char *path) { struct stat st; return stat(path, &st); }   /* the engine asks whether its licence is there */
+int fake_connect_to(const char *ip, int port) {                   /* the engine connects to an address; 0, or the negative of the error */
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)port);
+    inet_pton(AF_INET, ip, &a.sin_addr);
+    int r = connect(fd, (struct sockaddr *)&a, sizeof a), e = errno;
+    close(fd);
+    return r == 0 ? 0 : -e;
+}
 long fake_helper(long a, long b) { volatile char pad[96]; pad[0] = (char)a; return a + b + pad[0]; }   /* a helper as the engine's for the licence: it begins with the allocation of its stack frame */
 __attribute__((visibility("hidden"))) long fake_helper_inner(long a, long b) { volatile char pad[32]; pad[0] = (char)a; (void)pad; return a + b + 1; }
 /* a helper that begins with a call, as the engine's function that checks the licence does (the compiler here would not make one itself) */

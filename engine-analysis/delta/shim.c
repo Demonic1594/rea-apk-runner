@@ -517,6 +517,7 @@ static const uintptr_t REAL_TIME_CALLERS[] = {0xeb72f4, 0xeb775c, 0xeb7f70, 0xde
 static pthread_mutex_t g_tune = PTHREAD_MUTEX_INITIALIZER;        /* one reader of the files at a time; the engine's side reads the memory without it */
 static long long g_shift, g_seen, g_hold;
 static double g_tick_shift;                                      /* in seconds: how far the game's tick is moved for the scripts (tick-shift) */
+static int g_asked_new;                                         /* a name the engine was refused is new: its addresses are to be looked up (the tuner) */
 static int g_licensed;                                             /* a licence has been seen: the copy is there */
 static int g_block_cur;
 static char g_block[2][2][64][64];                                 /* [the two buffers][the two lists][a name] */
@@ -671,7 +672,7 @@ static void profile_read(void) {
 static void devid_read(void) {
     static int was;                                               /* 0: the phone's own id; 1: a fixed one; 2: a file that is no id */
     int now = 0;
-    g_devid[0] = 0;
+    char id[17] = {0};                                           /* read into this, and put in place at the end: what the engine is given is never empty in between */
     FILE *f = fopen(TP(F_DEVID), "r");
     if (f) {
         char line[64];
@@ -680,8 +681,8 @@ static void devid_read(void) {
             while (n < 16 && isxdigit((unsigned char)line[n]))
                 n++;
             if (n == 16 && (line[n] == 0 || line[n] == '\n' || line[n] == '\r' || line[n] == ' ')) {
-                memcpy(g_devid, line, 16);
-                g_devid[16] = 0;
+                memcpy(id, line, 16);
+                id[16] = 0;
                 now = 1;
             } else
                 now = 2;
@@ -691,11 +692,15 @@ static void devid_read(void) {
     int brought = 0;                                             /* a fixed id the build brings, when the file is not there */
 #ifdef BUNDLE_DEVICE_ID
     if (now == 0) {
-        memcpy(g_devid, BUNDLE_DEVICE_ID, 17);
+        memcpy(id, BUNDLE_DEVICE_ID, 17);
         now = 1;
         brought = 1;
     }
 #endif
+    if (now != 2)
+        memcpy(g_devid, id, sizeof id);                          /* not a file that is no id: then what was given stays given */
+    else
+        g_devid[0] = 0;
     if (now == was)
         return;
     was = now;
@@ -768,14 +773,22 @@ static void tune_refresh(void) {
     if (first || shift != shift_was)
         say("the engine's clock runs %+lld s against the phone's (the file %s)", shift, TP(F_SHIFT));
     if (first || tick_shift != tick_was)
-        say("tick: the game's tick is moved by %g hour(s) for the scripts (%s%s)", tick_shift / 3600.0, access(TP(F_TICKSHIFT), R_OK) == 0 ? "the file " : "brought by the build",
+        say("tick: the game's tick is moved by %g hour(s) for the scripts (%s%s)", tick_shift / 3600.0,
+            access(TP(F_TICKSHIFT), R_OK) == 0 ? "the file " :
+#ifdef BUNDLE_TICK_SHIFT
+            "brought by the build, where there is no file",
+#else
+            "the shim's default: no file, and the build brings none",
+#endif
             access(TP(F_TICKSHIFT), R_OK) == 0 ? TP(F_TICKSHIFT) : "");
     if (first || hold != hold_was)
         say(hold ? "the hold: the licence was first seen at %s; the engine's clock will not go past %s (%g h after it)"
                  : "the hold: none (no licence seen yet, or hold-hours is 0)",
             hold ? time_text(seen) : "", hold ? time_text(hold) : "", hours);
-    if (first || block_now != block_was)
+    if (first || block_now != block_was) {
+        __atomic_store_n(&g_asked_new, 1, __ATOMIC_RELAXED);      /* the names blocked changed: their addresses are looked up again */
         say("the block: %d name(s) in \"block\", %d in \"block-licensed\" (they count once a licence has been seen)", g_block_n[nb][0], g_block_n[nb][1]);
+    }
     if (first)
         say("the places given the real time: %d, %s", n, from_file ? "named in the file real-time-callers" : "as named in the shim (this build of the engine)");
     first = 0;
@@ -1720,10 +1733,151 @@ static int blocked(const char *host) {
     return 0;
 }
 
+/* ---- the block by address. A name refused at the library is not the end of it: the engine asks a public DNS
+   resolver for it over a direct connection (seen on the phone: connect(8.8.8.8:443), the query, then a connection to
+   the name's address). So every name the engine asks for and is refused is remembered, looked up by the shim itself
+   with the phone's resolver (again every half minute), and connections to its addresses are refused as well; and
+   connections to the public resolvers are refused for the engine, whatever the name. */
+struct addr_set {
+    struct in_addr v4[48];
+    struct in6_addr v6[48];
+    int n4, n6;
+};
+static struct addr_set g_addr[2];
+static int g_addr_cur;
+static int g_addr_said = -1;
+static char g_asked[16][96];                                      /* the names the engine asked for and was refused */
+static int g_asked_n;
+static pthread_mutex_t g_asked_lock = PTHREAD_MUTEX_INITIALIZER;
+static const char *const RESOLVERS4[] = {
+    "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "149.112.112.10", "208.67.222.222", "208.67.220.220",
+    "94.140.14.14", "94.140.15.15", "185.228.168.9", "76.76.19.19", "114.114.114.114", "223.5.5.5", "119.29.29.29", "180.76.76.76",
+    "64.6.64.6", "156.154.150.1", NULL,
+};
+static const char *const RESOLVERS6[] = {
+    "2001:4860:4860::8888", "2001:4860:4860::8844", "2606:4700:4700::1111", "2606:4700:4700::1001", "2620:fe::fe", "2620:fe::9",
+    "2620:119::35", "2620:119::53", "2a10:50c0::ad1", "2a10:50c0::ad2", "2400:3200::1", "2400:da00::6666", NULL,
+};
+
+static void asked_name(const char *host) {
+    if (!host || !*host)
+        return;
+    pthread_mutex_lock(&g_asked_lock);
+    int known = 0;
+    for (int i = 0; i < g_asked_n && !known; i++)
+        known = strcmp(g_asked[i], host) == 0;
+    if (!known && g_asked_n < 16) {
+        snprintf(g_asked[g_asked_n], sizeof g_asked[0], "%s", host);
+        g_asked_n++;
+        g_asked_new = 1;
+    }
+    pthread_mutex_unlock(&g_asked_lock);
+}
+
+static int blocked_active(void) {                                /* is a name blocked now? (the resolver is refused only then) */
+    int cur = __atomic_load_n(&g_block_cur, __ATOMIC_ACQUIRE);
+    return g_block_n[cur][0] > 0 || (g_licensed && g_block_n[cur][1] > 0);
+}
+
+static void addr_refresh(void) {
+    char names[16][96];
+    int n;
+    pthread_mutex_lock(&g_asked_lock);
+    n = g_asked_n;
+    memcpy(names, g_asked, sizeof names);
+    pthread_mutex_unlock(&g_asked_lock);
+    int cur = __atomic_load_n(&g_addr_cur, __ATOMIC_ACQUIRE), nb = cur ^ 1;
+    struct addr_set set;
+    memset(&set, 0, sizeof set);
+    for (int i = 0; i < n; i++) {
+        struct addrinfo hints, *res = NULL;
+        memset(&hints, 0, sizeof hints);
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        if (!blocked(names[i]))                                   /* no longer blocked: its addresses are not refused any more */
+            continue;
+        if (getaddrinfo(names[i], "443", &hints, &res) != 0)
+            continue;
+        for (struct addrinfo *p = res; p && set.n4 + set.n6 < 96; p = p->ai_next) {
+            if (p->ai_family == AF_INET && p->ai_addrlen >= sizeof(struct sockaddr_in)) {
+                struct in_addr a = ((struct sockaddr_in *)(void *)p->ai_addr)->sin_addr;
+                int seen = 0;
+                for (int k = 0; k < set.n4 && !seen; k++)
+                    seen = set.v4[k].s_addr == a.s_addr;
+                if (!seen && set.n4 < 48)
+                    set.v4[set.n4++] = a;
+            } else if (p->ai_family == AF_INET6 && p->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+                struct in6_addr a = ((struct sockaddr_in6 *)(void *)p->ai_addr)->sin6_addr;
+                int seen = 0;
+                for (int k = 0; k < set.n6 && !seen; k++)
+                    seen = memcmp(&set.v6[k], &a, sizeof a) == 0;
+                if (!seen && set.n6 < 48)
+                    set.v6[set.n6++] = a;
+            }
+        }
+        freeaddrinfo(res);
+    }
+    g_addr[nb] = set;
+    __atomic_store_n(&g_addr_cur, nb, __ATOMIC_RELEASE);
+    if (set.n4 + set.n6 != g_addr_said) {
+        g_addr_said = set.n4 + set.n6;
+        if (g_addr_said)
+            say("net: the names the engine was refused point at %d address(es), looked up by the shim itself: connections to them are refused too, and so are the engine's connections to public DNS resolvers", g_addr_said);
+    }
+}
+
+/* Is the engine to be refused this address? 1: a public DNS resolver (the engine asks it over a direct connection);
+   2: an address of a name it was refused. 0: no. */
+static int route_refused(const struct sockaddr *addr, socklen_t len) {
+    if (!addr)
+        return 0;
+    int cur = __atomic_load_n(&g_addr_cur, __ATOMIC_ACQUIRE);
+    struct in_addr v4;
+    int port = 0, have4 = 0;
+    const struct in6_addr *v6 = NULL;
+    if (addr->sa_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)(const void *)addr;
+        v4 = a->sin_addr;
+        port = ntohs(a->sin_port);
+        have4 = 1;
+    } else if (addr->sa_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)(const void *)addr;
+        port = ntohs(a->sin6_port);
+        if (IN6_IS_ADDR_V4MAPPED(&a->sin6_addr)) {
+            memcpy(&v4, &a->sin6_addr.s6_addr[12], sizeof v4);
+            have4 = 1;
+        } else
+            v6 = &a->sin6_addr;
+    } else
+        return 0;
+    struct in_addr t4;
+    struct in6_addr t6;
+    int resolver = blocked_active() && (port == 443 || port == 853 || port == 53);
+    if (have4) {
+        if (resolver)
+            for (int i = 0; RESOLVERS4[i]; i++)
+                if (inet_pton(AF_INET, RESOLVERS4[i], &t4) == 1 && t4.s_addr == v4.s_addr)
+                    return 1;
+        for (int i = 0; i < g_addr[cur].n4; i++)
+            if (g_addr[cur].v4[i].s_addr == v4.s_addr)
+                return 2;
+    } else if (v6) {
+        if (resolver)
+            for (int i = 0; RESOLVERS6[i]; i++)
+                if (inet_pton(AF_INET6, RESOLVERS6[i], &t6) == 1 && memcmp(&t6, v6, sizeof t6) == 0)
+                    return 1;
+        for (int i = 0; i < g_addr[cur].n6; i++)
+            if (memcmp(&g_addr[cur].v6[i], v6, sizeof t6) == 0)
+                return 2;
+    }
+    return 0;
+}
+
 static int hook_getaddrinfo(const char *host, const char *serv, const struct addrinfo *hints, struct addrinfo **res) {
     int b = blocked(host);
     if (b) {
         TRACE(40, "net: getaddrinfo(\"%s\") refused: the file \"block%s\" names it", host ? host : "(null)", b == 2 ? "-licensed" : "");
+        asked_name(host);
         return EAI_FAIL;
     }
     int r = real_getaddrinfo(host, serv, hints, res);
@@ -1749,12 +1903,25 @@ static int hook_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         inet_ntop(AF_INET6, &a->sin6_addr, buf, sizeof buf);
         snprintf(text, sizeof text, "[%s]:%u", buf, (unsigned)ntohs(a->sin6_port));
     }
+    int why = route_refused(addr, len);
+    if (why) {
+        TRACE(60, "net: connect(%s) refused: %s", text, why == 1 ? "a public DNS resolver, which the engine asks over a direct connection"
+                                                                  : "an address of a name the engine was refused (the files \"block\" or \"block-licensed\" name it)");
+        errno = ECONNREFUSED;
+        return -1;
+    }
     int r = real_connect(fd, addr, len);
     TRACE(60, "net: connect(%s) -> %d, from %s", text, r, where(CALLER));
     return r;
 }
 
 static ssize_t hook_sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t len) {
+    int why = route_refused(addr, len);                          /* a name asked of a resolver without a connection (plain DNS) */
+    if (why) {
+        TRACE(20, "net: sendto(...) to %s refused", why == 1 ? "a public DNS resolver" : "an address of a name the engine was refused");
+        errno = ECONNREFUSED;
+        return -1;
+    }
     ssize_t r = real_sendto(fd, buf, n, flags, addr, len);
     TRACE(30, "net: sendto(%d, %d byte(s)) -> %d, from %s", fd, (int)n, (int)r, where(CALLER));
     return r;
@@ -3781,6 +3948,10 @@ static void *tuner(void *arg) {
 #if DELTA_KEEP_LICENCE
         licence_ensure(1);                                        /* the storage may have become writable just now (the access granted) */
 #endif
+        if (__atomic_load_n(&g_asked_new, __ATOMIC_RELAXED) || tick % 30 == 29) {   /* the names the engine was refused: their addresses, looked up again */
+            __atomic_store_n(&g_asked_new, 0, __ATOMIC_RELAXED);
+            addr_refresh();
+        }
         if (g_valve_since && now_ms() - g_valve_since > 60000)       /* the valve: the run stood a minute with what was switched on */
             valves_closed();
         if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */
