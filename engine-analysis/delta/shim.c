@@ -2426,9 +2426,10 @@ static int jni_begin(JavaVM *vm) {
    the old word and the new are each a whole instruction.
    The helpers are named in the file "helper-hooks" of the trace: a distance from the engine's start in hex, a name,
    on each line; unless the file says otherwise, the eight of this build (HELPER_HOOKS): the six, and the two that
-   ask them — the function that checks the licence (it begins with a call: the stub makes the call again from
-   itself, to the same place) and the one that writes the files after it. The first word of each is checked: it has
-   to be the allocation of a stack frame or a call. The file "no-helper-hooks" leaves them alone. */
+   ask them — the function that checks the licence and the one that writes the files after it. The first word of
+   each is checked: it has to be the allocation of a stack frame, or a call (the stub makes a call again from
+   itself, to the same place: Ghidra read the word after the check's `ret` as `__stack_chk_fail`, which is how the
+   check's end was told from its start). The file "no-helper-hooks" leaves them alone. */
 #define HELPER_MAX 24
 static const struct {
     uintptr_t off;
@@ -2436,7 +2437,7 @@ static const struct {
 } HELPER_HOOKS[] = {
     {0xb60190, "exists"}, {0xb60848, "read_file"}, {0xb609c0, "time_now"},
     {0xb64360, "remove_file"}, {0xb62c00, "write_file"}, {0xb645c4, "the_other_clock"},
-    {0xb64a1c, "the_check"}, {0xb60b1c, "the_writer"},
+    {0xb64a20, "the_check"}, {0xb60b1c, "the_writer"},
 };
 static struct {
     uintptr_t at;

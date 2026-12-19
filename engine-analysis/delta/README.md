@@ -182,9 +182,9 @@ check — the functions to read in Ghidra (`ghidra.yml`) — for the patch that 
 what a build like Kawaii's must have done. On the phone the eight calls of one start fell into two functions of the
 engine: one asks `exists`, `read_file`, `exists`, `read_file`, `time_now` (the check), and one, nine seconds
 later, `the_other_clock`, `write_file`, `write_file` (it writes both licence files again at every start). Both are
-watched too from then on (a function that begins with a call can be: the stub makes the call again from itself), so
-that the next start says who asks the check — and so on up, one start at a time, until the place that decides is
-reached. The engine's indirect calls can also be read from a plain dump: each target is the address of a word in a
+watched too from then on (a function that begins with a call can be as well: the stub makes the call again from
+itself), so that the next start says who asks the check — and so on up, one start at a time, until the place that
+decides is reached. During the check the engine reads nothing else of the phone: the two files and the time. The engine's indirect calls can also be read from a plain dump: each target is the address of a word in a
 table plus that word plus a constant.
 
 **Where the jumps go.** The relays of the engine's own calls to the kernel, the stubs at its helpers and the
