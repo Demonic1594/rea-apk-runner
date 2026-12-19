@@ -404,7 +404,7 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           a start leaves the watching off (a run that died with it on is not followed by another)
      helper-hooks-failed  the same valve for the stubs at the engine's helpers
      helper-hooks         the engine's helpers for the licence that say who asks them: a distance from the engine's
-                          start in hex, a name, on each line (the six of this build unless the file says otherwise)
+                          start in hex, a name, on each line (the eight of this build unless the file says otherwise)
      no-helper-hooks      while it exists, they are left alone
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
@@ -2425,8 +2425,10 @@ static int jni_begin(JavaVM *vm) {
    everything back, does the instruction, and goes on with the helper. As with the engine's own calls to the kernel,
    the old word and the new are each a whole instruction.
    The helpers are named in the file "helper-hooks" of the trace: a distance from the engine's start in hex, a name,
-   on each line; unless the file says otherwise, the six of this build (HELPER_HOOKS). The first word of each is
-   checked: it has to be the allocation of a stack frame. The file "no-helper-hooks" leaves them alone. */
+   on each line; unless the file says otherwise, the eight of this build (HELPER_HOOKS): the six, and the two that
+   ask them — the function that checks the licence (it begins with a call: the stub makes the call again from
+   itself, to the same place) and the one that writes the files after it. The first word of each is checked: it has
+   to be the allocation of a stack frame or a call. The file "no-helper-hooks" leaves them alone. */
 #define HELPER_MAX 24
 static const struct {
     uintptr_t off;
@@ -2434,6 +2436,7 @@ static const struct {
 } HELPER_HOOKS[] = {
     {0xb60190, "exists"}, {0xb60848, "read_file"}, {0xb609c0, "time_now"},
     {0xb64360, "remove_file"}, {0xb62c00, "write_file"}, {0xb645c4, "the_other_clock"},
+    {0xb64a1c, "the_check"}, {0xb60b1c, "the_writer"},
 };
 static struct {
     uintptr_t at;
@@ -2496,7 +2499,8 @@ static void helper_seen(uintptr_t helper, uintptr_t site, uintptr_t fp, uintptr_
     }
 }
 
-/* One stub for one helper (the helper's first word, `first`, is the allocation of its stack frame) */
+/* One stub for one helper. The helper's first word, `first`, is the allocation of its stack frame (it stands anywhere),
+   or a call (bl): a call counts from where it stands, so it is made again from the stub, to the same place. */
 static size_t emit_helper_stub(uint32_t *c, uintptr_t helper, uint32_t first, uintptr_t stub, uintptr_t seen) {
     size_t w = 0;
 #define P(x) (c[w++] = (uint32_t)(x))
@@ -2521,12 +2525,24 @@ static size_t emit_helper_stub(uint32_t *c, uintptr_t helper, uint32_t first, ui
     LDPX(0, 1, 0x10); LDPX(2, 3, 0x20); LDPX(4, 5, 0x30); LDPX(6, 7, 0x40);
     LDPX(8, 9, 0x50); LDPX(10, 11, 0x60); LDPX(12, 13, 0x70); LDPX(14, 15, 0x80);
     LDPQ(0, 0x90); LDPQ(2, 0xB0); LDPQ(4, 0xD0); LDPQ(6, 0xF0);
+    uint64_t to = 0;                                              /* a call's place, when the first word is one */
+    if ((first & 0xFC000000u) == 0x94000000u) {                    /* bl: made again from here, to the place it went from the helper */
+        long long off = (long long)(int32_t)((first & 0x03FFFFFFu) << 6) >> 4;
+        to = (uint64_t)(helper + (uintptr_t)off);
+        P(0x580000B0u);                                           /* ldr x16, the place (below: five words on; 16 is the register) */
+        P(0xD63F0200u);                                           /* blr x16, while the frame still holds the way back: a call overwrites the register it is kept in */
+    }
     P(0xA8C00000u | (0x24u << 15) | (30u << 10) | (31u << 5) | 29u);   /* ldp x29, x30, [sp], #0x120 */
-    P(first);                                                     /* the helper's first instruction, where it stands now */
+    if (!to)
+        P(first);                                                 /* the helper's first instruction, where it stands now */
     uint32_t back = 0x14000000u | ((unsigned int)(((long long)(helper + 4) - (long long)(stub + w * 4)) >> 2) & 0x03FFFFFFu);   /* a branch counts from its own address */
     P(back);                                                      /* b the helper, past its first word */
     if (w & 1)
         P(0xD503201Fu);
+    if (to) {                                                     /* a call's place, on an even word */
+        memcpy(&c[w], &to, 8);
+        w += 2;
+    }
     c[l1] = 0x58000000u | ((unsigned)(w - l1) << 5) | 0u;
     uint64_t v = helper;
     memcpy(&c[w], &v, 8);
@@ -2600,7 +2616,8 @@ static int helper_hooks_install(void) {
             continue;
         uint32_t first = *(const uint32_t *)(void *)g_helper[i].at;
         int frame = (first & 0xFF8003FFu) == 0xD10003FFu              /* sub sp, sp, #N */
-                 || ((first & 0xFFC07FFFu) == 0xA9807BFDu);            /* stp x29, x30, [sp, #-N]! */
+                 || (first & 0xFFC07FFFu) == 0xA9807BFDu               /* stp x29, x30, [sp, #-N]! */
+                 || (first & 0xFC000000u) == 0x94000000u;              /* bl: a function that begins with a call */
         if (!frame) {
             say("helper: %s at %s does not begin with the allocation of a stack frame (0x%x): it is left alone", g_helper[i].name, where(g_helper[i].at), first);
             g_helper[i].at = 0;

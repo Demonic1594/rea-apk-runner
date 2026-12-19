@@ -579,10 +579,16 @@ int main(int argc, char **argv) {
     /* ---- the engine's helpers for the licence say who asks them (the file helper-hooks names them) */
     {
         long (*fake_helper)(long, long) = real ? (long (*)(long, long))dlsym(real, "fake_helper") : NULL;
+        long (*fake_helper_call)(long, long) = real ? (long (*)(long, long))dlsym(real, "fake_helper_call") : NULL;
         Dl_info di;
-        if (fake_helper && dladdr((void *)fake_helper, &di)) {
-            char text[96];
-            snprintf(text, sizeof text, "%lx the_helper\n", (unsigned long)((char *)fake_helper - (const char *)di.dli_fbase));
+        uint32_t call_first = 0;
+        if (fake_helper_call)
+            memcpy(&call_first, (const void *)fake_helper_call, sizeof call_first);
+        check(fake_helper_call && (call_first & 0xFC000000u) == 0x94000000u, "the second helper of the test begins with a call, as the engine's function that checks the licence does");
+        if (fake_helper && fake_helper_call && dladdr((void *)fake_helper, &di)) {
+            char text[160];
+            snprintf(text, sizeof text, "%lx the_helper\n%lx the_helper_that_begins_with_a_call\n", (unsigned long)((char *)fake_helper - (const char *)di.dli_fbase),
+                     (unsigned long)((char *)fake_helper_call - (const char *)di.dli_fbase));
             snprintf(p, sizeof p, "%s/trace/helper-hooks", dir);
             put_text(p, text);
             /* the phone's first start, so far as the first build could see: no free page in reach of the engine when its
@@ -607,6 +613,7 @@ int main(int argc, char **argv) {
             long plain = 20 + 3 + 20;
             long through = fake_helper(20, 3);
             check(through == plain, "the helper, its first word exchanged for a jump to the shim's stub, gives the same answer (the stub does the word and goes on)");
+            check(fake_helper_call(20, 3) == 24 && fake_helper_call(5, 5) == 11, "the helper that begins with a call gives the same answers through its stub (the call is made again from the stub, to the same place)");
         } else
             check(0, "the fake engine's helper is not found");
     }
@@ -659,13 +666,14 @@ int main(int argc, char **argv) {
         "jni: the engine makes a string for Java: an address on the web, on the host platoboost.com (",
         "jni: the watching of Java's interface: left alone in this run",
         "helper: the_helper asked from ",
-        "helper: 1 of the engine's 1 helper(s) for the licence say who asks them",
+        "helper: 2 of the engine's 2 helper(s) for the licence say who asks them",
+        "helper: the_helper_that_begins_with_a_c asked from ",
     };
-    int j_seen[10] = {0};
+    int j_seen[11] = {0};
     snprintf(p, sizeof p, "%s/test-log.txt", dir);
     f = fopen(p, "r");
     while (f && fgets(line, sizeof line, f))
-        for (int k = 0; k < 10; k++)
+        for (int k = 0; k < 11; k++)
             j_seen[k] += strstr(line, j_needles[k]) != NULL;
     if (f)
         fclose(f);
@@ -675,7 +683,8 @@ int main(int argc, char **argv) {
     check(j_seen[5], "the log says the natives were registered so that Java's call hands each the shim's table");
     check(j_seen[6], "a web address the engine makes for Java is written down by its host only (the rest could hold a key)");
     check(j_seen[7], "the log says when a start leaves the watching off because of the valve");
-    check(j_seen[8] && j_seen[9], "the log says who asked the engine's helper, and that the helper was given its stub");
+    check(j_seen[8] && j_seen[9], "the log says who asked the engine's helper, and that both helpers were given their stubs");
+    check(j_seen[10], "the log says who asked the helper that begins with a call (the stub took its first word)");
     {
         snprintf(p, sizeof p, "%s/test-log.txt", dir);
         f = fopen(p, "r");

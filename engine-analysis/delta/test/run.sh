@@ -90,6 +90,10 @@ long fake_via_dlsym(void) {
 }
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 long fake_helper(long a, long b) { volatile char pad[96]; pad[0] = (char)a; return a + b + pad[0]; }   /* a helper as the engine's for the licence: it begins with the allocation of its stack frame */
+__attribute__((visibility("hidden"))) long fake_helper_inner(long a, long b) { volatile char pad[32]; pad[0] = (char)a; (void)pad; return a + b + 1; }
+/* a helper that begins with a call, as the engine's function that checks the licence does (the compiler here would not make one itself) */
+long fake_helper_call(long a, long b);
+__asm__(".text\\n.globl fake_helper_call\\n.type fake_helper_call, %function\\nfake_helper_call:\\n  bl fake_helper_inner\\n  ret\\n.size fake_helper_call, .-fake_helper_call\\n");
 ''')
 PY
 cat >> "$WORK/fake_engine.c" <<'C'

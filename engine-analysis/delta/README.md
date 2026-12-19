@@ -129,7 +129,7 @@ tried without a new build:
 | `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
 | `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
 | `no-tick` | while it exists, the game's `tick` is left alone |
-| `helper-hooks` | the engine's helpers for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The six of this build unless the file says otherwise |
+| `helper-hooks` | the engine's functions for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The eight of this build unless the file says otherwise |
 | `no-helper-hooks` | while it exists, they are left alone |
 | `helper-hooks-failed` | the same valve for the stubs at the engine's helpers: a start leaves them off while it is there |
 | `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
@@ -179,7 +179,13 @@ beginning with the allocation of its stack frame (an instruction that can stand 
 shim exchanges that first word for a jump to a stub of its own that writes down the place the call came from and
 the chain of frames above it, then does the word and goes on. So one start of the build draws the map of the licence
 check — the functions to read in Ghidra (`ghidra.yml`) — for the patch that would make the check say yes, which is
-what a build like Kawaii's must have done.
+what a build like Kawaii's must have done. On the phone the eight calls of one start fell into two functions of the
+engine: one asks `exists`, `read_file`, `exists`, `read_file`, `time_now` (the check), and one, nine seconds
+later, `the_other_clock`, `write_file`, `write_file` (it writes both licence files again at every start). Both are
+watched too from then on (a function that begins with a call can be: the stub makes the call again from itself), so
+that the next start says who asks the check — and so on up, one start at a time, until the place that decides is
+reached. The engine's indirect calls can also be read from a plain dump: each target is the address of a word in a
+table plus that word plus a constant.
 
 **Where the jumps go.** The relays of the engine's own calls to the kernel, the stubs at its helpers and the
 replacement of the game's `tick` each begin with one instruction exchanged for a jump: a jump of the processor
