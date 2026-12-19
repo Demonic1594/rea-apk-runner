@@ -35,6 +35,7 @@ Build: build.sh (the Android NDK). The repack of the APK and its signing: repack
 .github/workflows/delta-dump.yml.
 */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
@@ -406,6 +407,9 @@ static const char *where(uintptr_t a) {                        /* an address as 
      helper-hooks         the engine's helpers for the licence that say who asks them: a distance from the engine's
                           start in hex, a name, on each line (the eight of this build unless the file says otherwise)
      no-helper-hooks      while it exists, they are left alone
+     device-id            sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's
+                          (Settings.Secure.getString), in place of the phone's own. A licence made under it belongs to
+                          no phone: it works wherever the build shows the same one. Never written down
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
 
@@ -420,6 +424,7 @@ enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
+    F_DEVID,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -427,7 +432,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
-    "helper-hooks-failed",
+    "helper-hooks-failed", "device-id",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -548,10 +553,50 @@ static void held_place(const char *text, struct held_list *list) {
     list->off[k] = off;
 }
 
+/* The device id as the engine is to see it: sixteen hexadecimal characters in the file "device-id", in place of the
+   phone's own when Java is asked for it (Settings.Secure.getString). Nothing else of the file is taken, and the id is
+   never written down. A licence made under a fixed id belongs to no phone: it works wherever the build shows the same
+   one. */
+static char g_devid[17];
+static int g_devid_said;
+
+static void devid_read(void) {
+    static int was;                                               /* 0: the phone's own id; 1: a fixed one; 2: a file that is no id */
+    int now = 0;
+    g_devid[0] = 0;
+    FILE *f = fopen(TP(F_DEVID), "r");
+    if (f) {
+        char line[64];
+        if (fgets(line, sizeof line, f)) {
+            int n = 0;
+            while (n < 16 && isxdigit((unsigned char)line[n]))
+                n++;
+            if (n == 16 && (line[n] == 0 || line[n] == '\n' || line[n] == '\r' || line[n] == ' ')) {
+                memcpy(g_devid, line, 16);
+                g_devid[16] = 0;
+                now = 1;
+            } else
+                now = 2;
+        }
+        fclose(f);
+    }
+    if (now == was)
+        return;
+    was = now;
+    if (now == 1) {
+        g_devid_said = 0;
+        say("the device id: from now on Java's answer to the engine is a fixed one, from the file %s (never written down)", TP(F_DEVID));
+    } else if (now == 2)
+        say("the device id: the file %s does not hold sixteen hexadecimal characters, as Android's id does: it is not used", TP(F_DEVID));
+    else if (g_devid_said)
+        say("the device id: the file %s is gone: Java answers with the phone's own again", TP(F_DEVID));
+}
+
 /* Reads the files of the trace and sets what the engine is given from them. Says what changed. */
 static void tune_refresh(void) {
     static int first = 1;
     pthread_mutex_lock(&g_tune);
+    devid_read();
     double hours = number_in(TP(F_HOLD), HOLD_HOURS);
     long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
     if (hours > 0 && seen > 0)
@@ -1556,42 +1601,80 @@ static void jni_text_of(struct jni_named *table, int n, void *id, char *out, siz
 
 static JNIEnv *jni_fake_of(JNIEnv *real);                         /* below */
 
-/* the calls, written down: which method (by the name its id was given), and what came back */
-static void jni_called(JNIEnv *env, jmethodID m, const char *kind, const char *what) {
+/* Where the code that asked Java stands: in the engine as E+0x..., else the library's name and the distance from its
+   start (the game's own library asks Java through these tables too, when the engine hands it their pointer) */
+static const char *jni_from(uintptr_t a) {
+    static char buf[4][112];
+    static int k;
+    char *b = buf[k++ & 3];
+    if (in_engine(a)) {
+        snprintf(b, 112, "E+0x%llx", (unsigned long long)(a - g_base));
+        return b;
+    }
+#if defined(__ANDROID__)
+    Dl_Info di;                                                  /* Android's name for it; a desktop's is Dl_info */
+#else
+    Dl_info di;
+#endif
+    if (dladdr((void *)a, &di) && di.dli_fname) {
+        const char *nm = strrchr(di.dli_fname, '/');
+        nm = nm ? nm + 1 : di.dli_fname;
+        snprintf(b, 112, "%s+0x%llx", nm, (unsigned long long)(a - (uintptr_t)di.dli_fbase));
+    } else
+        snprintf(b, 112, "0x%llx", (unsigned long long)a);
+    return b;
+}
+
+/* Java's answer to the device id question is the fixed one, when there is one */
+static jmethodID g_devid_method;                                  /* the id Java gave for Settings.Secure.getString */
+
+static jobject jni_fixed_id(JNIEnv *env, jmethodID m, jobject r) {
+    if (!g_devid[0] || !r || m != g_devid_method)
+        return r;
+    jobject f = TBL(env)->NewStringUTF(REAL(env), g_devid);
+    if (!f)
+        return r;
+    if (!g_devid_said++)
+        say("jni: the engine asked Java for the device id, and is given the fixed one (sixteen characters, never written down)");
+    return f;
+}
+
+/* the calls, written down: which method (by the name its id was given), what came back, and from where it was asked */
+static void jni_called(JNIEnv *env, jmethodID m, const char *kind, const char *what, uintptr_t from) {
     char text[200];
     jni_text_of(g_jni_ids, g_jni_ids_n, m, text, sizeof text);
     if (key_trace((long)m))
-        say("jni: call %s (%s) -> %s", text, kind, what);
+        say("jni: call %s (%s) -> %s, from %s", text, kind, what, jni_from(from));
 }
 
-static void jni_called_v(JNIEnv *env, jmethodID m, const char *kind) {
-    jni_called(env, m, kind, "nothing");
+static void jni_called_v(JNIEnv *env, jmethodID m, const char *kind, uintptr_t from) {
+    jni_called(env, m, kind, "nothing", from);
 }
 
-static void jni_called_L(JNIEnv *env, jmethodID m, const char *kind, long long v) {
+static void jni_called_L(JNIEnv *env, jmethodID m, const char *kind, long long v, uintptr_t from) {
     char what[48];
     snprintf(what, sizeof what, "a number of %lld", v);
-    jni_called(env, m, kind, what);
+    jni_called(env, m, kind, what, from);
 }
 
-static void jni_called_D(JNIEnv *env, jmethodID m, const char *kind, double v) {
+static void jni_called_D(JNIEnv *env, jmethodID m, const char *kind, double v, uintptr_t from) {
     char what[48];
     snprintf(what, sizeof what, "a number of %.6g", v);
-    jni_called(env, m, kind, what);
+    jni_called(env, m, kind, what, from);
 }
 
-static void jni_called_O(JNIEnv *env, jmethodID m, const char *kind, jobject r) {
+static void jni_called_O(JNIEnv *env, jmethodID m, const char *kind, jobject r, uintptr_t from) {
     char what[64];
     if (r && g_jni_string_class && !TBL(env)->ExceptionCheck(REAL(env)) && TBL(env)->IsInstanceOf(REAL(env), r, g_jni_string_class))
         snprintf(what, sizeof what, "a string of %d character(s)", (int)TBL(env)->GetStringUTFLength(REAL(env), (jstring)r));
     else
         snprintf(what, sizeof what, r ? "an object" : "nothing");
-    jni_called(env, m, kind, what);
+    jni_called(env, m, kind, what, from);
 }
 
 /* a string the engine makes for Java, or reads from Java: its length (and where it is an address on the web, that
    address up to its question mark) */
-static void jni_string(JNIEnv *env, const char *s, const char *what) {
+static void jni_string(JNIEnv *env, const char *s, const char *what, uintptr_t from) {
     char text[140];
     if (!s)
         snprintf(text, sizeof text, "nothing");
@@ -1606,7 +1689,7 @@ static void jni_string(JNIEnv *env, const char *s, const char *what) {
     else
         snprintf(text, sizeof text, "a string of %d character(s)", (int)strlen(s));
     if (key_trace((long)what))
-        say("jni: %s: %s", what, text);
+        say("jni: %s: %s, from %s", what, text, jni_from(from));
 }
 
 static jclass wr_FindClass(JNIEnv *env, const char *name) {
@@ -1614,7 +1697,7 @@ static jclass wr_FindClass(JNIEnv *env, const char *name) {
     if (r)
         jni_remember(g_jni_classes, &g_jni_classes_n, 64, r, name ? name : "?");
     if (key_trace(name ? name_key(name) : 1))
-        say("jni: the class \"%s\"%s", name ? text_at(name) : "?", r ? "" : " (not found: a Java error is pending)");
+        say("jni: the class \"%s\"%s, from %s", name ? text_at(name) : "?", r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
 }
 
@@ -1626,7 +1709,7 @@ static jmethodID wr_GetMethodID(JNIEnv *env, jclass c, const char *name, const c
     if (r)
         jni_remember(g_jni_ids, &g_jni_ids_n, JNI_MAX_IDS, r, text);
     if (key_trace(name ? name_key(text) : 1))
-        say("jni: the method %s%s", text, r ? "" : " (not found: a Java error is pending)");
+        say("jni: the method %s%s, from %s", text, r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
 }
 
@@ -1635,10 +1718,13 @@ static jmethodID wr_GetStaticMethodID(JNIEnv *env, jclass c, const char *name, c
     char cls[96], text[200];
     jni_text_of(g_jni_classes, g_jni_classes_n, c, cls, sizeof cls);
     snprintf(text, sizeof text, "%s.%s %s (static)", cls, name ? name : "?", sig ? sig : "");
-    if (r)
+    if (r) {
         jni_remember(g_jni_ids, &g_jni_ids_n, JNI_MAX_IDS, r, text);
+        if (name && strcmp(name, "getString") == 0 && strncmp(cls, "android/provider/Settings$Secure", 32) == 0)
+            g_devid_method = r;                                   /* the device id question */
+    }
     if (key_trace(name ? name_key(text) : 1))
-        say("jni: the method %s%s", text, r ? "" : " (not found: a Java error is pending)");
+        say("jni: the method %s%s, from %s", text, r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
 }
 
@@ -1647,7 +1733,7 @@ static jfieldID wr_GetFieldID(JNIEnv *env, jclass c, const char *name, const cha
     char cls[96];
     jni_text_of(g_jni_classes, g_jni_classes_n, c, cls, sizeof cls);
     if (key_trace(name ? name_key(name) : 1))
-        say("jni: the field %s.%s %s%s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)");
+        say("jni: the field %s.%s %s%s, from %s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
 }
 
@@ -1656,19 +1742,19 @@ static jfieldID wr_GetStaticFieldID(JNIEnv *env, jclass c, const char *name, con
     char cls[96];
     jni_text_of(g_jni_classes, g_jni_classes_n, c, cls, sizeof cls);
     if (key_trace(name ? name_key(name) : 1))
-        say("jni: the field %s.%s %s (static)%s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)");
+        say("jni: the field %s.%s %s (static)%s, from %s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
 }
 
 static jstring wr_NewStringUTF(JNIEnv *env, const char *s) {
     jstring r = TBL(env)->NewStringUTF(REAL(env), s);
-    jni_string(env, s, "the engine makes a string for Java");
+    jni_string(env, s, "the engine makes a string for Java", (uintptr_t)__builtin_return_address(0));
     return r;
 }
 
 static const char *wr_GetStringUTFChars(JNIEnv *env, jstring s, jboolean *copy) {
     const char *r = TBL(env)->GetStringUTFChars(REAL(env), s, copy);
-    jni_string(env, r, "the engine reads a string from Java");
+    jni_string(env, r, "the engine reads a string from Java", (uintptr_t)__builtin_return_address(0));
     return r;
 }
 
@@ -1827,125 +1913,125 @@ static jint wr_vm_AttachCurrentThreadAsDaemon(JavaVM *vm, JNIEnv **penv, void *a
 
 /* The wrappers of the calls: the three forms of each, for the ten types. They do what the engine asked for with the
    thread's real table, and write the call down (jni_called_*). */
-static jobject wr_CallObjectMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jobject r = TBL(env)->CallObjectMethodV(REAL(env), o, m, ap); jni_called_O(env, m, "CallObjectMethod", r); return r; }
-static jobject wr_CallObjectMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jobject r = TBL(env)->CallObjectMethodA(REAL(env), o, m, a); jni_called_O(env, m, "CallObjectMethod", r); return r; }
-static jobject wr_CallObjectMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = TBL(env)->CallObjectMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_O(env, m, "CallObjectMethod", r); return r; }
+static jobject wr_CallObjectMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jobject r = TBL(env)->CallObjectMethodV(REAL(env), o, m, ap); jni_called_O(env, m, "CallObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallObjectMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jobject r = TBL(env)->CallObjectMethodA(REAL(env), o, m, a); jni_called_O(env, m, "CallObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallObjectMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = TBL(env)->CallObjectMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_O(env, m, "CallObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jboolean wr_CallBooleanMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallBooleanMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallBooleanMethod", r); return r; }
-static jboolean wr_CallBooleanMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallBooleanMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallBooleanMethod", r); return r; }
-static jboolean wr_CallBooleanMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallBooleanMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallBooleanMethod", r); return r; }
+static jboolean wr_CallBooleanMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallBooleanMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallBooleanMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallBooleanMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallBooleanMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallBooleanMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jbyte wr_CallByteMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallByteMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallByteMethod", r); return r; }
-static jbyte wr_CallByteMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallByteMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallByteMethod", r); return r; }
-static jbyte wr_CallByteMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallByteMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallByteMethod", r); return r; }
+static jbyte wr_CallByteMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallByteMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallByteMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallByteMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallByteMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallByteMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jchar wr_CallCharMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jchar r = TBL(env)->CallCharMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallCharMethod", r); return r; }
-static jchar wr_CallCharMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallCharMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallCharMethod", r); return r; }
-static jchar wr_CallCharMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallCharMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallCharMethod", r); return r; }
+static jchar wr_CallCharMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jchar r = TBL(env)->CallCharMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallCharMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallCharMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallCharMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallCharMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jshort wr_CallShortMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jshort r = TBL(env)->CallShortMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallShortMethod", r); return r; }
-static jshort wr_CallShortMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallShortMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallShortMethod", r); return r; }
-static jshort wr_CallShortMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallShortMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallShortMethod", r); return r; }
+static jshort wr_CallShortMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jshort r = TBL(env)->CallShortMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallShortMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallShortMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallShortMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallShortMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jint wr_CallIntMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jint r = TBL(env)->CallIntMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallIntMethod", r); return r; }
-static jint wr_CallIntMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallIntMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallIntMethod", r); return r; }
-static jint wr_CallIntMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallIntMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallIntMethod", r); return r; }
+static jint wr_CallIntMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jint r = TBL(env)->CallIntMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallIntMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallIntMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallIntMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallIntMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jlong wr_CallLongMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jlong r = TBL(env)->CallLongMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallLongMethod", r); return r; }
-static jlong wr_CallLongMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallLongMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallLongMethod", r); return r; }
-static jlong wr_CallLongMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallLongMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallLongMethod", r); return r; }
+static jlong wr_CallLongMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jlong r = TBL(env)->CallLongMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallLongMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallLongMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallLongMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallLongMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jfloat wr_CallFloatMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallFloatMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallFloatMethod", r); return r; }
-static jfloat wr_CallFloatMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallFloatMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallFloatMethod", r); return r; }
-static jfloat wr_CallFloatMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallFloatMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallFloatMethod", r); return r; }
+static jfloat wr_CallFloatMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallFloatMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallFloatMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallFloatMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallFloatMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallFloatMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jdouble wr_CallDoubleMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallDoubleMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallDoubleMethod", r); return r; }
-static jdouble wr_CallDoubleMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallDoubleMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallDoubleMethod", r); return r; }
-static jdouble wr_CallDoubleMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallDoubleMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallDoubleMethod", r); return r; }
+static jdouble wr_CallDoubleMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallDoubleMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallDoubleMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallDoubleMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallDoubleMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallDoubleMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static void wr_CallVoidMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { TBL(env)->CallVoidMethodV(REAL(env), o, m, ap); jni_called_v(env, m, "CallVoidMethod"); }
-static void wr_CallVoidMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { TBL(env)->CallVoidMethodA(REAL(env), o, m, a); jni_called_v(env, m, "CallVoidMethod"); }
-static void wr_CallVoidMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallVoidMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_v(env, m, "CallVoidMethod"); }
+static void wr_CallVoidMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) { TBL(env)->CallVoidMethodV(REAL(env), o, m, ap); jni_called_v(env, m, "CallVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallVoidMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { TBL(env)->CallVoidMethodA(REAL(env), o, m, a); jni_called_v(env, m, "CallVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallVoidMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallVoidMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_v(env, m, "CallVoidMethod", (uintptr_t)__builtin_return_address(0)); }
 
-static jobject wr_CallStaticObjectMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jobject r = TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap); jni_called_O(env, m, "CallStaticObjectMethod", r); return r; }
-static jobject wr_CallStaticObjectMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jobject r = TBL(env)->CallStaticObjectMethodA(REAL(env), o, m, a); jni_called_O(env, m, "CallStaticObjectMethod", r); return r; }
-static jobject wr_CallStaticObjectMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_O(env, m, "CallStaticObjectMethod", r); return r; }
+static jobject wr_CallStaticObjectMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jobject r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallStaticObjectMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jobject r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodA(REAL(env), o, m, a)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallStaticObjectMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); va_end(ap); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jboolean wr_CallStaticBooleanMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallStaticBooleanMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticBooleanMethod", r); return r; }
-static jboolean wr_CallStaticBooleanMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallStaticBooleanMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticBooleanMethod", r); return r; }
-static jboolean wr_CallStaticBooleanMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallStaticBooleanMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticBooleanMethod", r); return r; }
+static jboolean wr_CallStaticBooleanMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallStaticBooleanMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallStaticBooleanMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallStaticBooleanMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallStaticBooleanMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallStaticBooleanMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jbyte wr_CallStaticByteMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallStaticByteMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticByteMethod", r); return r; }
-static jbyte wr_CallStaticByteMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallStaticByteMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticByteMethod", r); return r; }
-static jbyte wr_CallStaticByteMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallStaticByteMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticByteMethod", r); return r; }
+static jbyte wr_CallStaticByteMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallStaticByteMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallStaticByteMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallStaticByteMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallStaticByteMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallStaticByteMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jchar wr_CallStaticCharMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jchar r = TBL(env)->CallStaticCharMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticCharMethod", r); return r; }
-static jchar wr_CallStaticCharMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallStaticCharMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticCharMethod", r); return r; }
-static jchar wr_CallStaticCharMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallStaticCharMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticCharMethod", r); return r; }
+static jchar wr_CallStaticCharMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jchar r = TBL(env)->CallStaticCharMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallStaticCharMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallStaticCharMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallStaticCharMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallStaticCharMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jshort wr_CallStaticShortMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jshort r = TBL(env)->CallStaticShortMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticShortMethod", r); return r; }
-static jshort wr_CallStaticShortMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallStaticShortMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticShortMethod", r); return r; }
-static jshort wr_CallStaticShortMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallStaticShortMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticShortMethod", r); return r; }
+static jshort wr_CallStaticShortMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jshort r = TBL(env)->CallStaticShortMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallStaticShortMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallStaticShortMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallStaticShortMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallStaticShortMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jint wr_CallStaticIntMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jint r = TBL(env)->CallStaticIntMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticIntMethod", r); return r; }
-static jint wr_CallStaticIntMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallStaticIntMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticIntMethod", r); return r; }
-static jint wr_CallStaticIntMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallStaticIntMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticIntMethod", r); return r; }
+static jint wr_CallStaticIntMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jint r = TBL(env)->CallStaticIntMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallStaticIntMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallStaticIntMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallStaticIntMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallStaticIntMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jlong wr_CallStaticLongMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jlong r = TBL(env)->CallStaticLongMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticLongMethod", r); return r; }
-static jlong wr_CallStaticLongMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallStaticLongMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticLongMethod", r); return r; }
-static jlong wr_CallStaticLongMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallStaticLongMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticLongMethod", r); return r; }
+static jlong wr_CallStaticLongMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jlong r = TBL(env)->CallStaticLongMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallStaticLongMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallStaticLongMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallStaticLongMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallStaticLongMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_L(env, m, "CallStaticLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jfloat wr_CallStaticFloatMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallStaticFloatMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallStaticFloatMethod", r); return r; }
-static jfloat wr_CallStaticFloatMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallStaticFloatMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallStaticFloatMethod", r); return r; }
-static jfloat wr_CallStaticFloatMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallStaticFloatMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallStaticFloatMethod", r); return r; }
+static jfloat wr_CallStaticFloatMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallStaticFloatMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallStaticFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallStaticFloatMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallStaticFloatMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallStaticFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallStaticFloatMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallStaticFloatMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallStaticFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jdouble wr_CallStaticDoubleMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallStaticDoubleMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallStaticDoubleMethod", r); return r; }
-static jdouble wr_CallStaticDoubleMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallStaticDoubleMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallStaticDoubleMethod", r); return r; }
-static jdouble wr_CallStaticDoubleMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallStaticDoubleMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallStaticDoubleMethod", r); return r; }
+static jdouble wr_CallStaticDoubleMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallStaticDoubleMethodV(REAL(env), o, m, ap); jni_called_D(env, m, "CallStaticDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallStaticDoubleMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallStaticDoubleMethodA(REAL(env), o, m, a); jni_called_D(env, m, "CallStaticDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallStaticDoubleMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallStaticDoubleMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_D(env, m, "CallStaticDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static void wr_CallStaticVoidMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { TBL(env)->CallStaticVoidMethodV(REAL(env), o, m, ap); jni_called_v(env, m, "CallStaticVoidMethod"); }
-static void wr_CallStaticVoidMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { TBL(env)->CallStaticVoidMethodA(REAL(env), o, m, a); jni_called_v(env, m, "CallStaticVoidMethod"); }
-static void wr_CallStaticVoidMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallStaticVoidMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_v(env, m, "CallStaticVoidMethod"); }
+static void wr_CallStaticVoidMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { TBL(env)->CallStaticVoidMethodV(REAL(env), o, m, ap); jni_called_v(env, m, "CallStaticVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallStaticVoidMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { TBL(env)->CallStaticVoidMethodA(REAL(env), o, m, a); jni_called_v(env, m, "CallStaticVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallStaticVoidMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallStaticVoidMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_v(env, m, "CallStaticVoidMethod", (uintptr_t)__builtin_return_address(0)); }
 
-static jobject wr_CallNonvirtualObjectMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jobject r = TBL(env)->CallNonvirtualObjectMethodV(REAL(env), o, c, m, ap); jni_called_O(env, m, "CallNonvirtualObjectMethod", r); return r; }
-static jobject wr_CallNonvirtualObjectMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jobject r = TBL(env)->CallNonvirtualObjectMethodA(REAL(env), o, c, m, a); jni_called_O(env, m, "CallNonvirtualObjectMethod", r); return r; }
-static jobject wr_CallNonvirtualObjectMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = TBL(env)->CallNonvirtualObjectMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_O(env, m, "CallNonvirtualObjectMethod", r); return r; }
+static jobject wr_CallNonvirtualObjectMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jobject r = TBL(env)->CallNonvirtualObjectMethodV(REAL(env), o, c, m, ap); jni_called_O(env, m, "CallNonvirtualObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallNonvirtualObjectMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jobject r = TBL(env)->CallNonvirtualObjectMethodA(REAL(env), o, c, m, a); jni_called_O(env, m, "CallNonvirtualObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallNonvirtualObjectMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = TBL(env)->CallNonvirtualObjectMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_O(env, m, "CallNonvirtualObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jboolean wr_CallNonvirtualBooleanMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallNonvirtualBooleanMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r); return r; }
-static jboolean wr_CallNonvirtualBooleanMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallNonvirtualBooleanMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r); return r; }
-static jboolean wr_CallNonvirtualBooleanMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallNonvirtualBooleanMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r); return r; }
+static jboolean wr_CallNonvirtualBooleanMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallNonvirtualBooleanMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallNonvirtualBooleanMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallNonvirtualBooleanMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jboolean wr_CallNonvirtualBooleanMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jboolean r; va_start(ap, m); r = TBL(env)->CallNonvirtualBooleanMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jbyte wr_CallNonvirtualByteMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallNonvirtualByteMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualByteMethod", r); return r; }
-static jbyte wr_CallNonvirtualByteMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallNonvirtualByteMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualByteMethod", r); return r; }
-static jbyte wr_CallNonvirtualByteMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallNonvirtualByteMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualByteMethod", r); return r; }
+static jbyte wr_CallNonvirtualByteMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jbyte r = TBL(env)->CallNonvirtualByteMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallNonvirtualByteMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jbyte r = TBL(env)->CallNonvirtualByteMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jbyte wr_CallNonvirtualByteMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jbyte r; va_start(ap, m); r = TBL(env)->CallNonvirtualByteMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualByteMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jchar wr_CallNonvirtualCharMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jchar r = TBL(env)->CallNonvirtualCharMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualCharMethod", r); return r; }
-static jchar wr_CallNonvirtualCharMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallNonvirtualCharMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualCharMethod", r); return r; }
-static jchar wr_CallNonvirtualCharMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallNonvirtualCharMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualCharMethod", r); return r; }
+static jchar wr_CallNonvirtualCharMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jchar r = TBL(env)->CallNonvirtualCharMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallNonvirtualCharMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jchar r = TBL(env)->CallNonvirtualCharMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jchar wr_CallNonvirtualCharMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jchar r; va_start(ap, m); r = TBL(env)->CallNonvirtualCharMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualCharMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jshort wr_CallNonvirtualShortMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jshort r = TBL(env)->CallNonvirtualShortMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualShortMethod", r); return r; }
-static jshort wr_CallNonvirtualShortMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallNonvirtualShortMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualShortMethod", r); return r; }
-static jshort wr_CallNonvirtualShortMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallNonvirtualShortMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualShortMethod", r); return r; }
+static jshort wr_CallNonvirtualShortMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jshort r = TBL(env)->CallNonvirtualShortMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallNonvirtualShortMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jshort r = TBL(env)->CallNonvirtualShortMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jshort wr_CallNonvirtualShortMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jshort r; va_start(ap, m); r = TBL(env)->CallNonvirtualShortMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualShortMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jint wr_CallNonvirtualIntMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jint r = TBL(env)->CallNonvirtualIntMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualIntMethod", r); return r; }
-static jint wr_CallNonvirtualIntMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallNonvirtualIntMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualIntMethod", r); return r; }
-static jint wr_CallNonvirtualIntMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallNonvirtualIntMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualIntMethod", r); return r; }
+static jint wr_CallNonvirtualIntMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jint r = TBL(env)->CallNonvirtualIntMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallNonvirtualIntMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jint r = TBL(env)->CallNonvirtualIntMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jint wr_CallNonvirtualIntMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jint r; va_start(ap, m); r = TBL(env)->CallNonvirtualIntMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualIntMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jlong wr_CallNonvirtualLongMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jlong r = TBL(env)->CallNonvirtualLongMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualLongMethod", r); return r; }
-static jlong wr_CallNonvirtualLongMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallNonvirtualLongMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualLongMethod", r); return r; }
-static jlong wr_CallNonvirtualLongMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallNonvirtualLongMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualLongMethod", r); return r; }
+static jlong wr_CallNonvirtualLongMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jlong r = TBL(env)->CallNonvirtualLongMethodV(REAL(env), o, c, m, ap); jni_called_L(env, m, "CallNonvirtualLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallNonvirtualLongMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jlong r = TBL(env)->CallNonvirtualLongMethodA(REAL(env), o, c, m, a); jni_called_L(env, m, "CallNonvirtualLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jlong wr_CallNonvirtualLongMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jlong r; va_start(ap, m); r = TBL(env)->CallNonvirtualLongMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_L(env, m, "CallNonvirtualLongMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jfloat wr_CallNonvirtualFloatMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallNonvirtualFloatMethodV(REAL(env), o, c, m, ap); jni_called_D(env, m, "CallNonvirtualFloatMethod", r); return r; }
-static jfloat wr_CallNonvirtualFloatMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallNonvirtualFloatMethodA(REAL(env), o, c, m, a); jni_called_D(env, m, "CallNonvirtualFloatMethod", r); return r; }
-static jfloat wr_CallNonvirtualFloatMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallNonvirtualFloatMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_D(env, m, "CallNonvirtualFloatMethod", r); return r; }
+static jfloat wr_CallNonvirtualFloatMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jfloat r = TBL(env)->CallNonvirtualFloatMethodV(REAL(env), o, c, m, ap); jni_called_D(env, m, "CallNonvirtualFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallNonvirtualFloatMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jfloat r = TBL(env)->CallNonvirtualFloatMethodA(REAL(env), o, c, m, a); jni_called_D(env, m, "CallNonvirtualFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jfloat wr_CallNonvirtualFloatMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jfloat r; va_start(ap, m); r = TBL(env)->CallNonvirtualFloatMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_D(env, m, "CallNonvirtualFloatMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static jdouble wr_CallNonvirtualDoubleMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallNonvirtualDoubleMethodV(REAL(env), o, c, m, ap); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r); return r; }
-static jdouble wr_CallNonvirtualDoubleMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallNonvirtualDoubleMethodA(REAL(env), o, c, m, a); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r); return r; }
-static jdouble wr_CallNonvirtualDoubleMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallNonvirtualDoubleMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r); return r; }
+static jdouble wr_CallNonvirtualDoubleMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { jdouble r = TBL(env)->CallNonvirtualDoubleMethodV(REAL(env), o, c, m, ap); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallNonvirtualDoubleMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { jdouble r = TBL(env)->CallNonvirtualDoubleMethodA(REAL(env), o, c, m, a); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jdouble wr_CallNonvirtualDoubleMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; jdouble r; va_start(ap, m); r = TBL(env)->CallNonvirtualDoubleMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_D(env, m, "CallNonvirtualDoubleMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
-static void wr_CallNonvirtualVoidMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { TBL(env)->CallNonvirtualVoidMethodV(REAL(env), o, c, m, ap); jni_called_v(env, m, "CallNonvirtualVoidMethod"); }
-static void wr_CallNonvirtualVoidMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { TBL(env)->CallNonvirtualVoidMethodA(REAL(env), o, c, m, a); jni_called_v(env, m, "CallNonvirtualVoidMethod"); }
-static void wr_CallNonvirtualVoidMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallNonvirtualVoidMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_v(env, m, "CallNonvirtualVoidMethod"); }
+static void wr_CallNonvirtualVoidMethodV(JNIEnv *env, jobject o, jclass c, jmethodID m, va_list ap) { TBL(env)->CallNonvirtualVoidMethodV(REAL(env), o, c, m, ap); jni_called_v(env, m, "CallNonvirtualVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallNonvirtualVoidMethodA(JNIEnv *env, jobject o, jclass c, jmethodID m, const jvalue *a) { TBL(env)->CallNonvirtualVoidMethodA(REAL(env), o, c, m, a); jni_called_v(env, m, "CallNonvirtualVoidMethod", (uintptr_t)__builtin_return_address(0)); }
+static void wr_CallNonvirtualVoidMethod(JNIEnv *env, jobject o, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallNonvirtualVoidMethodV(REAL(env), o, c, m, ap); va_end(ap); jni_called_v(env, m, "CallNonvirtualVoidMethod", (uintptr_t)__builtin_return_address(0)); }
 
 
 static jint wr_vm_DetachCurrentThread(JavaVM *vm) {

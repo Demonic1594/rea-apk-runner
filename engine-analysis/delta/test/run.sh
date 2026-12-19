@@ -106,7 +106,7 @@ jlong fake_native_start(JNIEnv *env, jclass c, jint a, jstring s) {
     jlong t = JNI_TABLE(env)->CallStaticLongMethod(env, g_system, m_time);
     jobject id = JNI_TABLE(env)->CallStaticObjectMethod(env, g_secure, m_get, (jobject)0, (jstring) "android_id");
     const char *u = JNI_TABLE(env)->GetStringUTFChars(env, id, 0);
-    jlong r = t + (u ? (jlong)strlen(u) : 0) + a;
+    jlong r = t + (u ? (jlong)strlen(u) : 0) + a + (u ? (jlong)u[0] : 0);   /* the first character too: so that the test can tell one string of sixteen from another */
     JNI_TABLE(env)->ReleaseStringUTFChars(env, id, u);
     return r;
 }

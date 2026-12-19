@@ -565,7 +565,42 @@ int main(int argc, char **argv) {
         JNIEnv *env = (JNIEnv *)&g_env;                         /* Java's own table, as Java hands it to a native */
         jlong (*native)(JNIEnv *, jclass, jint, jstring) = (jlong (*)(JNIEnv *, jclass, jint, jstring))g_natives[0].fnPtr;
         jlong r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
-        check(r == g_java_ms + (jlong)strlen(g_android_id) + 5, "a native called by Java with Java's own table asks Java through the shim's, and gets Java's answers (the time, a string of 16 characters)");
+        check(r == g_java_ms + (jlong)strlen(g_android_id) + 5 + g_android_id[0], "a native called by Java with Java's own table asks Java through the shim's, and gets Java's answers (the time, a string of 16 characters)");
+        {
+            char dpath[4096];
+            snprintf(dpath, sizeof dpath, "%s/trace/device-id", dir);
+            snprintf(p, sizeof p, "%s/test-log.txt", dir);
+            int before = 0;                                       /* the lines there are now */
+            f = fopen(p, "r");
+            while (f && fgets(line, sizeof line, f))
+                before++;
+            if (f)
+                fclose(f);
+            put_text(dpath, "FEDCBA9876543210\n");                /* sixteen hexadecimal characters, as Android's id */
+            check(file_is(dpath, "FEDCBA9876543210\n"), "the file device-id is written for the test");
+            sleep(2);                                              /* the files are read again every second */
+            r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
+            check(r == g_java_ms + 16 + 5 + 'F', "with sixteen hexadecimal characters in device-id, the native is given that id in place of Java's answer (the same length: the first character tells)");
+            put_text(dpath, "not an id\n");
+            sleep(2);
+            r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
+            check(r == g_java_ms + 16 + 5 + g_android_id[0], "a file that is not sixteen hexadecimal characters is not used: Java's answer again");
+            remove(dpath);
+            sleep(2);
+            snprintf(p, sizeof p, "%s/test-log.txt", dir);
+            f = fopen(p, "r");
+            int fixed_said = 0, from_said = 0, lines = 0;
+            while (f && fgets(line, sizeof line, f)) {
+                if (lines++ < before)
+                    continue;
+                fixed_said |= strstr(line, "asked Java for the device id, and is given the fixed one") != NULL;
+                from_said |= strstr(line, "jni: call android/provider/Settings$Secure.getString") != NULL && strstr(line, ", from ") != NULL;
+            }
+            if (f)
+                fclose(f);
+            check(fixed_said, "the log says that the engine asked for the device id and was given the fixed one (and never what it is)");
+            check(from_said, "the lines about Java's interface say from where each call was asked");
+        }
         jstring (*native2)(JNIEnv *, jclass) = (jstring (*)(JNIEnv *, jclass))g_natives[1].fnPtr;
         jstring url = native2 ? native2(env, (jclass) "com/roblox/gloop/Loader") : NULL;
         check(url && strncmp((const char *)url, "https://", 8) == 0, "a native that makes a string for Java still gets what it made");

@@ -131,6 +131,7 @@ tried without a new build:
 | `no-tick` | while it exists, the game's `tick` is left alone |
 | `helper-hooks` | the engine's functions for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The eight of this build unless the file says otherwise |
 | `no-helper-hooks` | while it exists, they are left alone |
+| `device-id` | sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's (`Settings.Secure.getString`), in place of the phone's own. Never written down |
 | `helper-hooks-failed` | the same valve for the stubs at the engine's helpers: a start leaves them off while it is there |
 | `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
 | `jni-classes` | a part of a class's name on each line: the natives of those classes, and only those, are wrapped (`gloop`, the engine's loader class, unless the file says otherwise) |
@@ -168,8 +169,16 @@ unless `jni-watch` is there, a run that dies with it on is not followed by anoth
 and a number in `jni-watch` says from which start of the build on. On the phone it has stood two starts. There the
 engine asked Java for a setting of `Settings.Secure` by a name of 10 characters and read a string of 16 (the shape of
 the device's id, `android_id`), then for the package's name and version, its data directory, the external storage's
-directory and the screen's size: so the licence is most likely bound to the device's id, which Android gives
-differently to each signature, user and device — and a key will not carry to another phone.
+directory and the screen's size. Every `jni:` line says from where it was asked: `E+0x...` is the engine, a library's
+name is the game's own code (it asks Java through the shim's tables as well when the engine hands it their pointer).
+Which of it the licence is bound to is not known.
+
+**A licence that belongs to no phone (`device-id`).** Android gives a device id differently to each signature, user
+and device, and a licence made under one id does not work under another. With sixteen hexadecimal characters in
+`device-id`, Java's answer to the engine is that fixed id instead of the phone's own. A key entered then is bound to
+the fixed id: its two licence files work on every phone that runs the build with the same id, and the hold keeps
+them from running out. Nothing of a real device leaves the phone. The moment the licence files change, the copy is
+made again and the hold is counted from that moment (`licence/previous/` keeps the one before).
 
 **Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
 each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be
