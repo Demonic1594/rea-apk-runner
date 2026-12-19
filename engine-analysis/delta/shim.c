@@ -503,6 +503,14 @@ static const char *time_text(long long t) {
 #else
 #define TICK_SHIFT_DEFAULT 0.0
 #endif
+#ifdef BUNDLE_SEEN_AT
+#define SEEN_DEFAULT ((double)BUNDLE_SEEN_AT)                     /* the build brings the licence's moment: the hold counts from the first moment, before any file can be read */
+#else
+#define SEEN_DEFAULT 0.0
+#endif
+#if defined(BUNDLE_LICENCE_DOT_LEN) && defined(BUNDLE_LICENCE_KEY_LEN) && defined(BUNDLE_SEEN_AT)
+#define HAS_BUNDLE_LICENCE 1                                    /* the build brings a licence: it counts as seen from the first moment (the hold, the block) */
+#endif
 static const uintptr_t REAL_TIME_CALLERS[] = {0xeb72f4, 0xeb775c, 0xeb7f70, 0xde5398, 0x10e6cb0};
 
 static pthread_mutex_t g_tune = PTHREAD_MUTEX_INITIALIZER;        /* one reader of the files at a time; the engine's side reads the memory without it */
@@ -709,11 +717,14 @@ static void tune_refresh(void) {
     devid_read();
     profile_read();
     double hours = number_in(TP(F_HOLD), HOLD_HOURS);
-    long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
+    long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), SEEN_DEFAULT), hold = 0;
     double tick_shift = number_in(TP(F_TICKSHIFT), TICK_SHIFT_DEFAULT) * 3600.0, tick_was = g_tick_shift;
     if (hours > 0 && seen > 0)
         hold = seen + (long long)(hours * 3600.0);
     int licensed = access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0;
+#ifdef HAS_BUNDLE_LICENCE
+    licensed = 1;                                                 /* what the build brings is seen, before its copy can be made (the storage is not writable yet) */
+#endif
     int nb = g_block_cur ^ 1, nr = g_real_cur ^ 1, hr = g_held_cur ^ 1;
     g_held[hr].n = 0;
     {
@@ -1164,10 +1175,6 @@ static int keep_licence(void) {
             put, others ? " (the others' are kept in licence/not-ours)" : "");
     return put != 0;
 }
-
-#if defined(BUNDLE_LICENCE_DOT_LEN) && defined(BUNDLE_LICENCE_KEY_LEN) && defined(BUNDLE_SEEN_AT)
-#define HAS_BUNDLE_LICENCE 1
-#endif
 
 /* The licence the build brings. Its copy in the trace folder is made from the bundle when there is none, with the
    moment the licence was first seen (the hold is counted from it, as on the phone the licence was made on). Returns 1

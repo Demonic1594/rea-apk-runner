@@ -367,6 +367,21 @@ static int bundled(const char *dir) {
             fclose(f);
         check(brings && said_id && said_facts, "the log says what the build brings (the licence, the fixed id, the fixed facts), and nothing of the key");
         check(said_hold && said_tick, "the hold and the tick's shift are the build's when no file names them");
+        {
+            int first_hold = -1, brings_at = -1, n = 0;             /* the hold is counted from the first moment: before the copy is made, before any file can be read */
+            snprintf(p, sizeof p, "%s/test-log.txt", dir);
+            f = fopen(p, "r");
+            while (f && fgets(line, sizeof line, f)) {
+                if (first_hold < 0 && strstr(line, "the hold: the licence was first seen at"))
+                    first_hold = n;
+                if (brings_at < 0 && strstr(line, "the licence: the build brings one"))
+                    brings_at = n;
+                n++;
+            }
+            if (f)
+                fclose(f);
+            check(first_hold >= 0 && brings_at >= 0 && first_hold < brings_at, "on a phone where the app has just been installed, the hold is engaged before the licence's copy is made: the engine's clock never runs ahead of it, not even in the first start");
+        }
         check(said_back, "the log says that the licence was put back when the engine looked for it");
     }
     return 2;
@@ -882,7 +897,7 @@ int main(int argc, char **argv) {
         }
         put_text(a, "\n");
         put_text(b, "\n");
-        sleep(4);
+        sleep(6);                                              /* a file is looked at once it is three seconds old: the keeper has looked by now */
         check(access(ca, R_OK) != 0 && access(cb, R_OK) != 0, "with nothing kept, what is no licence's shape is not taken for one (no copy is made of it)");
         check(fake_unlink && fake_unlink(a) == 0 && access(a, R_OK) != 0, "with nothing kept, the engine's request to take a licence file away is carried out");
         /* the licence of the test again, for what follows */
