@@ -335,6 +335,14 @@ static int bundled(const char *dir) {
     }
     int (*fake_unlink)(const char *) = real ? (int (*)(const char *))dlsym(real, "fake_unlink") : NULL;
     int (*fake_stat_lic)(const char *) = real ? (int (*)(const char *))dlsym(real, "fake_stat_lic") : NULL;
+    {                                                           /* the valve must not switch the tables off when a fixed id is given */
+        char vpath[4096];
+        snprintf(vpath, sizeof vpath, "%s/trace/jni-watch-failed", dir);
+        put_text(vpath, "it was switched on in a run that did not stand a minute\n");   /* as after a start that was closed at once */
+        g_natives_n = 0;
+        onload(&g_vm, (void *)0x5678);
+        check(g_natives_n == 2 && g_natives[0].fnPtr != own && access(vpath, R_OK) != 0, "a start that follows one closed within a minute still gives the engine the shim's tables (a fixed id is given: no valve), and takes the valve's file away");
+    }
     check(fake_unlink && fake_stat_lic, "the fake engine can look for its licence, and take a file away");
     check(fake_unlink && fake_unlink(a) == 0 && access(a, R_OK) == 0, "the licence the build brings is kept: the engine's request to take it away is not carried out");
     remove(a);

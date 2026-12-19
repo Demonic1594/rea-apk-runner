@@ -409,7 +409,8 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           hold a number: the start of this build from which that begins (1 for an empty file)
      jni-starts           the shim's count of the starts of this build (for the number in jni-watch)
      jni-watch-failed     made when the watching begins, taken away when the run has stood a minute: while it is there
-                          a start leaves the watching off (a run that died with it on is not followed by another)
+                          a start leaves the watching off (a run that died with it on is not followed by another). Not
+                          when a fixed id is given (device-id, or the build's): the tables answer for the id
      helper-hooks-failed  the same valve for the stubs at the engine's helpers
      helper-hooks         the engine's helpers for the licence that say who asks them: a distance from the engine's
                           start in hex, a name, on each line (the eight of this build unless the file says otherwise)
@@ -3818,7 +3819,11 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         }
         if (starts < from)
             say("jni: the watching of Java's interface begins with start number %.0f of this build (this is number %.0f)", from, starts);
-        else if (valve_open(F_JNI_FAILED, "jni: the watching of Java's interface"))
+        else if (g_devid[0]) {                                    /* a fixed id is given: the tables are what answer for it, so they are not left out */
+            if (remove(TP(F_JNI_FAILED)) == 0)
+                say("jni: the valve's file is taken away: the engine is given a fixed id, and without the tables it would be given the phone's own");
+            watching = jni_begin(vm);
+        } else if (valve_open(F_JNI_FAILED, "jni: the watching of Java's interface"))
             watching = jni_begin(vm);
     }
     say("shim %s: pid %d%s", SHIM_VERSION, (int)getpid(), g_dir[0] ? "" : ": no directory is writable yet (is the access to all files granted to the app?)");
