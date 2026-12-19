@@ -708,6 +708,13 @@ int main(int argc, char **argv) {
     remove(c);
     onload(&g_vm, (void *)0x5678);
     check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "and again once it is gone");
+    remove(a);
+    remove(b);
+    snprintf(c, sizeof c, "%s/licence", dir);
+    rmdir(c);                                                    /* a phone where the app has just been installed: Delta's folder is not there yet */
+    check(access(c, R_OK) != 0, "the folder of the licence is gone for the next start");
+    onload(&g_vm, (void *)0x5678);
+    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "the folder is made, and the licence files are put back before the engine starts");
     put_text(a, "another build's licence\n");
     put_text(b, "another build's key\n");
     onload(&g_vm, (void *)0x5678);

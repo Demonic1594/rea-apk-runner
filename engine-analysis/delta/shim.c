@@ -1019,6 +1019,13 @@ static int keep_licence(void) {
         return licence_follow();                                   /* no copy yet: what lies there is taken as ours */
     if (access(TP(F_NORESTORE), F_OK) == 0)
         return 0;
+    char ldir[PATH_MAX];                                          /* Delta's folder may not exist yet on a phone where the app has just been installed */
+    snprintf(ldir, sizeof ldir, "%s", g_lic[0]);
+    char *slash = strrchr(ldir, '/');
+    if (slash && slash > ldir) {
+        *slash = 0;
+        mkdirs(ldir);
+    }
     int put = 0, others = 1;
     for (int i = 0; i < 2; i++) {
         int there = access(g_lic[i], R_OK) == 0;

@@ -190,8 +190,10 @@ written down as numbers (`jni: the engine reads Build$VERSION.SDK_INT: ...`), wh
 taken for its profile.
 
 For another phone, then: the build, and a copy of the trace folder's `device-id`, `device-profile`, `hold-hours`
-and `licence/` (the copy and its moment) — put there after the access to all files is granted, and the app started
-once and closed.
+and `licence/` (the copy and its moment). On a phone where the app has just been installed: start it once, allow
+the access to all files it asks for, close it; put the files into `/storage/emulated/0/KawaiiDebug/delta-trace/`;
+start it again. The shim makes Delta's folder itself where it puts the licence back, so the order of the folders
+does not matter.
 
 **Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
 each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be
