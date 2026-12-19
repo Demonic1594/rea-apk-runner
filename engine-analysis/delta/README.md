@@ -29,6 +29,9 @@ note the call in `<build>-log.txt` and do what the engine asked for:
 - **files**: `open`, `fopen`, `stat`, `lstat`, `mkdir`, `unlink`, `remove`, `rename`, `readlink`: the path, the result,
   and where in the engine it was asked (`E+0x...`: the address of the call in the engine).
 - **the network**: `getaddrinfo`, `socket`, `connect`, `sendto`, `recvfrom`: whom, never what (the engine ciphers it).
+- **the key service, answered**: the engine's connections to the service's addresses are led to the shim's stand-in on
+  the loopback, which asks the real service once for each kind of request, keeps the answers and gives them again
+  (`stand-in:` lines; below).
 - **what the engine logs** (`__android_log_vprint`), the **properties** it asks of the system (names only: a property
   can name the phone), and **how it leaves**: `exit`, `_exit`, `abort`, and the syscalls `kill`, `tgkill`, `ptrace`, with
   the engine's return addresses up the chain of frame pointers.
@@ -78,16 +81,23 @@ runner and gone with it;
 `debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
 signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
 
-Input `keep_licence` (default `1`) says whether the shim keeps the licence and holds the clock (below).
+Input `keep_licence` (default `1`) says whether the shim keeps the licence and holds the clock (below). Input `bundle`
+may hold `standin-records` too (what the stand-in kept on another phone: see "The stand-in for the key service").
 
 `build.sh <ndk> <output .so> [tag]` builds the shim alone and refuses it unless it exports exactly `exports.txt`
-(`DELTA_KEEP_LICENCE=0` in its environment: without the licence).
+(`DELTA_KEEP_LICENCE=0` in its environment: without the licence). It needs `DELTA_CERTS_H`, the header `certs.py`
+makes of the build's stand-in (its root and the certificate it answers with: a private key, made in the work directory
+and kept nowhere), and builds BearSSL with `bearssl.sh` (the tarball of 0.6 from bearssl.org, refused unless its sha256
+is the one pinned there; MIT; hidden symbols, so that the shim exports nothing of it).
 To regenerate `forwarders.S` and `names.h` (a new Delta with other exports): put the names in `exports.txt`
 (`readelf --dyn-syms -W lib.so | awk 'NR>3 && $7 != "UND" && $8 != "" {sub(/@.*/, "", $8); print $8}' | sort -u`),
 then `gen_forwarders.py`.
 
 `test/run.sh` tries the shim on a desktop (arm64: the forwarders are arm64 code): built for the host with stand-ins for
-Android's headers, against a fake engine with the same exports.
+Android's headers, against a fake engine with the same exports, with the stand-in in it (the fake engine with a bundle
+of roots, a TLS hello of its own through the engine's table, an echo server behind `standin-addresses`, and Python's
+TLS trusting the root found in the engine's bundle). The stand-in's own test runs first (`test/standin_test.py` with
+`test/standin_server.c`: Python's TLS as the engine and as the real service; it needs the `cryptography` package).
 
 ## The licence that does not run out
 
@@ -141,6 +151,10 @@ tried without a new build:
 | `jni-watch-failed` | made when the watching begins and taken away once the run has stood a minute: while it is there a start leaves the watching off, so that a run that died with it on is not followed by another |
 | `tick-place` | the game's `tick` in another build of its library: the name, `+`, the function's distance from the library's start, the helper's, the pusher's, the first word, in hex |
 | `licence/` | the copy, `seen-at`, `previous/` (the licence before this one), `not-ours/` |
+| `standin-records` | what the stand-in keeps of the key service's answers: whole answers, never requests (a request may hold the key). It is the phone's and the build's alone. Deleted, the next request of that kind is asked of the real service again and kept anew |
+| `standin-off` | while it exists, the stand-in leads nothing: the engine talks to the key service itself |
+| `standin-ask` | while it exists, nothing is answered from the recordings: the real service is asked every time (answers are still kept) |
+| `standin-addresses` | addresses (`a.b.c.d`, `a.b.c.d/bits`, or IPv6; one on each line) whose connections of the engine's are led to the stand-in as well as Cloudflare's ranges and the refused names' addresses |
 
 A build with `keep_licence=0` keeps no licence, and for it there is no hold.
 
@@ -221,6 +235,44 @@ around that is left to it. The block by address exists, for when it is asked for
 names' addresses, looked up by the shim itself; and the engine's connections to public DNS resolvers) — and must
 not be the default, for the reason above.
 
+**The stand-in for the key service.** The engine needs its exchange with the service at every start, so it is given
+one: with a server of the shim's own. The engine's connections to the service's addresses are led to the stand-in, a
+small TLS server on the loopback (`standin.c`; BearSSL 0.6 compiled into the shim). The first request of each kind
+(method and path) is passed on to the real service — over TLS, verified with the engine's own roots — and the answer
+is kept whole; every later request of that kind is answered from the recording. The real service is asked once, and
+never again: whatever it would then say about a key's end is not heard, and the decision stays the engine's own, with
+its clock held.
+
+For the engine to trust the stand-in, one of the 113 roots in its own bundle of roots (curl's `cacert`, plain in the
+engine's memory from the moment it is loaded: `E+0x1208c33`, 189 KB) is made the stand-in's root before the engine's
+`JNI_OnLoad` runs. A root's place in the bundle is its name's line, a line of `=`, a line of fingerprint and its text;
+the place is rewritten with the same number of bytes — two comment lines, lines of `#`, and the stand-in's root where
+the old one was — so nothing moves and nothing else in the engine is touched. The root taken is one of no use to
+anything the engine may legitimately reach (the issuers behind Cloudflare, and Roblox's and Google's own, are never
+taken); the log says which. The bundle is looked at again after the engine's start and every two seconds.
+
+The stand-in reads the server's name out of the engine's hello (the first bytes of a TLS connection are in the clear)
+and answers only for the names its certificate is for: the key service's (`certs.py`: the four names the engine was
+seen asking for, and their domains). Any other led connection is passed on to where it was going, byte for byte, so
+nothing else the engine does is disturbed. Led are the engine's connections to port 443 of Cloudflare's ranges (behind
+which the service lies: its names answer with addresses of 104.21, 104.24 and 172.67), to the addresses of the names it
+was refused on port 443, and to those of the file `standin-addresses`. Not led: its connections to public DNS
+resolvers; the game's connections, which do not go through the engine's table.
+
+What is written down (`stand-in:` lines): every connection taken (the name it asked for, where it was going, whether
+the stand-in answered or passed it on), and every exchange — the method, the path without its query, the host, the
+number of headers and the length of the body; whether it was answered from the recording, passed on and kept, or the
+real service could not be asked; the status and the length of the answer. Never a query, a header's value, or a
+body. The recordings (`standin-records` in the trace folder) hold whole answers, not requests: they are the phone's
+and the build's alone. An answer is kept only while the licence is in place, and only a success. A build may bring
+recordings (`standin-records` in its bundle, `bundle.py`): a phone where it is installed fresh answers from them, and
+never asks.
+
+Not yet seen on a phone (built and tried on a desktop only, 19 Dec): whether the engine's request carries anything its
+answer is bound to — a number of the moment, a signature over it. If the engine refuses an answer given again, the
+log says so at the first replay (`answered from the recording`, and the sign-in dialog after it); then the answer's
+make is to be read from `standin-records` (offline, and without printing it), and the stand-in taught to give it.
+
 **The licence is kept.** The engine takes its licence files away through the library's `unlink` (seen at a failed
 check: `exists`, `remove_file`, `unlink`, for each file). While a copy is kept, a request of the engine to `unlink`,
 `remove` or `rename` one of the two files is answered as done and not carried out: the app's "remove key", and the
@@ -264,9 +316,11 @@ Each page found is a `map:` line in the log, and when there is none the line say
 borrowed page is put back as it was if it is not used.
 
 **A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
-been seen the key service is not reached, the engine's own calls to the kernel are relayed, the clock of the game's
+been seen the key service's names are refused at the library, and the engine's connections to the service are led to
+the stand-in, which keeps the answers and gives them again; the engine's own calls to the kernel are relayed, the clock of the game's
 script language is held, and the game's `tick` answers with the held time. So on another phone: install, give the access to all files, enter one key once; the
-copy of the licence is made when the key is accepted, and the hold is counted from that moment.
+copy of the licence is made when the key is accepted, and the hold is counted from that moment — and the stand-in has
+asked the service for that key's answer once and keeps it.
 
 ## On the phone
 

@@ -68,6 +68,7 @@ int __system_property_get(const char *name, char *value);       /* Android's; na
 #include <jni.h>
 #include "names.h"
 #include "jni_table.h"
+#include "standin.h"
 
 /* What the build brings: bundle.h, made by bundle.py from the build's sealed bundle and given to the compiler by
    build.sh (DELTA_BUNDLE_H). A build can bring a licence made under a fixed device id — so that it belongs to no
@@ -427,6 +428,15 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           reads of them is written down as numbers
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
+     standin-records      what the stand-in keeps of the key service's answers (whole answers, never requests: they may
+                          hold things of the key's; the file is the build's and the phone's alone). Deleted, the next
+                          request of a kind is asked of the real service again and kept anew
+     standin-off          while it exists, the stand-in leads nothing: the engine talks to the key service itself
+     standin-ask          while it exists, nothing is answered from the recordings: the real service is asked every
+                          time (answers are still kept)
+     standin-addresses    addresses (a.b.c.d, a.b.c.d/bits, or IPv6; one on each line) whose connections of the
+                          engine's are led to the stand-in as well as Cloudflare's ranges: for an address of the key
+                          service that lies elsewhere
 
    A file that is not there leaves the build its defaults: the key service is not reached once a licence was seen,
    the engine's own calls to the kernel are relayed, the clock of the engine is held, the game's tick answers with
@@ -444,6 +454,7 @@ enum {
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
     F_DEVID, F_PROFILE, F_TICKSHIFT, F_BLOCKADDR,
+    F_STANDIN_REC, F_STANDIN_OFF, F_STANDIN_ASK, F_STANDIN_ADDR,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -452,6 +463,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
     "helper-hooks-failed", "device-id", "device-profile", "tick-shift", "block-addresses",
+    "standin-records", "standin-off", "standin-ask", "standin-addresses",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -719,6 +731,9 @@ static void devid_read(void) {
         say("the device id: the file %s is gone: Java answers with the phone's own again", TP(F_DEVID));
 }
 
+static void named_refresh(void);                               /* below, with the stand-in: the addresses of the file standin-addresses */
+static void standin_refused(void);                             /* below: the engine refused the licence, and what the stand-in kept before is not kept */
+
 /* Reads the files of the trace and sets what the engine is given from them. Says what changed. */
 static void tune_refresh(void) {
     static int first = 1;
@@ -795,6 +810,7 @@ static void tune_refresh(void) {
     if (first)
         say("the places given the real time: %d, %s", n, from_file ? "named in the file real-time-callers" : "as named in the shim (this build of the engine)");
     first = 0;
+    named_refresh();                                             /* the addresses of the file standin-addresses, whose connections are led too */
 }
 
 static int real_time_caller(uintptr_t a) {
@@ -990,6 +1006,7 @@ static int licence_kept(const char *path) {
 
 static void licence_kept_said(const char *path, const char *how) {
     static int said;
+    standin_refused();                                          /* the engine takes its licence for refused: an answer kept just before is not one to answer with again */
     if (said++ < 4)
         say("the licence: the engine asked to %s %s: answered as done, and not carried out (the licence is kept)", how, path);
 }
@@ -1921,7 +1938,18 @@ static int hook_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         errno = ECONNREFUSED;
         return -1;
     }
-    int r = real_connect(fd, addr, len);
+    struct sockaddr_storage to;
+    socklen_t tolen = sizeof to;
+    int led = standin_leads(addr, len) && standin_lead(fd, addr, len, &to, &tolen);   /* to the key service's addresses: led to the stand-in */
+    int r = led ? real_connect(fd, (struct sockaddr *)&to, tolen) : real_connect(fd, addr, len);
+    if (led) {
+        if (r == 0 || errno == EINPROGRESS)
+            standin_led(fd);                                     /* the destination is kept for the stand-in, by the port this socket speaks from */
+        else
+            standin_unled(fd);
+        TRACE(40, "net: connect(%s) is led to the stand-in (%s)", text, r == 0 ? "the connection stands" : "it is being made");
+        return r;
+    }
     TRACE(60, "net: connect(%s) -> %d, from %s", text, r, where(CALLER));
     return r;
 }
@@ -1942,6 +1970,344 @@ static ssize_t hook_recvfrom(int fd, void *buf, size_t n, int flags, struct sock
     ssize_t r = real_recvfrom(fd, buf, n, flags, addr, len);
     TRACE(30, "net: recvfrom(%d) -> %d, from %s", fd, (int)r, where(CALLER));
     return r;
+}
+
+/* =====================================================================================================================
+   The stand-in for the key service (standin.c).
+   The engine asks its key service at every start, and with the service out of reach it refuses its licence at once
+   (19 Dec). So it is not cut off: it is answered. The connections the engine makes to that service are led to the
+   stand-in, a small server of the shim's on the loopback; the stand-in passes the first request of each kind on to
+   the real service and keeps the answer, and answers every later request of that kind from the recording. The real
+   service is asked once, and never again: whatever it would then say about a key's end is not heard.
+
+   For the engine to trust the stand-in, one of the roots in the engine's own bundle of roots (curl's, 113 of them,
+   plain in the engine's memory) is made the stand-in's root: the certificate the stand-in presents is signed by it.
+   The bundle lies in the engine from the moment it is loaded, so the exchange is made before the engine's JNI_OnLoad,
+   and looked at again after it and now and then while the engine runs.
+
+   Which connections are led: those of the engine's to port 443 of Cloudflare's ranges (behind which the service
+   lies: its names answer with addresses of 104.21, 104.24 and 172.67), to the addresses of the names the engine was
+   refused (looked up by the shim itself, as for the block by address), and to those of the file "standin-addresses".
+   The stand-in reads the server's name out of the engine's hello, and answers only for the names its certificate is
+   for (the key service's); any other led connection it passes on to where it was going, byte for byte, so nothing
+   else the engine does is disturbed. (The engine's connections to the public DNS resolvers it asks are not led.)
+   ===================================================================================================================== */
+
+static void standin_line(const char *text) {
+    say("%s", text);
+}
+
+/* An answer is kept only while the licence is in place: an answer about a key entered new, or one given while the
+   licence's files are gone, is not one to answer the engine with from then on. */
+static int standin_may_record(void) {
+    return g_licensed && licence_shaped();
+}
+
+/* ---- the addresses of the file "standin-addresses": networks, a.b.c.d, a.b.c.d/bits, or IPv6, one on each line */
+struct lead_named {
+    struct in_addr v4[16];
+    int bits4[16];
+    struct in6_addr v6[16];
+    int n4, n6;
+};
+static struct lead_named g_named[2];
+static int g_named_cur;
+
+static void named_refresh(void) {
+    struct lead_named set;
+    memset(&set, 0, sizeof set);
+    FILE *f = fopen(TP(F_STANDIN_ADDR), "r");
+    char line[128];
+    while (f && fgets(line, sizeof line, f) && set.n4 + set.n6 < 32) {
+        char *t = line, *slash;
+        while (*t == ' ' || *t == '\t')
+            t++;
+        size_t n = strlen(t);
+        while (n && (t[n - 1] == '\n' || t[n - 1] == '\r' || t[n - 1] == ' ' || t[n - 1] == '\t'))
+            t[--n] = 0;
+        if (!*t || *t == '#')
+            continue;
+        struct in_addr a;
+        struct in6_addr a6;
+        slash = strchr(t, '/');
+        if (slash)
+            *slash = 0;
+        if (inet_pton(AF_INET, t, &a) == 1) {
+            int bits = slash ? atoi(slash + 1) : 32, seen = 0;
+            if (bits < 0)
+                bits = 0;
+            if (bits > 32)
+                bits = 32;
+            a.s_addr &= htonl(bits ? (uint32_t)(0xFFFFFFFFu << (32 - bits)) : 0);
+            for (int i = 0; i < set.n4 && !seen; i++)
+                seen = set.v4[i].s_addr == a.s_addr && set.bits4[i] == bits;
+            if (!seen && set.n4 < 16) {
+                set.v4[set.n4] = a;
+                set.bits4[set.n4] = bits;
+                set.n4++;
+            }
+        } else if (!slash && inet_pton(AF_INET6, t, &a6) == 1) {
+            int seen = 0;
+            for (int i = 0; i < set.n6 && !seen; i++)
+                seen = memcmp(&set.v6[i], &a6, sizeof a6) == 0;
+            if (!seen && set.n6 < 16)
+                set.v6[set.n6++] = a6;
+        }
+    }
+    if (f)
+        fclose(f);
+    g_named[g_named_cur ^ 1] = set;
+    __atomic_store_n(&g_named_cur, g_named_cur ^ 1, __ATOMIC_RELEASE);
+}
+
+/* The shim's own addresses, whose connections of the engine's are led to the stand-in too: those of the file
+   "standin-addresses", on any port; and those of the names the engine was refused (as route_refused refuses them) on
+   port 443, where the key service is. */
+static int standin_extra(const struct sockaddr *addr, socklen_t len) {
+    struct in_addr mapped;
+    const struct in_addr *v4 = NULL;
+    const struct in6_addr *v6 = NULL;
+    unsigned port = 0;
+    if (addr->sa_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)(const void *)addr;
+        port = ntohs(a->sin_port);
+        v4 = &a->sin_addr;
+    } else if (addr->sa_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)(const void *)addr;
+        port = ntohs(a->sin6_port);
+        if (IN6_IS_ADDR_V4MAPPED(&a->sin6_addr)) {
+            memcpy(&mapped, &a->sin6_addr.s6_addr[12], sizeof mapped);
+            v4 = &mapped;
+        } else
+            v6 = &a->sin6_addr;
+    } else
+        return 0;
+    int ac = __atomic_load_n(&g_addr_cur, __ATOMIC_ACQUIRE), nc = __atomic_load_n(&g_named_cur, __ATOMIC_ACQUIRE);
+    if (v4) {
+        for (int i = 0; i < g_named[nc].n4; i++) {
+            int bits = g_named[nc].bits4[i];
+            if ((v4->s_addr & htonl(bits ? (uint32_t)(0xFFFFFFFFu << (32 - bits)) : 0)) == g_named[nc].v4[i].s_addr)
+                return 1;
+        }
+        if (port != 443)
+            return 0;
+        for (int i = 0; i < g_addr[ac].n4; i++)
+            if (g_addr[ac].v4[i].s_addr == v4->s_addr)
+                return 1;
+    } else {
+        for (int i = 0; i < g_named[nc].n6; i++)
+            if (memcmp(&g_named[nc].v6[i], v6, sizeof *v6) == 0)
+                return 1;
+        if (port != 443)
+            return 0;
+        for (int i = 0; i < g_addr[ac].n6; i++)
+            if (memcmp(&g_addr[ac].v6[i], v6, sizeof *v6) == 0)
+                return 1;
+    }
+    return 0;
+}
+
+/* ---- the stand-in's root in the engine's bundle of roots
+   The bundle is curl's (the "## Bundle of CA Root Certificates" text of mk-ca-bundle): its roots one after another, each
+   with its name's line, a line of =, and a line of fingerprint before its text. The stand-in's root is written in the
+   place of one of them: the same number of bytes, so that nothing moves and nothing else in the engine is touched.
+   Which one: a root that is of no use to anything the engine may legitimately reach (the roots Cloudflare's
+   certificates hang from, and the other great issuers', are never taken), and that has the room. */
+static const char *g_bundle;                                   /* the bundle in the engine's memory: a text that ends with a 0 */
+static size_t g_bundle_len;
+static uintptr_t g_root_at;                                    /* where the stand-in's root lies in it */
+static char g_root_took[96];                                   /* whose place it took */
+
+static int ca_swap(int again) {
+    static int said;
+    if (!g_bundle) {
+        static const char head[] = "## Bundle of CA Root Certificates";
+        struct module m;
+        memset(&m, 0, sizeof m);
+        dl_iterate_phdr(find_module, &m);
+        if (!m.found)
+            return 0;
+        for (size_t i = 0; i < m.phnum && !g_bundle; i++) {
+            if (m.phdr[i].p_type != PT_LOAD || !(m.phdr[i].p_flags & PF_W))
+                continue;
+            const char *s = (const char *)(m.base + m.phdr[i].p_vaddr), *e = s + m.phdr[i].p_filesz;
+            const char *h = e - s > (long)sizeof head ? memmem(s, (size_t)(e - s), head, sizeof head - 1) : NULL;
+            const char *z = h ? memchr(h, 0, (size_t)(e - h)) : NULL;
+            if (h && z && (size_t)(z - h) >= 2048) {              /* the bundle is 189 KB; less than this is not one */
+                g_bundle = h;
+                g_bundle_len = (size_t)(z - h);
+            }
+        }
+        if (!g_bundle) {
+            if (!said)
+                say("the engine holds no bundle of roots that can be told: the stand-in's root takes the place of none, and the engine will not trust the stand-in");
+            said = 1;
+            return 0;
+        }
+        say("the engine's bundle of roots: %zu byte(s) at %s", g_bundle_len, where((uintptr_t)g_bundle));
+    }
+    const char *pem = standin_root_pem();
+    size_t plen = strlen(pem);
+    if (g_root_at && memcmp((const void *)g_root_at, pem, plen) == 0)
+        return 1;
+    if (g_root_at && again)
+        say("the engine's bundle of roots was made as it was: the stand-in's root takes its place again");
+    /* the roots of no use to anything the engine may legitimately reach, in the order they are preferred */
+    static const char *const PREF[] = {
+        "Hellenic", "TunTrust", "vTrus", "GLOBALTRUST", "NAVER", "CFCA", "Comsign", "TrustAsia", "LAWtrust", "DigitalTrust", "Chambers of Commerce", "ACCVRAIZ1",
+        "Microsec", "E-Tugra", "Hongkong Post", "SecureSign", "TWCA", "Teliasonera", "Certigna", "NetLock", "LuxTrust", "SwissSign", "OISTE", "XRamp", NULL,
+    };
+    /* never: the issuers behind Cloudflare and the other great ones, and the roots of Roblox's and Google's own */
+    static const char *const NEVER[] = {
+        "GlobalSign", "DigiCert", "Sectigo", "USERTrust", "Comodo", "ISRG", "Let's Encrypt", "Google", "GTS", "SSL.com", "Amazon", "Entrust", "GoDaddy", "Starfield",
+        "Microsoft", "IdenTrust", "QuoVadis", "Thawte", "GeoTrust", "VeriSign", "Symantec", "Equifax", "Network Solutions", "SecureTrust", "AffirmTrust", "Cybertrust",
+        "Secure Global", "Visa", "Apple", "Baltimore", "Telstra", "Trustwave", "Swisscom", "DST", "Buypass", "Actalis", "Certum", "D-TRUST", "Secom", "VRK", "Sonera",
+        "GTS Root", "WE1", "R10", "R11", "E5", "E6", "Roblox", NULL,
+    };
+    const char *b = g_bundle, *limit = b + g_bundle_len, *p = b;
+    const char *best = NULL;
+    char best_label[96] = "";
+    size_t best_room = 0;
+    int best_rank = 0;
+    for (;;) {
+        const char *begin = limit - p >= 40 ? memmem(p, (size_t)(limit - p), "-----BEGIN CERTIFICATE-----", 27) : NULL;
+        if (!begin)
+            break;
+        const char *end = limit - begin >= 25 ? memmem(begin, (size_t)(limit - begin), "-----END CERTIFICATE-----", 25) : NULL;
+        if (!end)
+            break;
+        const char *be = end + 25;                              /* after the root's text */
+        if (be < limit && *be == '\n')
+            be++;
+        /* where this root's place begins: the lines before its text are its name's, a line of =, and a line of
+           fingerprint (mk-ca-bundle's way); they are taken in, one by one, until a line of another kind comes: an empty
+           one, or one of the bundle's own head (## ...) */
+        const char *rs = begin;
+        for (int back = 0; back < 4; back++) {
+            const char *le = rs;                                /* the end of the line before */
+            if (le <= b || le[-1] != '\n')
+                break;
+            le--;
+            const char *ls = le;
+            while (ls > b && ls[-1] != '\n')
+                ls--;
+            int equal = 1, name = 1, kind;
+            for (const char *q = ls; q < le; q++) {
+                equal &= *q == '=';
+                name &= (unsigned char)*q >= 32 && (unsigned char)*q < 127 && *q != '#';
+            }
+            kind = le > ls && equal ? 1 : le > ls && *ls == '#' ? 2 : le > ls && name ? 3 : 0;
+            if (!kind || (kind == 2 && le - ls >= 2 && ls[1] == '#'))
+                break;
+            rs = ls;
+        }
+        size_t room = (size_t)(be - rs);
+        char label[96];
+        size_t ln = 0;
+        for (const char *q = rs; q < begin && ln < 90;) {      /* its name: the first line of its place that is neither = nor # */
+            const char *e = q;
+            while (e < begin && *e != '\n')
+                e++;
+            if (e > q && *q != '#' && *q != '=' && (size_t)(e - q) < 90) {
+                memcpy(label + ln, q, (size_t)(e - q));
+                ln += (size_t)(e - q);
+                break;
+            }
+            q = e + 1;
+        }
+        label[ln] = 0;
+        int plain = 1;                                          /* a place is taken only if what lies before the root's text is text of the bundle's own */
+        for (const char *q = rs; q < begin; q++)
+            if (!((unsigned char)*q >= 32 && (unsigned char)*q < 127) && *q != '\n')
+                plain = 0;
+        if (plain && room >= plen + 4) {
+            int rank = 1, i;
+            for (i = 0; NEVER[i]; i++)
+                if (strstr(label, NEVER[i]))
+                    rank = 0;
+            for (i = 0; PREF[i]; i++)
+                if (strstr(label, PREF[i]))
+                    rank = 1000 - i;
+            if (rank > best_rank || (rank == best_rank && best && rank && room < best_room)) {
+                best = rs;
+                memcpy(best_label, label, sizeof best_label);
+                best_room = room;
+                best_rank = rank;
+            }
+        }
+        p = be;
+    }
+    if (!best) {
+        say("no root in the engine's bundle has room for the stand-in's (%zu byte(s)): the engine does not get to trust the stand-in", plen);
+        return 0;
+    }
+    unsigned char *w = (unsigned char *)(void *)best, *be = w + best_room;
+    size_t left = best_room - plen;
+    char first[128];
+    snprintf(first, sizeof first, "# Label: \"%.90s\"", best_label);
+    const char *lines[2] = {first, "# (this root's place holds the build's own root, the one its stand-in answers with)"};
+    for (int i = 0; i < 2 && strlen(lines[i]) + 1 <= left; i++) {   /* what lies here now is said; the rest is lines of # */
+        size_t n = strlen(lines[i]);
+        memcpy(w, lines[i], n);
+        w += n;
+        *w++ = '\n';
+        left -= n + 1;
+    }
+    while (left) {
+        size_t k = left == 1 ? 0 : left - 1 < 60 ? left - 1 : 60;
+        memset(w, '#', k);
+        w += k;
+        *w++ = '\n';
+        left -= k + 1;
+    }
+    long page = sysconf(_SC_PAGESIZE);
+    uintptr_t lo = (uintptr_t)best & ~((uintptr_t)page - 1), hi = ((uintptr_t)be + (uintptr_t)page - 1) & ~((uintptr_t)page - 1);
+    mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE);       /* it is the engine's writable data; in case it was made otherwise */
+    memcpy(be - plen, pem, plen);
+    g_root_at = (uintptr_t)(be - plen);
+    snprintf(g_root_took, sizeof g_root_took, "%.90s", best_label);
+    say("the stand-in's root takes the place of \"%s\" in the engine's bundle (%s: %zu byte(s) of root in a place of %zu)", g_root_took, where(g_root_at), plen, best_room);
+    return 1;
+}
+
+/* The engine asked to take its licence away: it refused the licence. What the stand-in kept in the two minutes before may
+   be the answer it refused on — the real service's word on a key that has really ended — and is not kept: the next start
+   asks the service again. What was kept before, on another run, is left alone. */
+static void standin_refused(void) {
+    standin_forget_recent(120);
+}
+
+/* What the files of the trace say of the stand-in, and its recordings to their file when it can be written. */
+static void standin_refresh(void) {
+    static int was_replay = -1, was_off = -1;
+    int replay = access(TP(F_STANDIN_ASK), F_OK) != 0, off = access(TP(F_STANDIN_OFF), F_OK) == 0;
+    if (replay != was_replay || off != was_off) {
+        was_replay = replay;
+        was_off = off;
+        standin_mode(replay, off);
+        say("the stand-in: %s", off ? "off, while the file standin-off is there: the engine talks to the key service itself" :
+                                     replay ? "on: a request of a kind whose answer was kept is answered from the recording" :
+                                              "on, asking, while the file standin-ask is there: the real service is asked every time, and the answers are still kept");
+    }
+    standin_flush();
+}
+
+/* At the app's start, before the engine's own code runs: the stand-in's root in the engine's bundle, the roots the real
+   service is verified with, the recordings the build brings, and the stand-in's socket. */
+static void standin_begin(void) {
+    standin_set_logger(standin_line);
+    standin_set_recorder(standin_may_record);
+    standin_set_extra(standin_extra);
+    standin_record_file(TP(F_STANDIN_REC));
+#ifdef BUNDLE_STANDIN_RECORDS_LEN
+    standin_records_data(BUNDLE_STANDIN_RECORDS, BUNDLE_STANDIN_RECORDS_LEN);   /* what a phone where the build is installed fresh answers from, before ever asking */
+#endif
+    ca_swap(0);
+    if (g_bundle)
+        standin_trust_roots(g_bundle, g_bundle_len);
+    standin_refresh();
+    if (!standin_start())
+        say("the stand-in does not run: the engine talks to the key service itself");
 }
 
 /* ------------------------------------------------------------------ what the engine logs, and what it asks of the system */
@@ -3959,6 +4325,7 @@ static void *tuner(void *arg) {
 #if DELTA_KEEP_LICENCE
         licence_ensure(1);                                        /* the storage may have become writable just now (the access granted) */
 #endif
+        standin_refresh();                                        /* what the files say of the stand-in; its recordings to their file when it can be written */
         if (__atomic_load_n(&g_asked_new, __ATOMIC_RELAXED) || tick % 30 == 29) {   /* the names the engine was refused: their addresses, looked up again */
             __atomic_store_n(&g_asked_new, 0, __ATOMIC_RELAXED);
             addr_refresh();
@@ -3969,6 +4336,7 @@ static void *tuner(void *arg) {
             maps_refresh();
             census_install();
             tick_install();
+            ca_swap(1);                                           /* the engine's bundle of roots: the stand-in's root is still in its place */
         }
         if (tick % 10 == 9) {
             tick_report();
@@ -4048,6 +4416,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 #if DELTA_KEEP_LICENCE
     keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */
 #endif
+    named_refresh();
+    standin_begin();                                             /* before the engine's own code runs: the stand-in's root is in the engine's bundle */
     start_thread(tuner, "tuner");
 #if DELTA_KEEP_LICENCE
     start_thread(keeper, "keeper");
@@ -4056,5 +4426,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(h, "JNI_OnLoad");
     jint r = onload ? onload(watching ? g_jni_fake_vm : vm, reserved) : JNI_VERSION_1_6;
     say("the engine's JNI_OnLoad returned %d", (int)r);
+    ca_swap(1);                                                  /* the engine's own start may set its data as it was */
     return r;
 }

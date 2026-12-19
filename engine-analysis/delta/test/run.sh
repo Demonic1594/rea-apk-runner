@@ -1,7 +1,10 @@
 #!/bin/sh
 # The test of the shim on a desktop (an arm64 one: the forwarders are arm64 code): a fake engine with the engine's
 # 149 exports, the shim built for the host with stand-ins for Android's headers, and driver.c over them.
+# The stand-in (standin.c) is built in, with certificates made for the test (certs.py); its own test (standin_test.py
+# with standin_server.c: it needs Python's cryptography package) runs when the interpreter has it.
 # Usage: run.sh [work dir]
+#   BEARSSL_SRC in the environment: BearSSL's unpacked sources (else its tarball is fetched into the work directory)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC="$(cd "$HERE/.." && pwd)"
@@ -160,10 +163,43 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     return JNI_VERSION_1_6;
 }
 C
-"$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -I"$SRC" -I"$HERE/stubs" -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c"
+python3 - "$WORK/fake_bundle.c" <<'FAKEBUNDLE'                       # the engine's bundle of roots as the engine has it
+import base64, sys
+def root(name, size):                                           # a root's place: its name's line, a line of =, a fingerprint's line, its text
+    body = base64.b64encode(b"\xff" * size).decode()             # bytes no certificate can be made of: the stand-in takes no root from them, and asks no real service
+    lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+    return name + "\n" + "=" * max(6, len(name)) + "\n# Fingerprint (SHA-256): 00:00\n-----BEGIN CERTIFICATE-----\n" + "\n".join(lines) + "\n-----END CERTIFICATE-----\n"
+text = "## Bundle of CA Root Certificates\n##\n## of the test\n##\n" + root("Hellenic Fake Root One", 1200) + "\n" + root("GlobalSign Fake Root Two", 900) + "\n" + root("Fake Root Three", 2400) + "\n" + root("Fake Root Four", 2400) + "\n"
+with open(sys.argv[1], "w") as f:
+    f.write("/* Made by run.sh: a text of the engine's own that it may change. Two roots: the first of a kind the shim prefers to take the place of, the second of a kind it never takes */\n")
+    f.write('char fake_bundle[] = "%s";\n' % text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n"))
+    f.write("char *fake_bundle_text(void) { return fake_bundle; }\nlong fake_bundle_room(void) { return (long)sizeof fake_bundle; }\n")
+FAKEBUNDLE
+"$CC" -std=gnu11 -O0 -fPIC -shared -Wl,-z,max-page-size=16384 -I"$SRC" -I"$HERE/stubs" -o "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/fake_engine.c" "$WORK/fake_bundle.c" "$HERE/fake_engine_net.c"
+# the stand-in: its certificates for the test, its TLS, and itself; then the shim with it
+python3 "$SRC/certs.py" "$WORK/certs.h" > /dev/null
+python3 - "$WORK/certs.h" "$WORK/ca.prefix" "$WORK/stand-in-root.pem" <<'CAPREFIX'
+import re, sys                     # the first 16 byte(s) of the stand-in's root as it is sent: to tell the stand-in's answer by
+h = open(sys.argv[1]).read()
+der = re.search(r"STANDIN_CA_DER\[\] = \{(.*?)\};", h, re.S).group(1)
+open(sys.argv[2], "wb").write(bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", der))[:16])
+pem = "\n".join(re.findall(r'^    "(.*)\\n"', open(sys.argv[1]).read(), re.M)).replace('\\"', '"').replace("\\\\", "\\") + "\n"   # the root as PEM, out of its C text
+open(sys.argv[3], "w").write(pem)
+CAPREFIX
+BR="$WORK/bearssl"
+"$HERE/../bearssl.sh" "$CC" "-std=c11 -O2 -DBR_64 -fvisibility=hidden -fPIC" "$BR"
+BSRC=$(cat "$BR/src-dir")
+"$CC" -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter -I"$BSRC/inc" -I"$SRC" -I"$WORK" -c "$SRC/standin.c" -o "$BR/standin.o"
 "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
-    -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread -lm
-"$CC" -std=gnu11 -O1 -I"$HERE/stubs" -I"$SRC" -o "$WORK/driver" "$HERE/driver.c" -ldl
+    -Wl,-z,max-page-size=16384 -o "$WORK/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" "$BR/standin.o" "$BR/libbearssl.a" -ldl -lpthread -lm
+"$CC" -std=gnu11 -O1 -I"$HERE/stubs" -I"$SRC" -o "$WORK/driver" "$HERE/driver.c" -ldl -lpthread
+# the stand-in's own test, when the interpreter has what it needs (it is run with the same stand-in.c and BearSSL)
+if python3 -c "import cryptography" 2> /dev/null; then
+    "$CC" -std=gnu11 -O2 -Wall -Wextra -I"$BSRC/inc" -I"$SRC" -I"$WORK" "$HERE/standin_server.c" "$BR/standin.o" "$BR/libbearssl.a" -o "$WORK/standin_server"
+    python3 "$HERE/standin_test.py" "$WORK/standin_server" "$WORK/certs.h" "$WORK/standin" || { echo "FAIL the stand-in's own test"; exit 1; }
+else
+    echo "the stand-in's own test is not run: this Python has no cryptography package"
+fi
 cat > "$WORK/libcensus.c" <<'C'                                  # another library of the process, as the game's own: it reads the clock through the library's table
 #include <time.h>
 #include <sys/time.h>
@@ -179,6 +215,7 @@ nm -D --defined-only "$WORK/libzstd-jni-1.5.7-6.so" | awk '$2 == "T" && $3 !~ /^
 sort -u "$SRC/exports.txt" > "$WORK/expected"
 if ! cmp -s "$WORK/exported" "$WORK/expected"; then echo "FAIL the host build does not export exactly exports.txt"; diff "$WORK/expected" "$WORK/exported" || true; exit 1; fi
 echo "ok   the host build of the shim exports exactly the $(wc -l < "$WORK/expected" | tr -d ' ') names"
+export DELTA_TEST_SRC="$HERE"                                     # the driver runs the stand-in's probe of Python's TLS from here
 export LD_LIBRARY_PATH="$WORK"
 export DELTA_DUMP_DIR="$WORK"
 export DELTA_DUMP_TRACE_DIR="$WORK/trace"                    # the files the shim reads again every second: shift, hold-hours, the block, the copy of the licence
@@ -206,7 +243,7 @@ if [ $rc -eq 7 ]; then                                            # ---- the sam
     printf '0.25\n' > "$B/bundle/tick-shift"
     python3 "$SRC/bundle.py" "$B/bundle" "$B/bundle.h" > /dev/null
     "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
-        -include "$B/bundle.h" -Wl,-z,max-page-size=16384 -o "$B/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread -lm
+        -include "$B/bundle.h" -Wl,-z,max-page-size=16384 -o "$B/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" "$BR/standin.o" "$BR/libbearssl.a" -ldl -lpthread -lm
     cp "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/libcensus.so" "$B/"
     export LD_LIBRARY_PATH="$B" DELTA_DUMP_DIR="$B" DELTA_DUMP_TRACE_DIR="$B/trace" DELTA_DUMP_LICENCE_DIR="$B/licence"
     set +e

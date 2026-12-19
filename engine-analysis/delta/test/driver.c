@@ -24,6 +24,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <pthread.h>
+#include <sys/wait.h>
 
 #pragma pack(push, 1)
 struct seg { uint64_t vaddr, memsz, filesz, flags; };
@@ -283,6 +285,92 @@ static int file_starts(const char *path, const char *text) {    /* does the file
     size_t got = fread(buf, 1, n < sizeof buf ? n : sizeof buf, f);
     fclose(f);
     return got == n && memcmp(buf, text, n) == 0;
+}
+
+/* ---- the stand-in (the stand-in for the key service: standin.c) */
+static long read_file(const char *dir, const char *name, unsigned char *buf, long cap) {   /* a file of the work directory: its bytes, or -1 */
+    char path[4096];
+    snprintf(path, sizeof path, "%s%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    long n = (long)fread(buf, 1, (size_t)cap, f);
+    fclose(f);
+    return n;
+}
+
+/* An echo server of the test on the loopback: it sends back what it is given, until the other side ends its say */
+static int g_echo_fd = -1;
+
+static void *echo_serve(void *arg) {
+    int fd = *(int *)arg;
+    free(arg);
+    for (;;) {
+        unsigned char b[4096];
+        ssize_t k = recv(fd, b, sizeof b, 0);
+        if (k <= 0)
+            break;
+        ssize_t w = send(fd, b, (size_t)k, 0);
+        (void)w;
+    }
+    close(fd);
+    return NULL;
+}
+
+static void *echo_accept(void *arg) {
+    (void)arg;
+    for (;;) {
+        int fd = accept(g_echo_fd, NULL, NULL), *c;
+        pthread_t t;
+        if (fd < 0)
+            break;
+        c = malloc(sizeof *c);
+        if (c)
+            *c = fd;
+        if (!c || pthread_create(&t, NULL, echo_serve, c) != 0) {
+            free(c);
+            close(fd);
+        } else
+            pthread_detach(t);
+    }
+    return NULL;
+}
+
+static int echo_start(void) {                                   /* listens on the loopback: its port, or 0 */
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    pthread_t t;
+    g_echo_fd = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    if (g_echo_fd < 0 || bind(g_echo_fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(g_echo_fd, 8) != 0 ||
+        getsockname(g_echo_fd, (struct sockaddr *)&a, &al) != 0 || pthread_create(&t, NULL, echo_accept, NULL) != 0)
+        return 0;
+    pthread_detach(t);
+    return ntohs(a.sin_port);
+}
+
+/* Python's TLS as the engine's, against the stand-in, trusting the root named alone (standin_probe.py): 0 when it was
+   answered; 1 when it could not be run (no interpreter told of, none there) */
+static int probe(const char *port, const char *pem) {
+    const char *src = getenv("DELTA_TEST_SRC");
+    char script[4096];
+    pid_t pid;
+    int status = 0;
+    if (!src)
+        return 1;
+    snprintf(script, sizeof script, "%s/standin_probe.py", src);
+    pid = fork();
+    if (pid < 0)
+        return 1;
+    if (pid == 0) {
+        execlp("python3", "python3", script, port, pem, (char *)NULL);
+        _exit(127);
+    }
+    if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 127)
+        return 1;
+    return WEXITSTATUS(status) == 0 ? 0 : -1;
 }
 
 static int bundled(const char *dir) {
@@ -891,6 +979,115 @@ int main(int argc, char **argv) {
     }
     sleep(2);
     check(fake_resolve("localhost") == 0, "with the files gone, the host is resolved again");
+    /* ---- the stand-in: its root in the engine's bundle of roots; the engine's connection to the key service's address
+         answered by it; a connection that is no TLS for the key service passed on to where it was going */
+    {
+        char *(*bundle_text)(void) = (char *(*)(void))dlsym(real, "fake_bundle_text");
+        long (*bundle_room)(void) = (long (*)(void))dlsym(real, "fake_bundle_room");
+        long (*hello_to)(const char *, int, const char *, unsigned char *, long) = (long (*)(const char *, int, const char *, unsigned char *, long))dlsym(real, "fake_hello_to");
+        long (*say_to)(const char *, int, const unsigned char *, long, unsigned char *, long) =
+            (long (*)(const char *, int, const unsigned char *, long, unsigned char *, long))dlsym(real, "fake_say_to");
+        char *bundle = bundle_text ? bundle_text() : NULL;
+        long room = bundle_room ? bundle_room() : 0;
+        static unsigned char root[8192], back[65536];
+        unsigned char caprefix[16];
+        char path[4096], lpath[4096], pem[2048], port_text[16] = "";
+        long rootn = read_file(dir, "/stand-in-root.pem", root, sizeof root - 2), can, n;
+        int port = 0;
+        if (rootn >= 0)
+            root[rootn] = 0;
+        can = read_file(dir, "/ca.prefix", caprefix, sizeof caprefix);
+        check(bundle_text && bundle_room && hello_to && say_to && bundle && room > 6000, "the fake engine holds a bundle of roots, and connects through the library as its own would");
+        check(rootn > 300 && bundle && strstr(bundle, (const char *)root) != NULL, "the stand-in's root is in the engine's bundle of roots (as the certificates of the test hold it)");
+        check(bundle && (long)strlen(bundle) + 1 == room, "and the bundle is as long as it was: nothing moved");
+        check(bundle && strstr(bundle, "# Label: \"Hellenic Fake Root One\"") != NULL && strstr(bundle, "-----END CERTIFICATE-----\n\nGlobalSign Fake Root Two\n") != NULL,
+              "it took the place of the root of the kind the shim prefers; the one of the kind it never takes is whole");
+        {
+            int begins = 0, comments = 0;
+            const char *t = bundle, *r, *q;
+            while (t && (t = strstr(t, "-----BEGIN CERTIFICATE-----")) != NULL) {
+                begins++;
+                t += 27;
+            }
+            r = bundle ? strstr(bundle, (const char *)root) : NULL;   /* between the bundle's head and the stand-in's root: lines of # alone */
+            q = bundle ? strstr(bundle, "## of the test\n") : NULL;
+            comments = r && q;
+            if (comments)
+                for (q += strlen("## of the test\n"); q < r;) {
+                    const char *e = strchr(q, '\n');
+                    if (!e || *q != '#') {
+                        comments = 0;
+                        break;
+                    }
+                    q = e + 1;
+                }
+            check(begins == 4 && comments, "what is left of the root that was there is lines of # alone (four roots in the bundle, as before)");
+        }
+        n = hello_to ? hello_to("104.21.55.44", 443, "api.platoboost.me", back, (long)sizeof back) : -1;
+        check(n > 5 && back[0] == 22 && back[1] == 3 && back[5] == 2 && can == 16 && memmem(back, (size_t)n, caprefix, 16) != NULL,
+              "a connection of the engine to the key service's address (Cloudflare's, port 443), naming the key service, is answered by the stand-in: a server's hello comes back, with the stand-in's root in the chain");
+        {
+            int eport = echo_start();
+            snprintf(path, sizeof path, "%s/trace/standin-addresses", dir);
+            check(eport > 0 && put_text(path, "127.0.0.1\n"), "the file standin-addresses names the loopback, where an echo server of the test listens");
+            sleep(2);
+            n = eport > 0 && say_to ? say_to("127.0.0.1", eport, (const unsigned char *)"PING", 4, back, (long)sizeof back) : -1;
+            check(n == 4 && memcmp(back, "PING", 4) == 0, "a connection of the engine to an address of the file, which is no TLS for the key service, is passed on byte for byte");
+            snprintf(path, sizeof path, "%s/trace/standin-off", dir);
+            check(put_text(path, "1\n"), "the file standin-off is written");
+            sleep(2);
+            n = eport > 0 && say_to ? say_to("127.0.0.1", eport, (const unsigned char *)"PONG", 4, back, (long)sizeof back) : -1;
+            check(n == 4 && memcmp(back, "PONG", 4) == 0, "while it is there the engine's connection is not led: it goes where it said");
+            remove(path);
+            snprintf(path, sizeof path, "%s/trace/standin-ask", dir);
+            put_text(path, "1\n");
+            sleep(2);
+            remove(path);
+            snprintf(path, sizeof path, "%s/trace/standin-addresses", dir);
+            remove(path);
+            sleep(2);
+        }
+        snprintf(lpath, sizeof lpath, "%s/test-log.txt", dir);
+        f = fopen(lpath, "r");
+        int said_root = 0, said_bundle = 0, said_listen = 0, said_led = 0, said_answers = 0, said_passed = 0, said_roots = 0, said_off = 0, said_ask = 0, said_on = 0;
+        while (f && fgets(line, sizeof line, f)) {
+            const char *at = strstr(line, "stand-in: listening on the loopback, port ");
+            said_root |= strstr(line, "the stand-in's root takes the place of \"Hellenic Fake Root One\"") != NULL;
+            said_bundle |= strstr(line, "the engine's bundle of roots:") != NULL;
+            said_roots |= strstr(line, "taken from its bundle") != NULL;
+            said_led |= strstr(line, "is led to the stand-in") != NULL;
+            said_answers |= strstr(line, "the stand-in answers") != NULL;
+            said_passed |= strstr(line, "passed on untouched") != NULL;
+            said_off |= strstr(line, "the stand-in: off,") != NULL;
+            said_ask |= strstr(line, "the stand-in: on, asking") != NULL;
+            said_on |= strstr(line, "the stand-in: on: a request") != NULL;
+            if (at && sscanf(at + strlen("stand-in: listening on the loopback, port "), "%d", &port) == 1)
+                said_listen = 1;
+        }
+        if (f)
+            fclose(f);
+        check(said_bundle && said_root && said_roots, "the log says where the engine's bundle of roots is, whose place the stand-in's root took, and with how many roots the real service is verified");
+        check(said_listen && said_led && said_answers && said_passed, "the log says the stand-in listens, which connection of the engine's was led to it, which it answered, and which it passed on");
+        check(said_off && said_ask && said_on, "the log says what the files standin-off and standin-ask do while they are there, and that the stand-in is on when they are gone");
+        {
+            /* the root as it lies in the engine's bundle: Python's TLS trusts it alone against the stand-in */
+            const char *b = bundle ? strstr(bundle, "-----BEGIN CERTIFICATE-----") : NULL;
+            const char *e = b ? strstr(b, "-----END CERTIFICATE-----") : NULL;
+            long pn = b && e ? (long)(e + 25 - b) : 0;
+            int wrote = 0, pr;
+            if (pn > 300 && pn < (long)sizeof pem - 1) {
+                memcpy(pem, b, (size_t)pn);
+                pem[pn] = 0;
+                snprintf(path, sizeof path, "%s/engine-root.pem", dir);
+                wrote = put_text(path, pem);
+            }
+            snprintf(port_text, sizeof port_text, "%d", port);
+            pr = said_listen && wrote ? probe(port_text, path) : 1;
+            check(pr == 0 || pr == 1, pr == 0 ? "a client that trusts the root found in the engine's bundle alone trusts the stand-in (Python's TLS, as the engine's, is answered over it)"
+                                              : "Python's TLS is not there to be the engine against the stand-in: that was not run");
+            (void)lpath;
+        }
+    }
     /* ---- before the engine starts, the licence files are made the copy's again */
     char a[4096], b[4096], c[4096];
     snprintf(a, sizeof a, "%s/licence/.license", dir);

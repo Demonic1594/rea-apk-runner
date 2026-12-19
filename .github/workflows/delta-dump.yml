@@ -21,8 +21,10 @@ name: delta-dump
 #   bundle         a sealed bundle on the release `targets` (a directory packed as a tar and sealed with tools/assets.sh's
 #                  sealdir, e.g. delta-share-bundle.tar.gz): what the build is to set up by itself on a phone, so that
 #                  nothing is copied there by hand: licence/.license, licence/license, licence/seen-at (a licence made
-#                  under a fixed device id), device-id, device-profile, hold-hours, tick-shift. bundle.py makes its header
-#                  on the runner (work/bundle.h: it holds a key, and is kept nowhere). Empty: the build brings nothing
+#                  under a fixed device id), device-id, device-profile, hold-hours, tick-shift, standin-records (what the
+#                  key service answered a phone where the key held: a phone where the build is installed fresh answers
+#                  the engine from them, and never asks). bundle.py makes its header on the runner (work/bundle.h: it
+#                  holds a key, and is kept nowhere). Empty: the build brings nothing
 #
 # The output is the artifact delta-dump-build, holding <out_name>.apk.enc (sealed with ASSET_KEY). Nothing here runs
 # the app: the first run is on the user's phone (engine-analysis/delta/README.md).
@@ -111,7 +113,11 @@ jobs:
         run: |
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
-          engine-analysis/delta/build.sh "$NDK" "$PWD/work/libzstd-jni-1.5.7-6.so" "$TAG"
+          python3 -m pip install --quiet cryptography
+          # the build's own stand-in: a root for the build, and a certificate for the key service's names signed by it
+          python3 engine-analysis/delta/certs.py work/certs.h
+          DELTA_CERTS_H="$PWD/work/certs.h" engine-analysis/delta/build.sh "$NDK" "$PWD/work/libzstd-jni-1.5.7-6.so" "$TAG"
+          rm -f work/certs.h                                   # it holds a private key: it is not kept past the build
           sha256sum work/libzstd-jni-1.5.7-6.so | tee out/shim.sha256
 
       - name: Take the APK and put the shim in the place of the engine library

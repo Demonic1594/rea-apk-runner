@@ -17,6 +17,10 @@ The directory may hold:
     device-profile                       lines "name value": sdk, width, height, dpi, serial
     hold-hours                           a number
     tick-shift                           a number (hours)
+    standin-records                      the recordings of the shim's stand-in for the key service (the file
+                                         standin-records of a phone's trace folder: what the real service answered
+                                         there while the key held): a phone where the build is installed fresh
+                                         answers from them, and never asks the real service
 
 Each becomes a macro (BUNDLE_...); what the directory does not hold is left to the shim's own defaults, or to the
 trace folder's files, which stand above the bundle.
@@ -115,6 +119,13 @@ def main():
         L.append("#define %s %r" % (mac, v))
         n += 1
     L.append("")
+    rec = read(src, "standin-records")
+    if rec is not None:
+        if len(rec) < 13 or rec[:9] != b"STANDIN01":
+            sys.stderr.write("bundle.py: standin-records is not the stand-in's recordings (they begin with STANDIN01)\n")
+            return 1
+        arr("BUNDLE_STANDIN_RECORDS", rec)
+        n += 1
     with open(out, "w") as f:
         f.write("\n".join(L) + "\n")
     # What is said of the bundle is its shape only.
