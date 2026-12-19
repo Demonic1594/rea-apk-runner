@@ -107,6 +107,8 @@ static void java_make(void) {
 }
 
 static int failures;
+#define LICENCE_TEXT "LICENCE-OF-THE-TEST: a licence's first file has at least sixty-four bytes; this line is long enough to pass for one\n"
+#define KEY_TEXT "key of the test\n"
 #define PHONE_FACTS (33 + 1000 + 2000 + 300 + 10 + 'R')          /* what the test's phone answers about itself: the Android level, the screen, the serial property (with its first character) */
 
 static void check(int ok, const char *what) {
@@ -411,7 +413,7 @@ int main(int argc, char **argv) {
        the hold (4 h after it was first seen) lies one hour back, and the engine's clock, 100000 s ahead by the shift,
        is held there */
     snprintf(p, sizeof p, "%s/licence/.license", dir);
-    put_text(p, "licence of the test\n");
+    put_text(p, LICENCE_TEXT);
     snprintf(p, sizeof p, "%s/licence/license", dir);
     put_text(p, "key of the test\n");
     snprintf(p, sizeof p, "%s/trace/licence/seen-at", dir);
@@ -555,6 +557,21 @@ int main(int argc, char **argv) {
         int n = cen_tick(&out);
         check(n == 1 && out >= (double)held_at + htm.tm_gmtoff - 2 && out < (double)held_at + htm.tm_gmtoff + 31,
               "the game's tick (a starting value and a stopwatch, as the game's own), replaced, answers with the engine's clock once that is held, and the part of the time since that is less than half a minute");
+        {
+            char spath[4096];
+            snprintf(spath, sizeof spath, "%s/trace/tick-shift", dir);
+            put_text(spath, "-2\n");                           /* two hours back */
+            sleep(2);                                          /* the files are read again every second */
+            double moved = 0;
+            cen_tick(&moved);
+            check(moved >= out - 7200.0 - 31 && moved <= out - 7200.0 + 31, "with -2 in tick-shift, the tick the scripts get is two hours earlier (a count taken from it is two hours longer)");
+            put_text(spath, "0.5\n");
+            sleep(2);
+            cen_tick(&moved);
+            check(moved >= out + 1800.0 - 31 && moved <= out + 1800.0 + 31, "and with 0.5, half an hour later");
+            remove(spath);
+            sleep(2);
+        }
     } else
         check(0, "the fake game's tick is not in the other library");
     /* ---- what the engine asks of Java: with the file "jni-watch" (a number: from which start of the build on), the engine
@@ -600,7 +617,9 @@ int main(int argc, char **argv) {
             put_text(ppath, "sdk 34\nwidth 1080\nheight 1920\nserial\n");   /* the Android level and the screen fixed; the density left the phone's; the property empty */
             sleep(2);                                              /* the files are read again every second */
             r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
-            check(r == g_java_ms + 16 + 5 + 'F' + 34 + 1080 + 1920 + 300, "with a device profile, the Android level and the screen's size are the fixed ones, the density not named stays the phone's, and the property is the empty fixed one");
+            char what[400];
+            snprintf(what, sizeof what, "with a device profile, the Android level and the screen's size are the fixed ones, the density not named stays the phone's, and the property is the empty fixed one (got %lld, expected %lld)", (long long)r, (long long)(g_java_ms + 16 + 5 + 'F' + 34 + 1080 + 1920 + 300));
+            check(r == g_java_ms + 16 + 5 + 'F' + 34 + 1080 + 1920 + 300, what);
             remove(ppath);
             put_text(dpath, "not an id\n");
             sleep(2);
@@ -698,7 +717,7 @@ int main(int argc, char **argv) {
     snprintf(c, sizeof c, "%s/trace/no-restore", dir);
     remove(a);
     remove(b);
-    check(onload(&g_vm, (void *)0x5678) == 0x00010006 && file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"),
+    check(onload(&g_vm, (void *)0x5678) == 0x00010006 && file_is(a, LICENCE_TEXT) && file_is(b, "key of the test\n"),
           "licence files that are gone are put back before the engine starts");
     put_text(c, "no\n");
     remove(a);
@@ -707,20 +726,53 @@ int main(int argc, char **argv) {
     check(access(a, R_OK) != 0 && access(b, R_OK) != 0, "not while the file \"no-restore\" exists");
     remove(c);
     onload(&g_vm, (void *)0x5678);
-    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "and again once it is gone");
+    check(file_is(a, LICENCE_TEXT) && file_is(b, "key of the test\n"), "and again once it is gone");
     remove(a);
     remove(b);
     snprintf(c, sizeof c, "%s/licence", dir);
     rmdir(c);                                                    /* a phone where the app has just been installed: Delta's folder is not there yet */
     check(access(c, R_OK) != 0, "the folder of the licence is gone for the next start");
     onload(&g_vm, (void *)0x5678);
-    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n"), "the folder is made, and the licence files are put back before the engine starts");
+    check(file_is(a, LICENCE_TEXT) && file_is(b, "key of the test\n"), "the folder is made, and the licence files are put back before the engine starts");
     put_text(a, "another build's licence\n");
     put_text(b, "another build's key\n");
     onload(&g_vm, (void *)0x5678);
     snprintf(p, sizeof p, "%s/trace/licence/not-ours/.license", dir);
-    check(file_is(a, "licence of the test\n") && file_is(b, "key of the test\n") && file_is(p, "another build's licence\n"),
+    check(file_is(a, LICENCE_TEXT) && file_is(b, "key of the test\n") && file_is(p, "another build's licence\n"),
           "licence files that are not the copy's (another build's) are replaced by the copy's, and kept aside in licence/not-ours");
+    /* ---- the licence is kept: the engine's request to take its files away is not carried out; and what is not a licence does not become the copy */
+    {
+        int (*fake_unlink)(const char *) = real ? (int (*)(const char *))dlsym(real, "fake_unlink") : NULL;
+        char ca[4096], cb[4096];
+        snprintf(ca, sizeof ca, "%s/trace/licence/.license", dir);   /* the copy */
+        snprintf(cb, sizeof cb, "%s/trace/licence/license", dir);
+        snprintf(p, sizeof p, "%s/scratch.tmp", dir);
+        put_text(p, "scratch\n");
+        check(fake_unlink && fake_unlink(p) == 0 && access(p, R_OK) != 0, "the engine can still take any other file away (a scratch file is gone)");
+        check(fake_unlink && fake_unlink(a) == 0 && fake_unlink(b) == 0 && access(a, R_OK) == 0 && access(b, R_OK) == 0,
+              "while a copy is kept, the engine's request to take the licence files away is answered as done, and the files are still there");
+        put_text(a, "\n");                                       /* the engine empties the files, as a broken state would */
+        put_text(b, "\n");
+        sleep(4);                                              /* the keeper looks twice */
+        check(file_is(ca, LICENCE_TEXT) && file_is(cb, KEY_TEXT), "while a copy is kept, files in Delta's folder that are no licence's shape do not replace the copy");
+        onload(&g_vm, (void *)0x5678);
+        check(file_is(a, LICENCE_TEXT) && file_is(b, KEY_TEXT), "and the next start makes the files the copy's again");
+        for (int t = 0; t < 50 && (access(ca, R_OK) == 0 || access(cb, R_OK) == 0); t++) {   /* the copy away: on this storage a file can take a moment to go */
+            remove(ca);
+            remove(cb);
+            usleep(100000);
+        }
+        put_text(a, "\n");
+        put_text(b, "\n");
+        sleep(4);
+        check(access(ca, R_OK) != 0 && access(cb, R_OK) != 0, "with nothing kept, what is no licence's shape is not taken for one (no copy is made of it)");
+        check(fake_unlink && fake_unlink(a) == 0 && access(a, R_OK) != 0, "with nothing kept, the engine's request to take a licence file away is carried out");
+        /* the licence of the test again, for what follows */
+        put_text(ca, LICENCE_TEXT);
+        put_text(cb, KEY_TEXT);
+        onload(&g_vm, (void *)0x5678);
+        check(file_is(a, LICENCE_TEXT) && file_is(b, KEY_TEXT), "the licence of the test is back in place");
+    }
     /* the lines of the JNI watching: each looked for in the log */
     static const char *const j_needles[] = {
         "jni: the class \"java/lang/System\"",
@@ -764,6 +816,18 @@ int main(int argc, char **argv) {
             fclose(f);
         check(pages >= 3 && !lacks, "with the two pages taken that the first build asked for first, pages for the relays, the helpers' stubs and the tick are still found: the log says where each lies (three lines or more), and never that there is none");
         check(!relays_off, "no page of relays or stubs failed to become executable (the natives of the class that is not relayed are registered without any relay page)");
+    {
+        snprintf(p, sizeof p, "%s/test-log.txt", dir);
+        f = fopen(p, "r");
+        int kept_said = 0, no_shape_said = 0;
+        while (f && fgets(line, sizeof line, f)) {
+            kept_said |= strstr(line, "answered as done, and not carried out (the licence is kept)") != NULL;
+            no_shape_said |= strstr(line, "bytes): it is not taken as a licence") != NULL;   /* and what was no licence, with nothing kept, was not taken */
+        }
+        if (f)
+            fclose(f);
+        check(kept_said && no_shape_said, "the log says that the licence was kept against the engine's request, and that what lay in Delta's folder was no licence");
+    }
     }
     printf("%s in %s\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
     if (failures)

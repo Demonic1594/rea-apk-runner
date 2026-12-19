@@ -129,6 +129,7 @@ tried without a new build:
 | `census` | libraries (a part of the file's name on each line) whose reads of the wall clock are counted place by place; every ten seconds the log says which read how often (`census:` lines). Nothing is changed for them. `libroblox` unless the file says otherwise |
 | `held-callers` | places of those libraries (`libroblox.so+0x1234`: the name, `+`, the distance from the library's start in hex) that are given the engine's clock, held as the engine's is. Unless the file says otherwise: `os.date` and `os.time` of the game's script language (`DEFAULT_HELD_CALLERS`, for this build of the game's library: in another build the census names the places again) |
 | `no-tick` | while it exists, the game's `tick` is left alone |
+| `tick-shift` | hours (negative allowed, fractions allowed): how far the game's `tick` is moved for the scripts. The time left in the window is counted from the tick, so it shows another number: with the count at 14 h 56 m and `-985` in the file, 999 h 56 m (the minutes cannot pass 59 in that format) |
 | `helper-hooks` | the engine's functions for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The eight of this build unless the file says otherwise |
 | `no-helper-hooks` | while it exists, they are left alone |
 | `device-id` | sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's (`Settings.Secure.getString`), in place of the phone's own. Never written down. The tables are put in the engine's way from the first start then, whatever `jni-watch` says |
@@ -189,11 +190,23 @@ between phones is the Android level and the screen; `device-profile` fixes them 
 written down as numbers (`jni: the engine reads Build$VERSION.SDK_INT: ...`), which is how a phone's own values are
 taken for its profile.
 
-For another phone, then: the build, and a copy of the trace folder's `device-id`, `device-profile`, `hold-hours`
-and `licence/` (the copy and its moment). On a phone where the app has just been installed: start it once, allow
-the access to all files it asks for, close it; put the files into `/storage/emulated/0/KawaiiDebug/delta-trace/`;
-start it again. The shim makes Delta's folder itself where it puts the licence back, so the order of the folders
-does not matter.
+For another phone, then: the build, and a copy of the trace folder's `device-id`, `device-profile`, `hold-hours`,
+`tick-shift`, `held-callers` and `licence/` (the copy and its moment). On a phone where the app has just been
+installed: start it once, allow the access to all files it asks for, close it; put the files into
+`/storage/emulated/0/KawaiiDebug/delta-trace/`; start it again. The shim makes Delta's folder itself where it puts
+the licence back, so the order of the folders does not matter.
+
+**The licence is kept.** The engine takes its licence files away through the library's `unlink` (seen at a failed
+check: `exists`, `remove_file`, `unlink`, for each file). While a copy is kept, a request of the engine to `unlink`,
+`remove` or `rename` one of the two files is answered as done and not carried out: the app's "remove key", and the
+removal after a check that failed, change nothing that a start does not undo. The copy itself is not replaced by
+what is not a licence's shape (a file emptied or cut): the next start makes the files the copy's again.
+
+**The window's clock is the phone's.** The clock in the corner of the window is read through `os.date` or `os.time`,
+the time left is counted from `tick()` (it ran down while those were held and the tick was not, and it stood still
+once the tick was). No place of the game's library is held by default now: the clock shows the phone's time, while
+the engine's clock and the tick are held and the count stands still. `tick-shift` moves the tick the scripts get, so
+that the count shows a number of the user's choosing.
 
 **Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
 each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be

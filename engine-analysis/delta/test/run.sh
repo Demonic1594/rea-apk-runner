@@ -89,6 +89,7 @@ long fake_via_dlsym(void) {
     return ts.tv_sec;
 }
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
+int fake_unlink(const char *path) { return unlink(path); }      /* the engine takes a file away, as it does the licence's */
 long fake_helper(long a, long b) { volatile char pad[96]; pad[0] = (char)a; return a + b + pad[0]; }   /* a helper as the engine's for the licence: it begins with the allocation of its stack frame */
 __attribute__((visibility("hidden"))) long fake_helper_inner(long a, long b) { volatile char pad[32]; pad[0] = (char)a; (void)pad; return a + b + 1; }
 /* a helper that begins with a call, as the engine's function that checks the licence does (the compiler here would not make one itself) */

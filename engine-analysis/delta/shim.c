@@ -391,10 +391,11 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           place by place: every ten seconds the log says which read how often (nothing is changed);
                           libroblox, the game's, unless the file says otherwise
      held-callers         places of those libraries (the name, +, the distance from the library's start, in hex) that
-                          are given the engine's clock, held as the engine's is; unless the file says otherwise the
-                          clock of the game's script language (os.date, os.time: DEFAULT_HELD_CALLERS, in this build
-                          of the game's library)
+                          are given the engine's clock, held as the engine's is. None by default: the window's clock
+                          (os.date, os.time) shows the phone's time; its count is taken from the tick, which is held
      no-tick              while it exists, the game's tick is left alone
+     tick-shift           hours (they may be negative, and fractions): how far the game's tick is moved for the
+                          scripts. A count the window takes from the tick (its time left) shows another number then
      tick-place           another tick for another build of the game's library: the name, +, the function's distance
                           from the library's start, the helper's, the pusher's, the first word, in hex
      jni-watch            while it exists at the app's start, the engine is given the shim's tables in place of Java's,
@@ -418,17 +419,21 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
 
    A file that is not there leaves the build its defaults: the key service is not reached once a licence was seen,
-   the engine's own calls to the kernel are relayed, and the clock of the game's script language is held. So on a
-   phone where nobody writes the files, one key entered once is the end of it.
+   the engine's own calls to the kernel are relayed, the clock of the engine is held, the game's tick answers with
+   the held time, and the licence is kept (a request of the engine to take its files away is answered as done and
+   not carried out). So on a phone where nobody writes the files, one key entered once is the end of it.
    The clocks that measure durations (CLOCK_MONOTONIC, ...) are left alone. */
 static const char *const DEFAULT_BLOCK_LICENSED[] = {"platoboost", "0e.nz"};
 static const char *const DEFAULT_CENSUS[] = {"libroblox"};
-static const char *const DEFAULT_HELD_CALLERS[] = {"libroblox.so+0x415c188", "libroblox.so+0x415c6dc"};
+/* Places in other libraries that are held by default: none. The window's clock (os.date, os.time) is the phone's; the
+   count in the window is taken from tick(), which answers with the held time. This build's places, for the file:
+   libroblox.so+0x415c188 (os.date's read of the clock) and libroblox.so+0x415c6dc (os.time's, and DateTime.now's) */
+static const char *const DEFAULT_HELD_CALLERS[] = {NULL};
 enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
-    F_DEVID, F_PROFILE,
+    F_DEVID, F_PROFILE, F_TICKSHIFT,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -436,7 +441,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
-    "helper-hooks-failed", "device-id", "device-profile",
+    "helper-hooks-failed", "device-id", "device-profile", "tick-shift",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -487,6 +492,7 @@ static const uintptr_t REAL_TIME_CALLERS[] = {0xeb72f4, 0xeb775c, 0xeb7f70, 0xde
 
 static pthread_mutex_t g_tune = PTHREAD_MUTEX_INITIALIZER;        /* one reader of the files at a time; the engine's side reads the memory without it */
 static long long g_shift, g_seen, g_hold;
+static double g_tick_shift;                                      /* in seconds: how far the game's tick is moved for the scripts (tick-shift) */
 static int g_licensed;                                             /* a licence has been seen: the copy is there */
 static int g_block_cur;
 static char g_block[2][2][64][64];                                 /* [the two buffers][the two lists][a name] */
@@ -659,6 +665,7 @@ static void tune_refresh(void) {
     profile_read();
     double hours = number_in(TP(F_HOLD), HOLD_HOURS);
     long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
+    double tick_shift = number_in(TP(F_TICKSHIFT), 0.0) * 3600.0, tick_was = g_tick_shift;
     if (hours > 0 && seen > 0)
         hold = seen + (long long)(hours * 3600.0);
     int licensed = access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0;
@@ -666,7 +673,7 @@ static void tune_refresh(void) {
     g_held[hr].n = 0;
     {
         FILE *f = fopen(TP(F_HELD), "r");
-        for (int di = 0; !f && di < (int)(sizeof DEFAULT_HELD_CALLERS / sizeof DEFAULT_HELD_CALLERS[0]); di++)
+        for (int di = 0; !f && di < (int)(sizeof DEFAULT_HELD_CALLERS / sizeof DEFAULT_HELD_CALLERS[0]) && DEFAULT_HELD_CALLERS[di]; di++)
             held_place(DEFAULT_HELD_CALLERS[di], &g_held[hr]);
         char line[160];
         while (f && fgets(line, sizeof line, f) && g_held[hr].n < 64) {
@@ -687,6 +694,7 @@ static void tune_refresh(void) {
             g_real[nr][n] = REAL_TIME_CALLERS[n];
     g_real_n[nr] = n;
     long long shift_was = g_shift, hold_was = g_hold;
+    g_tick_shift = tick_shift;
     int block_was = g_block_n[g_block_cur][0] * 1000 + g_block_n[g_block_cur][1];
     g_shift = shift;
     g_seen = seen;
@@ -702,6 +710,8 @@ static void tune_refresh(void) {
         say("the places of other libraries given the engine's clock (held-callers): %d", g_held[hr].n);
     if (first || shift != shift_was)
         say("the engine's clock runs %+lld s against the phone's (the file %s)", shift, TP(F_SHIFT));
+    if (first || tick_shift != tick_was)
+        say("tick: the game's tick is moved by %g hour(s) for the scripts (the file %s)", tick_shift / 3600.0, TP(F_TICKSHIFT));
     if (first || hold != hold_was)
         say(hold ? "the hold: the licence was first seen at %s; the engine's clock will not go past %s (%g h after it)"
                  : "the hold: none (no licence seen yet, or hold-hours is 0)",
@@ -889,19 +899,46 @@ static int hook_mkdir(const char *path, mode_t mode) {
     return r;
 }
 
+/* The licence is kept by this build (there is a copy): a request of the engine to take its files away — the app's
+   "remove key", or the removal after a check that failed — is answered as done, and not carried out. The files stay
+   what they are, and the next start finds them. Only while there is a copy: what this build does not keep goes. */
+static int licence_kept(const char *path) {
+    if (!path || access(TP(F_LIC_DOT), R_OK) != 0 || access(TP(F_LIC_KEY), R_OK) != 0)
+        return 0;
+    return strcmp(path, g_lic[0]) == 0 || strcmp(path, g_lic[1]) == 0;
+}
+
+static void licence_kept_said(const char *path, const char *how) {
+    static int said;
+    if (said++ < 4)
+        say("the licence: the engine asked to %s %s: answered as done, and not carried out (the licence is kept)", how, path);
+}
+
 static int hook_unlink(const char *path) {
+    if (licence_kept(path)) {
+        licence_kept_said(path, "unlink");
+        return 0;
+    }
     int r = real_unlink(path);
     TRACE(40, "file: unlink(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
     return r;
 }
 
 static int hook_remove(const char *path) {
+    if (licence_kept(path)) {
+        licence_kept_said(path, "remove");
+        return 0;
+    }
     int r = real_remove(path);
     TRACE(40, "file: remove(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
     return r;
 }
 
 static int hook_rename(const char *from, const char *to) {
+    if (licence_kept(from)) {
+        licence_kept_said(from, "rename");
+        return 0;
+    }
     int r = real_rename(from, to);
     TRACE(40, "file: rename(\"%s\", \"%s\") -> %d, from %s", from ? from : "(null)", to ? to : "(null)", r, where(CALLER));
     return r;
@@ -980,6 +1017,18 @@ static int settled(const char *path) {                             /* there, not
 
 static const int COPY_OF[2] = {F_LIC_DOT, F_LIC_KEY};
 
+/* A licence of this app has its shape: a few hundred bytes to a few (the first file), and a line (the key). Anything
+   else in their place is not a licence — a file emptied or cut by the app — and is not taken for a new one: the copy
+   stays, and the next start makes the files the copy's again. */
+static long long g_lic_size[2];                                 /* what the last look found in Delta's folder */
+
+static int licence_shaped(void) {
+    struct stat st;
+    g_lic_size[0] = stat(g_lic[0], &st) == 0 ? (long long)st.st_size : -1;
+    g_lic_size[1] = stat(g_lic[1], &st) == 0 ? (long long)st.st_size : -1;
+    return g_lic_size[0] >= 64 && g_lic_size[0] <= (64 << 10) && g_lic_size[1] >= 4 && g_lic_size[1] <= 4096;
+}
+
 /* While the engine runs: the copy follows the files. A licence that changed is a new one, entered in this app: the
    copy is made again, and the moment it was first seen with it. The licence the copy held before is kept as the
    previous one. Returns 1 if the copy was made anew. */
@@ -990,6 +1039,18 @@ static int licence_follow(void) {
         if (!settled(g_lic[i]))
             return 0;                                              /* still being written: the next look */
     int changed = 0;
+    if (!licence_shaped()) {                                     /* what lies there is no licence: kept or not, it is not taken for one */
+        static time_t said[2];
+        int k = access(TP(F_LIC_DOT), R_OK) == 0 ? 0 : 1;        /* a copy is kept, or none is */
+        if (time(NULL) - said[k] > 30) {
+            said[k] = time(NULL);
+            if (k == 0)
+                say("the licence: what lies in Delta's folder is not a licence's shape (%lld and %lld bytes): the copy is kept, and the files are made its again at the next start", g_lic_size[0], g_lic_size[1]);
+            else
+                say("the licence: what lies in Delta's folder is not a licence's shape (%lld and %lld bytes): it is not taken as a licence", g_lic_size[0], g_lic_size[1]);
+        }
+        return 0;
+    }
     for (int i = 0; i < 2; i++) {
         if (access(TP(COPY_OF[i]), R_OK) == 0 && same_content(g_lic[i], TP(COPY_OF[i])))
             continue;
@@ -3408,6 +3469,7 @@ static int game_tick(void *L) {                                   /* the game's 
         if (v > h)
             v = h + fmod(v - h, 30.0);                            /* the held time, and the part of the time since that is less than half a minute */
     }
+    v += g_tick_shift;                                            /* as far as the file "tick-shift" says: a count taken from the tick shows another number */
     game_push_number(L, v);
     return 1;
 }
