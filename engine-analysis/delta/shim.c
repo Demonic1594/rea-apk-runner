@@ -1099,50 +1099,183 @@ static size_t emit_relay(size_t w, long site_id, uintptr_t back, uintptr_t page,
     return w;
 }
 
-/* A page that can hold code within 128 MB of a range of the process (a jump reaches that far): the first free place
-   above it, then below it. NULL when there is none. */
-static void *map_near(size_t size, uintptr_t lo, uintptr_t hi) {
+/* A page that can hold code within reach of a branch (128 MB) of a range of the process.
+   Where the memory is free is not guessed at, one address after another: the map of the memory (/proc/self/maps)
+   says it, and the page taken lies next to the range — the first page of the first free place above it, else the
+   last page of the last free place below it. A kernel that knows MAP_FIXED_NOREPLACE refuses a place that is taken
+   (another thread may have taken it since the map was read: the map is then read again, twice at most); one that
+   does not know the flag says EINVAL, and the page is then asked for with its address as a hint, which the kernel
+   follows when the place is free (its answer is checked). Every address asked of the kernel is a whole page: a
+   kernel that knows the flag refuses one that is not, with EINVAL — which is how the first build on the phone took
+   its own unaligned addresses for a kernel without the flag, and gave up after one try on each side.
+   When the memory is taken all round, a page is borrowed from what the linker reserved for the alignment of a
+   library's segments and never uses: a mapping without rights that lies between two mapped parts of one file (on
+   Android it has no name: the linker reserves a library's room without a name first and maps the parts over it),
+   nearest first; such a page is given back as it was (near_release). A page the linker keeps as a guard after a
+   library is not between two parts of one file, and is left alone, unless the same file is mapped again right
+   after it. NULL when there is no page; the log then says what the map held in reach. */
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
-    const uintptr_t reach = 100u << 20, step = 0x10000;
-    const uintptr_t lowest = lo > reach ? lo - reach : 0x10000, highest = hi + reach;
-    for (int with_flag = 1; with_flag >= 0; with_flag--) {
-        int flags = MAP_PRIVATE | MAP_ANONYMOUS | (with_flag ? MAP_FIXED_NOREPLACE : 0), unknown = 0;
-        for (uintptr_t hint = hi + 0x100000; hint < highest; hint += step) {
-            void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
-            if (p == MAP_FAILED) {
-                if (errno == EINVAL && with_flag) {                /* the flag is not known here */
-                    unknown = 1;
-                    break;
-                }
-                if (!with_flag)
-                    break;
-                continue;                                          /* the place is taken: the next one */
-            }
-            if ((uintptr_t)p >= lowest && (uintptr_t)p < highest)
-                return p;
-            munmap(p, size);                                       /* the kernel chose another place: of no use here */
-            if (!with_flag)
-                break;
-        }
-        if (unknown)
-            continue;
-        uintptr_t hint = lo > 0x100000 + size ? lo - 0x100000 - size : lowest;
-        while (hint > lowest && hint < lo) {
-            void *p = mmap((void *)hint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
-            if (p == MAP_FAILED) {
-                if (errno == EINVAL && with_flag)
-                    break;
-            } else if ((uintptr_t)p >= lowest && (uintptr_t)p < highest)
-                return p;
-            else
-                munmap(p, size);
-            if (!with_flag)
-                break;
-            hint = hint > lowest + step ? hint - step : lowest;
-        }
+#define NEAR_REACH ((uintptr_t)120 << 20)                           /* a branch reaches 128 MB: the rest is for the page and the stub */
+
+static int g_near_borrowed;                                         /* the page map_near gave last was borrowed: not to be unmapped */
+
+static void *near_take(uintptr_t at, size_t size, long page) {     /* a free page, by its address */
+    at &= ~((uintptr_t)page - 1);
+    size = (size + (size_t)page - 1) & ~((size_t)page - 1);
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+    void *p = mmap((void *)at, size, PROT_READ | PROT_WRITE, flags | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == (void *)at) {
+        g_near_borrowed = 0;
+        return p;
     }
+    if (p != MAP_FAILED) {                                          /* cannot be: the kernel took the flag and chose another place */
+        munmap(p, size);
+        return NULL;
+    }
+    if (errno != EINVAL)                                            /* taken, or not allowed */
+        return NULL;
+    p = mmap((void *)at, size, PROT_READ | PROT_WRITE, flags, -1, 0);   /* the flag is not known here: the address is a hint */
+    if (p == MAP_FAILED)
+        return NULL;
+    if (p != (void *)at) {                                          /* the kernel chose another place: of no use here */
+        munmap(p, size);
+        return NULL;
+    }
+    g_near_borrowed = 0;
+    return p;
+}
+
+static void near_release(void *p, size_t size) {                   /* a page that is not used after all */
+    if (!p)
+        return;
+    if (g_near_borrowed)
+        mprotect(p, size, PROT_NONE);                               /* a library's: back as it was */
+    else
+        munmap(p, size);
+    g_near_borrowed = 0;
+}
+
+struct near_candidates {                                            /* what one reading of the map offers */
+    uintptr_t above, below, pad_above, pad_below;                   /* the page to take: 0 when there is none */
+    int frees, pads;                                                /* the free places in reach, and the pages of padding */
+    uint64_t free_bytes;
+};
+
+static void near_pad(struct near_candidates *c, uintptr_t from, uintptr_t to, size_t size, long page, uintptr_t lo, uintptr_t hi) {
+    if (to < from + size)
+        return;                                                     /* `from` and `to` are already within the window: what is found lies within reach of both ends */
+    c->pads++;
+    uintptr_t first = (from + (uintptr_t)page - 1) & ~((uintptr_t)page - 1), last = (to - size) & ~((uintptr_t)page - 1);
+    if (!c->pad_above && first >= hi && first + size <= to)         /* the first page above the range */
+        c->pad_above = first;
+    if (last >= from && last <= lo)                                 /* the last page below the range (the highest wins) */
+        c->pad_below = last;
+}
+
+static void near_gap(struct near_candidates *c, uintptr_t from, uintptr_t to, size_t size, long page, uintptr_t lo, uintptr_t hi) {
+    if (to <= from)
+        return;
+    c->frees++;                                                     /* a free place in reach */
+    c->free_bytes += to - from;
+    if (to < from + size)
+        return;
+    uintptr_t first = (from + (uintptr_t)page - 1) & ~((uintptr_t)page - 1), last = (to - size) & ~((uintptr_t)page - 1);
+    if (!c->above && first >= hi && first + size <= to)             /* the first free page above the range */
+        c->above = first;
+    if (last >= from && last <= lo)                                 /* the last free page below the range (the highest wins) */
+        c->below = last;
+}
+
+static void near_scan(struct near_candidates *c, size_t size, long page, uintptr_t lowest, uintptr_t highest, uintptr_t lo, uintptr_t hi) {
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (!fp)
+        return;
+    char line[1024], prev[512] = {0}, prev_perm[5] = {0}, path[512], perm[8];
+    struct { uintptr_t start, end; char owner[512]; int set; } pad;   /* a stretch without rights after a mapped part of a file: the file's next part tells */
+    memset(&pad, 0, sizeof pad);
+    uintptr_t cursor = lowest;
+    while (fgets(line, sizeof line, fp)) {
+        uintptr_t start, end;
+        int used = 0;
+        perm[0] = 0;
+        if (sscanf(line, "%lx-%lx %7s %*x %*x:%*x %*d %n", &start, &end, perm, &used) < 3)
+            break;
+        snprintf(path, sizeof path, "%s", used > 0 && used < (int)sizeof line ? line + used : "");
+        path[strcspn(path, "\n")] = 0;
+        if (end <= lowest) {
+            snprintf(prev, sizeof prev, "%s", path);
+            snprintf(prev_perm, sizeof prev_perm, "%s", perm);
+            continue;
+        }
+        if (start >= highest)
+            break;
+        if (start > cursor)                                         /* free from the cursor to this mapping */
+            near_gap(c, cursor, start < highest ? start : highest, size, page, lo, hi);
+        if (strncmp(perm, "---p", 4) == 0) {                        /* a mapping without rights */
+            if (pad.set) {
+                pad.end = end;                                      /* more of it: one gap */
+            } else if (prev[0] && strncmp(prev_perm, "---p", 4) != 0 && (!path[0] || strcmp(path, prev) == 0)) {
+                pad.set = 1;                                        /* after a mapped part of a file, without a name or with its name: the next line tells */
+                pad.start = start;
+                pad.end = end;
+                snprintf(pad.owner, sizeof pad.owner, "%s", prev);
+            }
+        } else {
+            if (pad.set && path[0] && strcmp(path, pad.owner) == 0)   /* the file's next part: it was the gap between them */
+                near_pad(c, pad.start > lowest ? pad.start : lowest, pad.end < highest ? pad.end : highest, size, page, lo, hi);
+            pad.set = 0;
+        }
+        if (end > cursor)
+            cursor = end;
+        snprintf(prev, sizeof prev, "%s", path);
+        snprintf(prev_perm, sizeof prev_perm, "%s", perm);
+    }
+    fclose(fp);
+    near_gap(c, cursor, highest, size, page, lo, hi);               /* free after the last mapping */
+}
+
+static void *map_near(size_t size, uintptr_t lo, uintptr_t hi) {
+    long page = sysconf(_SC_PAGESIZE);
+    /* the window lies within reach of both ends of the range: from a branch's reach from the far end back to the range.
+       An engine of 19 MB has its page at most 100 MB beyond either end, and never more than 120 MB from a site */
+    uintptr_t lowest = hi > NEAR_REACH ? hi - NEAR_REACH : 0x10000, highest = lo + NEAR_REACH;
+    struct near_candidates c;
+    memset(&c, 0, sizeof c);
+    void *p = NULL;
+    for (int attempt = 0; attempt < 3 && !p; attempt++) {
+        memset(&c, 0, sizeof c);
+        near_scan(&c, size, page, lowest, highest, lo, hi);
+        if (c.above)
+            p = near_take(c.above, size, page);
+        if (!p && c.below)
+            p = near_take(c.below, size, page);
+        if (!c.above && !c.below)
+            break;                                                  /* nothing free in reach: the map would say the same again */
+    }
+    if (p) {
+        say("map: a page of %u byte(s) at 0x%llx, %s the range (%d free place(s) in reach, %lld MB; %d page(s) of a library's alignment padding)",
+            (unsigned)size, (unsigned long long)p, (uintptr_t)p >= hi ? "above" : "below", c.frees, (unsigned long long)(c.free_bytes >> 20), c.pads);
+        return p;
+    }
+    size_t whole = (size + (size_t)page - 1) & ~((size_t)page - 1);
+    for (int side = 0; side < 2; side++) {                         /* nothing free could be taken: a library's padding, above then below */
+        uintptr_t at = side ? c.pad_below : c.pad_above;
+        if (!at || mprotect((void *)at, whole, PROT_READ | PROT_EXEC) != 0)
+            continue;                                              /* executable first: a file's page that was writable before is refused */
+        if (mprotect((void *)at, whole, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+            mprotect((void *)at, whole, PROT_NONE);
+            continue;
+        }
+        g_near_borrowed = 1;                                       /* written through, then executable only, as the callers do */
+        say("map: a page of %u byte(s) at 0x%llx borrowed from the alignment padding of a library, %s the range (the memory in reach is taken: %d free place(s))",
+            (unsigned)size, (unsigned long long)at, at >= hi ? "above" : "below", c.frees);
+        return (void *)at;
+    }
+    say("map: no page of %u byte(s) within reach of 0x%llx..0x%llx: the memory is taken all round (%d free place(s), %lld MB; %d page(s) of padding; %s)",
+        (unsigned)size, (unsigned long long)lo, (unsigned long long)hi, c.frees, (unsigned long long)(c.free_bytes >> 20), c.pads,
+        access("/proc/self/maps", R_OK) == 0 ? "the map could be read" : "the map of the memory cannot be read");
     return NULL;
 }
 
@@ -1191,7 +1324,7 @@ static int install_raw(void) {
     __builtin___clear_cache((char *)mem, (char *)mem + w * 4);
     if (mprotect(mem, size, PROT_READ | PROT_EXEC) != 0) {
         say("raw: the page of the relays cannot be made executable: %s", strerror(errno));
-        munmap(mem, size);
+        near_release(mem, size);
         g_raw_n = 0;
         return 0;
     }
@@ -1647,7 +1780,7 @@ static jint wr_RegisterNatives(JNIEnv *env, jclass c, const JNINativeMethod *met
     jint done = 0, relayed = 0, r = JNI_OK;
     for (jint base = 0; base < n && r == JNI_OK; base += 256) {   /* a piece of 256 at a time, as the stack holds */
         jint k = n - base < 256 ? n - base : 256;
-        struct jni_relays relays;
+        struct jni_relays relays = {NULL, 0, 0};                   /* nothing of it when the class is not to be relayed */
         int room = relay && jni_relays_begin(&relays, (size_t)k);
         for (jint i = 0; i < k; i++) {
             wrapped[i] = methods[base + i];
@@ -2492,6 +2625,7 @@ static int helper_hooks_install(void) {
     __builtin___clear_cache((char *)mem, (char *)mem + used * 4);
     if (mprotect(mem, (((used * 4) + (size_t)page - 1) / (size_t)page) * (size_t)page, PROT_READ | PROT_EXEC) != 0) {
         say("helper: the page of the stubs cannot be made executable: %s", strerror(errno));
+        near_release(mem, (((used * 4) + (size_t)page - 1) / (size_t)page) * (size_t)page);
         free(code);
         g_helper_done = -1;
         return 0;
@@ -3036,10 +3170,12 @@ static void census_install(void) {
    "no-tick" leaves the game's tick alone. */
 #define TICK_PLACE_DEFAULT "libroblox.so+0x23c76d0 0x1fd0708 0x22781ec 0xa9be7bfd"
 static double (*game_tick_real)(void);                            /* double (void): the game's own tick */
+static unsigned g_tick_asked;                                     /* how often the scripts asked the game's tick since the last report */
 static void (*game_push_number)(void *, double);                  /* the script system's: a number onto its stack */
 static int g_tick_done;
 
 static int game_tick(void *L) {                                   /* the game's "tick" for the scripts */
+    __atomic_add_fetch(&g_tick_asked, 1u, __ATOMIC_RELAXED);
     double v = game_tick_real();
     if (g_hold) {
         time_t tt = (time_t)g_hold;
@@ -3099,7 +3235,7 @@ static int tick_install(void) {
     __builtin___clear_cache((char *)stub, (char *)stub + sizeof code);
     if (mprotect(stub, (size_t)page, PROT_READ | PROT_EXEC) != 0) {
         say("tick: the page of the jump cannot be made executable: %s", strerror(errno));
-        munmap(stub, (size_t)page);
+        near_release(stub, (size_t)page);
         g_tick_done = -1;
         return 0;
     }
@@ -3120,6 +3256,14 @@ static int tick_install(void) {
     g_tick_done = 1;
     say("tick: the game's tick (%s+0x%llx) answers with the engine's clock when that is held; its helper at +0x%llx, the number is put at +0x%llx", line, fn, helper, push);
     return 1;
+}
+
+/* Every ten seconds: whether the scripts ask the game's tick (a count in a window that stands still is asked
+   from there: so the next trace says if it is) */
+static void tick_report(void) {
+    unsigned n = __atomic_exchange_n(&g_tick_asked, 0u, __ATOMIC_RELAXED);
+    if (g_tick_done > 0)
+        say("tick: the scripts asked the game's tick %u time(s) in 10 s, and had the held time", n);
 }
 
 /* Every ten seconds: which place read the clock how often */
@@ -3222,8 +3366,10 @@ static void *tuner(void *arg) {
             census_install();
             tick_install();
         }
-        if (tick % 10 == 9)
+        if (tick % 10 == 9) {
+            tick_report();
             census_report();
+        }
         sleep(1);
     }
     return NULL;

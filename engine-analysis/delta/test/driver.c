@@ -18,6 +18,8 @@
 #include <time.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/mman.h>
+#include <fcntl.h>
 
 #pragma pack(push, 1)
 struct seg { uint64_t vaddr, memsz, filesz, flags; };
@@ -32,8 +34,8 @@ static JavaVM g_vm;                                            /* as Android's: 
 static struct JNIEnv_ g_env;
 static jlong g_java_ms;
 static const char *const g_android_id = "0123456789abcdef";
-static JNINativeMethod g_natives[8];
-static jint g_natives_n;
+static JNINativeMethod g_natives[8], g_others[8];                /* the natives of the engine's own class, and of another class */
+static jint g_natives_n, g_others_n;
 
 static jclass j_FindClass(JNIEnv *e, const char *name) { (void)e; return (jclass)name; }
 static jmethodID j_GetStaticMethodID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jmethodID)name; }
@@ -64,10 +66,12 @@ static jobject j_CallStaticObjectMethodV(JNIEnv *e, jclass c, jmethodID m, va_li
 static jlong j_CallStaticLongMethod(JNIEnv *e, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); jlong r = j_CallStaticLongMethodV(e, c, m, ap); va_end(ap); return r; }
 static jobject j_CallStaticObjectMethod(JNIEnv *e, jclass c, jmethodID m, ...) { va_list ap; va_start(ap, m); jobject r = j_CallStaticObjectMethodV(e, c, m, ap); va_end(ap); return r; }
 static jint j_RegisterNatives(JNIEnv *e, jclass c, const JNINativeMethod *m, jint n) {
-    (void)e; (void)c;
-    g_natives_n = n < 8 ? n : 8;
-    for (jint i = 0; i < g_natives_n; i++)
-        g_natives[i] = m[i];
+    (void)e;
+    JNINativeMethod *into = strstr((const char *)c, "gloop") ? g_natives : g_others;
+    jint *count = into == g_natives ? &g_natives_n : &g_others_n;
+    *count = n < 8 ? n : 8;
+    for (jint i = 0; i < *count; i++)
+        into[i] = m[i];
     return 0;
 }
 static jint v_GetEnv(JavaVM *vm, void **penv, jint version) { (void)vm; (void)version; *penv = (void *)&g_env; return 0; }
@@ -131,6 +135,120 @@ static void crash(int sig, siginfo_t *si, void *ctx) {
     _exit(99);
 }
 
+/* The phone's first start, again. The first build asked the kernel for one page a megabyte above the engine and one a
+   megabyte below it, by addresses that were not whole pages; it took the kernel's refusal for "the flag is not known
+   here", and then made one try on each side with the address as a hint. Here the two pages are taken before the
+   engine comes (the one above by what lies there already, or now; the one below, with nothing free between it and the
+   engine), and a page in reach must still be found: by reading the map, not by habit. The engine lies where a look
+   at it put it: the kernel has the same place for it once more. */
+static long g_ps;
+static uintptr_t g_look_base, g_look_end;
+static char g_engine_path[512];
+static int g_epad;                                                /* the pages of padding made by hand below the engine: 3 when all */
+static void *take(void *at, size_t size) {                       /* a page without rights, where nothing lies: NULL when something does */
+    void *p = mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+static int engine_span(struct dl_phdr_info *i, size_t n, void *d) {
+    (void)n;
+    if (!strstr(i->dlpi_name, "libzstd-jni-1.5.7-6.real.so"))
+        return 0;
+    uintptr_t *out = d, end = 0;
+    for (int k = 0; k < i->dlpi_phnum; k++)
+        if (i->dlpi_phdr[k].p_type == 1) {
+            uintptr_t e = i->dlpi_phdr[k].p_vaddr + i->dlpi_phdr[k].p_memsz;
+            if (e > end)
+                end = e;
+        }
+    out[0] = (uintptr_t)i->dlpi_addr;
+    out[1] = end;
+    snprintf(g_engine_path, sizeof g_engine_path, "%s", i->dlpi_name);
+    return 1;
+}
+static int engine_where(uintptr_t *out) {
+    out[0] = out[1] = 0;
+    dl_iterate_phdr(engine_span, out);
+    return out[1] != 0;
+}
+static struct { uintptr_t start, end; } g_filled[4096];
+static int g_filled_n;
+static void fill_gap(uintptr_t from, uintptr_t to) {
+    uintptr_t a = (from + (uintptr_t)g_ps - 1) & ~((uintptr_t)g_ps - 1), b = to & ~((uintptr_t)g_ps - 1);
+    if (b <= a + (uintptr_t)g_ps)
+        return;
+    void *p = mmap((void *)a, b - a, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p != MAP_FAILED && g_filled_n < 4096) {
+        g_filled[g_filled_n].start = a;
+        g_filled[g_filled_n].end = b;
+        g_filled_n++;
+    }
+}
+/* What the linker leaves between the parts of a library: a page without rights between two mapped parts of one file.
+   On the phone the linker reserves a library's room without a name first, so the page has no name (`nameless`); the
+   loader here maps those pages readable instead, so it is made by hand: three pages just below an address, of the
+   file, without rights, of the file. How many were mapped (3 when all). */
+static int padding_of(const char *path, char *below, int nameless) {
+    int fd = open(path, O_RDONLY), made = 0;
+    if (fd < 0)
+        return 0;
+    long ps = g_ps;
+    if (mmap(below - 3 * ps, (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0) == below - 3 * ps &&
+        mmap(below - 2 * ps, (size_t)ps, PROT_NONE, (nameless ? MAP_ANONYMOUS : 0) | MAP_PRIVATE | MAP_FIXED, nameless ? -1 : fd, 0) == below - 2 * ps &&
+        mmap(below - ps, (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0) == below - ps)
+        made = 3;
+    close(fd);
+    return made;
+}
+static void take_habit_pages(void) {
+    g_ps = sysconf(_SC_PAGESIZE);
+    void *look = dlopen("libzstd-jni-1.5.7-6.real.so", RTLD_NOW | RTLD_LOCAL);   /* where the kernel puts the engine */
+    uintptr_t w[2] = {0, 0};
+    if (!look || !engine_where(w)) {
+        if (look)
+            dlclose(look);
+        return;
+    }
+    dlclose(look);
+    g_look_base = w[0];
+    g_look_end = w[1];
+    g_epad = padding_of(g_engine_path, (char *)w[0], 1);        /* at once: nothing else has had the place below the engine yet; as on the phone: without a name */
+    uintptr_t above = (w[0] + w[1] + 0x100000 + (uintptr_t)g_ps - 1) & ~((uintptr_t)g_ps - 1);
+    take((void *)above, (size_t)g_ps * 4);                       /* taken already by what lies there, or now */
+    take((void *)(w[0] - 0x100000 - 0x10000), 0x10000);          /* a megabyte and a quarter below the engine: nothing free between */
+}
+
+/* Every free place within reach of an address is taken (pages without rights), and let go again: the memory is then
+   "taken all round" it, as far as the shim can see */
+static int fill_around(uintptr_t center, uintptr_t reach) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f)
+        return -1;
+    char line[1024];
+    uintptr_t from = center > reach ? center - reach : 0x10000, to = center + reach, cursor = from;
+    while (fgets(line, sizeof line, f)) {
+        uintptr_t start, end;
+        if (sscanf(line, "%lx-%lx", &start, &end) != 2)
+            break;
+        if (end <= from)
+            continue;
+        if (start >= to)
+            break;
+        if (start > cursor)
+            fill_gap(cursor, start);
+        if (end > cursor)
+            cursor = end;
+    }
+    fclose(f);
+    if (cursor < to)
+        fill_gap(cursor, to);
+    return g_filled_n;
+}
+static void unfill(void) {
+    for (int i = 0; i < g_filled_n; i++)
+        munmap((void *)g_filled[i].start, g_filled[i].end - g_filled[i].start);
+    g_filled_n = 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);                             /* a line is out when it is printed: the last says where a crash is */
     java_make();
@@ -149,6 +267,7 @@ int main(int argc, char **argv) {
         printf("FAIL the shim does not load: %s\n", dlerror());
         return 1;
     }
+    take_habit_pages();                                           /* before the engine comes */
     jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(shim, "JNI_OnLoad");
     check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006, "the shim's JNI_OnLoad returns what the engine's did (the engine's got the arguments through)");
     check(g_natives_n == 2 && g_natives[0].fnPtr != NULL, "the engine registered its 2 natives with Java, through the JavaVM it was given");
@@ -171,6 +290,12 @@ int main(int argc, char **argv) {
     Dl_info info;
     void *real = dlopen("libzstd-jni-1.5.7-6.real.so", RTLD_NOW | RTLD_NOLOAD);
     check(real != NULL && real != shim, "the engine is loaded as a library of its own beside the shim");
+    {
+        uintptr_t w[2] = {0, 0};
+        check(engine_where(w) && w[0] == g_look_base, "the engine lies where the look put it, with the page the first build asked for below it taken, and nothing free between");
+    }
+    void *own_quote = dlsym(real, "fake_native_quote");
+    check(g_others_n == 1 && g_others[0].fnPtr == own_quote, "the natives of a class that is not named in jni-classes are registered as they are (the other class's, one native)");
     dladdr((void *)f147, &info);                /* f147 is the shim's forwarder: find the engine's own function */
     void *engine_fn = dlsym(real, "Java_com_github_luben_zstd_Zstd_windowLogMin");
     Dl_info einfo;
@@ -392,7 +517,23 @@ int main(int argc, char **argv) {
                  (unsigned long)((char *)cen_helper - (const char *)di.dli_fbase), (unsigned long)((char *)cen_push - (const char *)di.dli_fbase), first);
         snprintf(p, sizeof p, "%s/trace/tick-place", dir);
         put_text(p, text);
+        /* what the linker leaves between the parts of a library on the phone: a page without rights between two mapped
+           parts of one file (the loader here maps those pages readable instead, so it is made by hand, below the library) */
+        int padding = padding_of(p, (char *)di.dli_fbase, 0);     /* p still names libcensus.so: this one with the file's name */
+        int filled = fill_around((uintptr_t)cen_tick, (uintptr_t)127 << 20);   /* the memory is taken all round the tick */
         sleep(4);                                                  /* looked for every two seconds */
+        unfill();
+        int borrowed = 0, no_page = 0;
+        snprintf(p, sizeof p, "%s/test-log.txt", dir);
+        f = fopen(p, "r");
+        while (f && fgets(line, sizeof line, f)) {
+            borrowed |= strstr(line, "borrowed from the alignment padding of a library") != NULL;
+            no_page |= strstr(line, "no page of ") != NULL;
+        }
+        if (f)
+            fclose(f);
+        snprintf(text, sizeof text, "with every free place within reach of the tick taken (%d taken), a page is borrowed from what the linker reserved between the parts of the game's library, and the tick is replaced all the same", filled);
+        check(filled > 0 && padding == 3 && borrowed && !no_page, text);
         double out = 0;
         time_t ht = (time_t)held_at;
         struct tm htm;
@@ -444,7 +585,21 @@ int main(int argc, char **argv) {
             snprintf(text, sizeof text, "%lx the_helper\n", (unsigned long)((char *)fake_helper - (const char *)di.dli_fbase));
             snprintf(p, sizeof p, "%s/trace/helper-hooks", dir);
             put_text(p, text);
+            /* the phone's first start, so far as the first build could see: no free page in reach of the engine when its
+               start asks for one. The stubs are then on a page borrowed from what the linker reserves between a library's parts */
+            int epad = g_epad;
+            int efilled = fill_around(g_look_base + g_look_end / 2, (uintptr_t)127 << 20);
             check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006, "a start after the file names the helper");
+            unfill();
+            int eborr = 0;
+            snprintf(p, sizeof p, "%s/test-log.txt", dir);
+            f = fopen(p, "r");
+            while (f && fgets(line, sizeof line, f))
+                eborr += strstr(line, "borrowed from the alignment padding of a library") != NULL;
+            if (f)
+                fclose(f);
+            snprintf(text, sizeof text, "with every free place within reach of the engine taken at its start (%d taken), the stubs at its helpers are on a page borrowed from what the linker reserves between a library's parts", efilled);
+            check(efilled > 0 && epad == 3 && eborr >= 1, text);
             char hpath[4096];
             snprintf(hpath, sizeof hpath, "%s/trace/helper-hooks-failed", dir);
             check(file_is(hpath, "it was switched on in a run that did not stand a minute\n"), "the stubs at the engine's helpers have the same valve: the file is there until the run has stood a minute");
@@ -521,6 +676,20 @@ int main(int argc, char **argv) {
     check(j_seen[6], "a web address the engine makes for Java is written down by its host only (the rest could hold a key)");
     check(j_seen[7], "the log says when a start leaves the watching off because of the valve");
     check(j_seen[8] && j_seen[9], "the log says who asked the engine's helper, and that the helper was given its stub");
+    {
+        snprintf(p, sizeof p, "%s/test-log.txt", dir);
+        f = fopen(p, "r");
+        int pages = 0, lacks = 0, relays_off = 0;
+        while (f && fgets(line, sizeof line, f)) {
+            pages += strstr(line, "map: a page of ") != NULL;
+            lacks += strstr(line, "map: no page of ") != NULL;
+            relays_off |= strstr(line, "cannot be made executable") != NULL;
+        }
+        if (f)
+            fclose(f);
+        check(pages >= 3 && !lacks, "with the two pages taken that the first build asked for first, pages for the relays, the helpers' stubs and the tick are still found: the log says where each lies (three lines or more), and never that there is none");
+        check(!relays_off, "no page of relays or stubs failed to become executable (the natives of the class that is not relayed are registered without any relay page)");
+    }
     printf("%s in %s\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
     if (failures)
         return 1;

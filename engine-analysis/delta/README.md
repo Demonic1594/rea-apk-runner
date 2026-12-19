@@ -146,8 +146,10 @@ the time left shown in the corner of its window kept the real time: they are not
 (through the library, by `syscall()`, by name through `dlsym`, nor through its own `svc #0` stubs, all watched now).
 The window is drawn by scripts of the game's language. Its clock is `os.date` (it reads `time()` once a second): a
 place of the game's own library, `libroblox.so`, which `held-callers` gives the held clock. Its time left is the key's
-end less `tick()`, and `tick()` reads no clock at all: the game computes it as a starting value plus a stopwatch (so
-that a changed clock on the phone does not move it), which is why every hold left it real. The game's `tick` (found
+end less `tick()`, and `tick()` reads no clock that a hook sees: the game computes it from the counter the processor
+keeps from the phone's start (`cntvct_el0`) and one starting value taken at the first use (so that a changed clock on
+the phone does not move it), which is why every hold left it real. Every ten seconds the log says how often the
+scripts asked the tick (`tick: the scripts asked the game's tick N time(s) in 10 s`). The game's `tick` (found
 by its name in the game's own tables: `named-tables.yml` on the runner reads them) is therefore exchanged for a
 replacement of the shim's: it asks the game's helper for the real tick and, once the hold is engaged, answers with the
 held time plus the part of the time since that is less than half a minute. The count in the window stands still, and
@@ -161,9 +163,13 @@ time — the engine can be given the shim's tables in place of Android's: copies
 or read a string, or call a method write the call down (names; lengths of strings, never what they say), and all do
 what was asked with the thread's real table. The natives the engine registers are wrapped by a small relay (one
 instruction of the engine's code is not touched: the relay sits between Java's call and the native) so that the
-engine is handed the shim's table. Only the natives of the classes named in `jni-classes` are wrapped. It has not
-run on a phone before this build: it is off unless `jni-watch` is there, a run that dies with it on is not followed
-by another that has it (`jni-watch-failed`), and a number in `jni-watch` says from which start of the build on.
+engine is handed the shim's table. Only the natives of the classes named in `jni-classes` are wrapped. It is off
+unless `jni-watch` is there, a run that dies with it on is not followed by another that has it (`jni-watch-failed`),
+and a number in `jni-watch` says from which start of the build on. On the phone it has stood two starts. There the
+engine asked Java for a setting of `Settings.Secure` by a name of 10 characters and read a string of 16 (the shape of
+the device's id, `android_id`), then for the package's name and version, its data directory, the external storage's
+directory and the screen's size: so the licence is most likely bound to the device's id, which Android gives
+differently to each signature, user and device — and a key will not carry to another phone.
 
 **Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
 each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be
@@ -174,6 +180,20 @@ shim exchanges that first word for a jump to a stub of its own that writes down 
 the chain of frames above it, then does the word and goes on. So one start of the build draws the map of the licence
 check — the functions to read in Ghidra (`ghidra.yml`) — for the patch that would make the check say yes, which is
 what a build like Kawaii's must have done.
+
+**Where the jumps go.** The relays of the engine's own calls to the kernel, the stubs at its helpers and the
+replacement of the game's `tick` each begin with one instruction exchanged for a jump: a jump of the processor
+reaches 128 MB, so each needs a page of its own within reach. The first build asked the kernel for such a page at
+two fixed distances from the engine, by addresses that were not whole pages; this kernel (6.6) refuses
+`MAP_FIXED_NOREPLACE` at such an address, the refusal was taken for a kernel without the flag, and what was left was
+one try on each side: the relays came on one start and not on another, and the stubs and the `tick` never. Now the
+map of the memory (`/proc/self/maps`) is read, and the page is the free one next to the range: the first above it,
+else the last below it, always a whole page, and always within reach of both ends of the range. When the memory is
+taken all round, a page is borrowed from what the linker reserves between the parts of a library and never uses (a
+page without rights between two mapped parts of one file), nearest first. Such a page belongs to a file, and a file's
+page is refused execution once it has been writable: it is made executable first, then written, then executable only.
+Each page found is a `map:` line in the log, and when there is none the line says what the map held in reach. A
+borrowed page is put back as it was if it is not used.
 
 **A phone where nobody writes the files.** A file that is not there leaves the build its defaults: once a licence has
 been seen the key service is not reached, the engine's own calls to the kernel are relayed, the clock of the game's

@@ -107,6 +107,7 @@ jlong fake_native_start(JNIEnv *env, jclass c, jint a, jstring s) {
     return r;
 }
 jstring fake_native_context(JNIEnv *env, jclass c) { (void)c; return JNI_TABLE(env)->NewStringUTF(env, "https://platoboost.com/key/1/check?x=1"); }
+void *fake_native_quote(JNIEnv *env, jclass c, void *b) { (void)env; (void)c; return b; }   /* a native of another class: its own table, as before */
 jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)reserved;
     JNIEnv *env = NULL;
@@ -116,6 +117,9 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     JNINativeMethod m[2] = {{"nativeStart", "(ILjava/lang/String;)J", (void *)fake_native_start},
                             {"nativeContext", "()Ljava/lang/String;", (void *)fake_native_context}};
     JNI_TABLE(env)->RegisterNatives(env, c, m, 2);
+    jclass q = JNI_TABLE(env)->FindClass(env, "com/roblox/engine/jni/NativeQuoteInterface");   /* as the engine does: natives of other classes too */
+    JNINativeMethod qm[1] = {{"requestResponseContinue", "([B)[B", (void *)fake_native_quote}};
+    JNI_TABLE(env)->RegisterNatives(env, q, qm, 1);
     g_system = JNI_TABLE(env)->FindClass(env, "java/lang/System");
     m_time = JNI_TABLE(env)->GetStaticMethodID(env, g_system, "currentTimeMillis", "()J");
     g_secure = JNI_TABLE(env)->FindClass(env, "android/provider/Settings$Secure");
@@ -137,7 +141,7 @@ double cen_tick_helper(void) { struct timespec ts; if (clock_gettime(CLOCK_REALT
 void cen_push_number(void *L, double v) { *(double *)L = v; }
 int cen_tick(void *L) { cen_push_number(L, cen_tick_helper()); return 1; }
 C
-"$CC" -O1 -fPIC -shared -o "$WORK/libcensus.so" "$WORK/libcensus.c"
+"$CC" -O1 -fPIC -shared -Wl,-z,separate-code -o "$WORK/libcensus.so" "$WORK/libcensus.c"   # its parts apart, as the game's library has them: pages the linker reserves between them
 nm -D --defined-only "$WORK/libzstd-jni-1.5.7-6.so" | awk '$2 == "T" && $3 !~ /^_(init|fini)$/ {print $3}' | sort -u > "$WORK/exported"
 sort -u "$SRC/exports.txt" > "$WORK/expected"
 if ! cmp -s "$WORK/exported" "$WORK/expected"; then echo "FAIL the host build does not export exactly exports.txt"; diff "$WORK/expected" "$WORK/exported" || true; exit 1; fi
