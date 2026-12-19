@@ -428,9 +428,10 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           reads of them is written down as numbers
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
-     standin-records      what the stand-in keeps of the key service's answers (whole answers, never requests: they may
-                          hold things of the key's; the file is the build's and the phone's alone). Deleted, the next
-                          request of a kind is asked of the real service again and kept anew
+     standin-records      what the stand-in keeps of the key service's answers, for each kind of request (a name, a
+                          method, a path without its query): the whole answer, never anything of the request. The file
+                          is the build's and the phone's alone. Deleted, the next request of each kind is asked of the
+                          real service again and kept anew
      standin-off          while it exists, the stand-in leads nothing: the engine talks to the key service itself
      standin-ask          while it exists, nothing is answered from the recordings: the real service is asked every
                           time (answers are still kept)
