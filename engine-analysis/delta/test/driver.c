@@ -265,6 +265,113 @@ static void unfill(void) {
     g_filled_n = 0;
 }
 
+/* The same shim, as a build that brings its licence and its settings (run.sh compiles it with a bundle): on a phone
+   where the app has just been installed there is nothing in the trace folder and nothing in Delta's folder. */
+static const char *const BUNDLED_DOT = "BUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\nBUNDLED-LICENCE\n";
+static const char *const BUNDLED_KEY = "the-key-the-build-brings\n";
+
+static int file_starts(const char *path, const char *text) {    /* does the file hold this text at its start? */
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    size_t n = strlen(text);
+    char buf[600];
+    size_t got = fread(buf, 1, n < sizeof buf ? n : sizeof buf, f);
+    fclose(f);
+    return got == n && memcmp(buf, text, n) == 0;
+}
+
+static int bundled(const char *dir) {
+    char p[4096], a[4096], b[4096], ca[4096], cb[4096], line[1024];
+    snprintf(a, sizeof a, "%s/licence/.license", dir);
+    snprintf(b, sizeof b, "%s/licence/license", dir);
+    snprintf(ca, sizeof ca, "%s/trace/licence/.license", dir);
+    snprintf(cb, sizeof cb, "%s/trace/licence/license", dir);
+    long long moment = 0;
+    {
+        snprintf(p, sizeof p, "%s/bundle/licence/seen-at", dir);
+        FILE *f = fopen(p, "r");                                  /* the bundle's moment: the shim was given it compiled in */
+        if (f && fgets(line, sizeof line, f))
+            moment = atoll(line);
+        if (f)
+            fclose(f);
+    }
+    remove(ca);
+    remove(cb);
+    snprintf(p, sizeof p, "%s/trace/licence/seen-at", dir);
+    remove(p);                                                    /* a phone where the app has just been installed: no copy, no moment */
+    remove(a);
+    remove(b);
+    check(access(a, R_OK) != 0 && access(b, R_OK) != 0 && access(ca, R_OK) != 0, "a phone where the app has just been installed: no licence in Delta's folder, and no copy");
+    snprintf(p, sizeof p, "%s/libzstd-jni-1.5.7-6.so", dir);
+    void *shim = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+    if (!shim) {
+        printf("FAIL the shim does not load: %s\n", dlerror());
+        return 1;
+    }
+    jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(shim, "JNI_OnLoad");
+    check(onload && onload(&g_vm, (void *)0x5678) == 0x00010006, "the shim's JNI_OnLoad returns what the engine's did");
+    void *real = dlopen("libzstd-jni-1.5.7-6.real.so", RTLD_NOW | RTLD_NOLOAD);
+    void *own = real ? dlsym(real, "fake_native_start") : NULL;
+    check(g_natives_n == 2 && g_natives[0].fnPtr != own, "a build that brings a fixed id gives the engine the shim's tables from the first start (no file is needed for it)");
+    check(access(a, R_OK) == 0 && access(b, R_OK) == 0 && file_starts(a, BUNDLED_DOT) && file_starts(b, BUNDLED_KEY), "before the engine starts, the licence the build brings is in Delta's folder by itself");
+    check(access(ca, R_OK) == 0 && access(cb, R_OK) == 0, "and its copy is kept in the trace folder by itself");
+    {
+        long long seen = 0;
+        snprintf(p, sizeof p, "%s/trace/licence/seen-at", dir);
+        FILE *f = fopen(p, "r");
+        if (f && fgets(line, sizeof line, f))
+            seen = atoll(line);
+        if (f)
+            fclose(f);
+        check(seen == moment && moment > 0, "with the moment the licence was first seen, as the build brings it (the hold is counted from it)");
+    }
+    {
+        g_java_ms = (jlong)time(NULL) * 1000 + 7;
+        JNIEnv *env = (JNIEnv *)&g_env;
+        jlong (*native)(JNIEnv *, jclass, jint, jstring) = (jlong (*)(JNIEnv *, jclass, jint, jstring))g_natives[0].fnPtr;
+        jlong r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
+        check(r == g_java_ms + 16 + 5 + 'F' + 34 + 1080 + 1920 + 320, "the engine is given the fixed id the build brings, and the fixed Android level and screen (the density too, and the property empty)");
+    }
+    int (*fake_unlink)(const char *) = real ? (int (*)(const char *))dlsym(real, "fake_unlink") : NULL;
+    int (*fake_stat_lic)(const char *) = real ? (int (*)(const char *))dlsym(real, "fake_stat_lic") : NULL;
+    check(fake_unlink && fake_stat_lic, "the fake engine can look for its licence, and take a file away");
+    check(fake_unlink && fake_unlink(a) == 0 && access(a, R_OK) == 0, "the licence the build brings is kept: the engine's request to take it away is not carried out");
+    remove(a);
+    remove(b);
+    check(fake_stat_lic && fake_stat_lic(a) == 0 && access(a, R_OK) == 0 && access(b, R_OK) == 0, "when the engine looks for its licence and it is not there, it is put back first (both files)");
+    {
+        FILE *f = fopen(a, "w");                                   /* a licence that is not the copy's, of a licence's size */
+        if (f) {
+            for (int i = 0; i < 8; i++)
+                fputs("ANOTHER-LICENCE\n", f);
+            fclose(f);
+        }
+    }
+    check(fake_stat_lic && fake_stat_lic(a) == 0 && !file_starts(a, BUNDLED_DOT), "a licence that is not the copy's is not replaced while the engine runs (it becomes the copy's, or is replaced, at the next start)");
+    onload(&g_vm, (void *)0x5678);
+    check(file_starts(a, BUNDLED_DOT), "at the next start it is replaced by the copy's");
+    {
+        snprintf(p, sizeof p, "%s/test-log.txt", dir);
+        FILE *f = fopen(p, "r");
+        int brings = 0, said_id = 0, said_facts = 0, said_hold = 0, said_tick = 0, said_back = 0;
+        while (f && fgets(line, sizeof line, f)) {
+            brings |= strstr(line, "the licence: the build brings one") != NULL;
+            said_id |= strstr(line, "a fixed one, which the build brings") != NULL;
+            said_facts |= strstr(line, "brought by the build") != NULL;
+            said_hold |= strstr(line, "(1 h after it)") != NULL;
+            said_tick |= strstr(line, "moved by 0.25 hour(s) for the scripts (brought by the build)") != NULL;
+            said_back |= strstr(line, "the engine looked for it and it was not there") != NULL;
+        }
+        if (f)
+            fclose(f);
+        check(brings && said_id && said_facts, "the log says what the build brings (the licence, the fixed id, the fixed facts), and nothing of the key");
+        check(said_hold && said_tick, "the hold and the tick's shift are the build's when no file names them");
+        check(said_back, "the log says that the licence was put back when the engine looked for it");
+    }
+    return 2;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);                             /* a line is out when it is printed: the last says where a crash is */
     java_make();
@@ -277,6 +384,17 @@ int main(int argc, char **argv) {
     sigaction(SIGILL, &sa, NULL);
     const char *dir = argv[1];
     char p[4096];
+    if (argc > 2 && strcmp(argv[2], "bundled") == 0) {            /* the build that brings its licence: these checks, then out through the engine's exit */
+        (void)bundled(dir);
+        printf("%s in %s (a build that brings its licence)\n", failures ? "SOMETHING FAILED" : "ALL GOOD", dir);
+        if (failures)
+            return 1;
+        void *eng = dlopen("libzstd-jni-1.5.7-6.real.so", RTLD_NOW | RTLD_NOLOAD);
+        void (*fake_exit)(int) = eng ? dlsym(eng, "fake_exit") : NULL;
+        if (fake_exit)
+            fake_exit(7);
+        return 2;
+    }
     snprintf(p, sizeof p, "%s/libzstd-jni-1.5.7-6.so", dir);
     void *shim = dlopen(p, RTLD_NOW | RTLD_LOCAL);
     if (!shim) {

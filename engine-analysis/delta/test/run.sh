@@ -90,6 +90,7 @@ long fake_via_dlsym(void) {
 }
 int fake_resolve(const char *host) { struct addrinfo *res = 0; int r = getaddrinfo(host, "443", 0, &res); if (r == 0) freeaddrinfo(res); return r; }
 int fake_unlink(const char *path) { return unlink(path); }      /* the engine takes a file away, as it does the licence's */
+int fake_stat_lic(const char *path) { struct stat st; return stat(path, &st); }   /* the engine asks whether its licence is there */
 long fake_helper(long a, long b) { volatile char pad[96]; pad[0] = (char)a; return a + b + pad[0]; }   /* a helper as the engine's for the licence: it begins with the allocation of its stack frame */
 __attribute__((visibility("hidden"))) long fake_helper_inner(long a, long b) { volatile char pad[32]; pad[0] = (char)a; (void)pad; return a + b + 1; }
 /* a helper that begins with a call, as the engine's function that checks the licence does (the compiler here would not make one itself) */
@@ -181,13 +182,39 @@ set +e
 "$WORK/driver" "$WORK" 2> "$WORK/driver.err"
 rc=$?
 set -e
+if [ $rc -eq 7 ]; then                                            # ---- the same shim, as a build that brings its licence and its settings
+    B="$WORK/bundled"
+    rm -rf "$B"
+    mkdir -p "$B/bundle/licence" "$B/trace" "$B/licence"
+    printf 'BUNDLED-LICENCE\n%.0s' 1 2 3 4 5 6 7 8 > "$B/bundle/licence/.license"
+    printf 'the-key-the-build-brings\n' > "$B/bundle/licence/license"
+    date +%s > "$B/bundle/licence/seen-at"
+    printf 'FEDCBA9876543210\n' > "$B/bundle/device-id"
+    printf 'sdk 34\nwidth 1080\nheight 1920\ndpi 320\nserial\n' > "$B/bundle/device-profile"
+    printf '1\n' > "$B/bundle/hold-hours"
+    printf '0.25\n' > "$B/bundle/tick-shift"
+    python3 "$SRC/bundle.py" "$B/bundle" "$B/bundle.h" > /dev/null
+    "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
+        -include "$B/bundle.h" -Wl,-z,max-page-size=16384 -o "$B/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" -ldl -lpthread -lm
+    cp "$WORK/libzstd-jni-1.5.7-6.real.so" "$WORK/libcensus.so" "$B/"
+    export LD_LIBRARY_PATH="$B" DELTA_DUMP_DIR="$B" DELTA_DUMP_TRACE_DIR="$B/trace" DELTA_DUMP_LICENCE_DIR="$B/licence"
+    set +e
+    "$WORK/driver" "$B" bundled 2> "$B/driver.err"
+    rc=$?
+    set -e
+fi
 if [ $rc -eq 7 ]; then                                        # the driver ends through the fake engine's exit(7): the hook must report it
-    if grep -q "the engine leaves: exit(7)" "$WORK/test-log.txt"; then echo "ok   the engine's exit is reported in the log"; rc=0; else echo "FAIL the engine's exit(7) is not in the log"; rc=1; fi
+    L="$WORK/test-log.txt"; [ -f "$WORK/bundled/test-log.txt" ] && L="$WORK/bundled/test-log.txt"
+    if grep -q "the engine leaves: exit(7)" "$L"; then echo "ok   the engine's exit is reported in the log"; rc=0; else echo "FAIL the engine's exit(7) is not in the log"; rc=1; fi
 elif [ $rc -eq 0 ]; then
     echo "FAIL the driver did not end through the engine's exit"; rc=1
 fi
 echo "--- the files of the trace ---"
 (cd "$WORK/trace" && find . -type f | sort | tr '\n' ' '); echo
+if [ -f "$WORK/bundled/test-log.txt" ]; then
+    echo "--- the build that brings its licence: its log ---"
+    grep -a "the licence\|brings\|the device facts\|the hold\|tick: the game" "$WORK/bundled/test-log.txt" | cut -c1-230
+fi
 echo "--- the shim's log ---"
 grep -v " in the slot at " "$WORK/test-log.txt" 2>/dev/null || true
 echo "   ($(grep -c " in the slot at " "$WORK/test-log.txt" 2>/dev/null || echo 0) hook(s) placed in slots)"

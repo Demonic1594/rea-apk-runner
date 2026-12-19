@@ -69,6 +69,12 @@ int __system_property_get(const char *name, char *value);       /* Android's; na
 #include "names.h"
 #include "jni_table.h"
 
+/* What the build brings: bundle.h, made by bundle.py from the build's sealed bundle and given to the compiler by
+   build.sh (DELTA_BUNDLE_H). A build can bring a licence made under a fixed device id — so that it belongs to no
+   phone — and the settings that go with it. The macros BUNDLE_... exist only when the build brings the thing; the
+   files of the trace folder stand above them. Such a build sets itself up: install, start, and the licence is in
+   place before the engine first looks for it. */
+
 #define REAL_NAME     "libzstd-jni-1.5.7-6.real.so"
 #define SHIM_VERSION  "1"
 #define LOG_TAG       "DeltaDump"
@@ -487,7 +493,16 @@ static const char *time_text(long long t) {
    to see it (a certificate is checked against it). They are return addresses in this build of the engine (every build
    is obfuscated afresh: the addresses are others in another), named by the trace's "clock:" lines that come between
    its network calls: those of the certificate's check, and of the resolver's and the connection's timing. */
+#ifdef BUNDLE_HOLD_HOURS
+#define HOLD_HOURS BUNDLE_HOLD_HOURS                              /* the build brings it */
+#else
 #define HOLD_HOURS 4.0
+#endif
+#ifdef BUNDLE_TICK_SHIFT
+#define TICK_SHIFT_DEFAULT BUNDLE_TICK_SHIFT                      /* the build brings it */
+#else
+#define TICK_SHIFT_DEFAULT 0.0
+#endif
 static const uintptr_t REAL_TIME_CALLERS[] = {0xeb72f4, 0xeb775c, 0xeb7f70, 0xde5398, 0x10e6cb0};
 
 static pthread_mutex_t g_tune = PTHREAD_MUTEX_INITIALIZER;        /* one reader of the files at a time; the engine's side reads the memory without it */
@@ -614,13 +629,32 @@ static void profile_read(void) {
         }
         fclose(f);
     }
+    else {                                                       /* no file: what the build brings */
+#ifdef BUNDLE_SDK
+        p.sdk = BUNDLE_SDK;
+#endif
+#ifdef BUNDLE_WIDTH
+        p.width = BUNDLE_WIDTH;
+#endif
+#ifdef BUNDLE_HEIGHT
+        p.height = BUNDLE_HEIGHT;
+#endif
+#ifdef BUNDLE_DPI
+        p.dpi = BUNDLE_DPI;
+#endif
+#ifdef BUNDLE_SERIAL
+        snprintf(p.serial, sizeof p.serial, "%s", BUNDLE_SERIAL);
+        p.serial_n = (int)strlen(p.serial);
+#endif
+    }
     if (memcmp(&p, &g_profile, sizeof p) == 0)
         return;
     g_profile = p;
     if (p.sdk > 0 || p.width > 0 || p.height > 0 || p.dpi > 0 || p.serial_n >= 0) {
         g_profile_said = 0;
-        say("the device facts: the engine is given fixed ones from now on, from the file %s (sdk %d, width %d, height %d, dpi %d, serial a string of %d character(s))",
-            TP(F_PROFILE), p.sdk, p.width, p.height, p.dpi, p.serial_n);
+        say("the device facts: the engine is given fixed ones from now on (sdk %d, width %d, height %d, dpi %d, serial a string of %d character(s)); %s%s%s",
+            p.sdk, p.width, p.height, p.dpi, p.serial_n, access(TP(F_PROFILE), R_OK) == 0 ? "named in the file " : "brought by the build",
+            access(TP(F_PROFILE), R_OK) == 0 ? TP(F_PROFILE) : "", access(TP(F_PROFILE), R_OK) == 0 ? ", where it names them" : ", where the file names none");
     } else if (g_profile_said)
         say("the device facts: the file %s fixes nothing any more: the phone's own again", TP(F_PROFILE));
 }
@@ -645,12 +679,23 @@ static void devid_read(void) {
         }
         fclose(f);
     }
+    int brought = 0;                                             /* a fixed id the build brings, when the file is not there */
+#ifdef BUNDLE_DEVICE_ID
+    if (now == 0) {
+        memcpy(g_devid, BUNDLE_DEVICE_ID, 17);
+        now = 1;
+        brought = 1;
+    }
+#endif
     if (now == was)
         return;
     was = now;
     if (now == 1) {
         g_devid_said = 0;
-        say("the device id: from now on Java's answer to the engine is a fixed one, from the file %s (never written down)", TP(F_DEVID));
+        if (brought)
+            say("the device id: from now on Java's answer to the engine is a fixed one, which the build brings (never written down)");
+        else
+            say("the device id: from now on Java's answer to the engine is a fixed one, from the file %s (never written down)", TP(F_DEVID));
     } else if (now == 2)
         say("the device id: the file %s does not hold sixteen hexadecimal characters, as Android's id does: it is not used", TP(F_DEVID));
     else if (g_devid_said)
@@ -665,7 +710,7 @@ static void tune_refresh(void) {
     profile_read();
     double hours = number_in(TP(F_HOLD), HOLD_HOURS);
     long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
-    double tick_shift = number_in(TP(F_TICKSHIFT), 0.0) * 3600.0, tick_was = g_tick_shift;
+    double tick_shift = number_in(TP(F_TICKSHIFT), TICK_SHIFT_DEFAULT) * 3600.0, tick_was = g_tick_shift;
     if (hours > 0 && seen > 0)
         hold = seen + (long long)(hours * 3600.0);
     int licensed = access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0;
@@ -711,7 +756,8 @@ static void tune_refresh(void) {
     if (first || shift != shift_was)
         say("the engine's clock runs %+lld s against the phone's (the file %s)", shift, TP(F_SHIFT));
     if (first || tick_shift != tick_was)
-        say("tick: the game's tick is moved by %g hour(s) for the scripts (the file %s)", tick_shift / 3600.0, TP(F_TICKSHIFT));
+        say("tick: the game's tick is moved by %g hour(s) for the scripts (%s%s)", tick_shift / 3600.0, access(TP(F_TICKSHIFT), R_OK) == 0 ? "the file " : "brought by the build",
+            access(TP(F_TICKSHIFT), R_OK) == 0 ? TP(F_TICKSHIFT) : "");
     if (first || hold != hold_was)
         say(hold ? "the hold: the licence was first seen at %s; the engine's clock will not go past %s (%g h after it)"
                  : "the hold: none (no licence seen yet, or hold-hours is 0)",
@@ -875,13 +921,19 @@ static FILE *hook_fopen64(const char *path, const char *mode) {
     return r;
 }
 
+static int licence_ensure(int periodic);                         /* below: the engine looks for its licence, and it is there */
+
 static int hook_stat(const char *path, struct stat *st) {
+    if (path && (strcmp(path, g_lic[0]) == 0 || strcmp(path, g_lic[1]) == 0))
+        licence_ensure(0);
     int r = real_stat(path, st);
     TRACE(120, "file: stat(\"%s\") -> %d%s, from %s", path ? path : "(null)", r, (r == 0 && st && S_ISDIR(st->st_mode)) ? ", a directory" : "", where(CALLER));
     return r;
 }
 
 static int hook_lstat(const char *path, struct stat *st) {
+    if (path && (strcmp(path, g_lic[0]) == 0 || strcmp(path, g_lic[1]) == 0))
+        licence_ensure(0);
     int r = real_lstat(path, st);
     TRACE(60, "file: lstat(\"%s\") -> %d, from %s", path ? path : "(null)", r, where(CALLER));
     return r;
@@ -1075,9 +1127,13 @@ static int licence_follow(void) {
 }
 
 /* Before the engine starts: the licence files are made the copy's again. Returns 1 if a file was put back. */
+static int bundle_licence(void);                                /* below */
+
 static int keep_licence(void) {
-    if (access(TP(F_LIC_DOT), R_OK) != 0 || access(TP(F_LIC_KEY), R_OK) != 0)
-        return licence_follow();                                   /* no copy yet: what lies there is taken as ours */
+    if (access(TP(F_LIC_DOT), R_OK) != 0 || access(TP(F_LIC_KEY), R_OK) != 0) {
+        if (!bundle_licence())                                    /* the build brings a licence: its copy is the one kept */
+            return licence_follow();                               /* no copy, and the build brings none: what lies there is taken as ours */
+    }
     if (access(TP(F_NORESTORE), F_OK) == 0)
         return 0;
     char ldir[PATH_MAX];                                          /* Delta's folder may not exist yet on a phone where the app has just been installed */
@@ -1107,6 +1163,76 @@ static int keep_licence(void) {
         say("the licence: %s: %d of its 2 file(s) put back from the copy%s", others ? "files not ours lay in Delta's folder" : "the engine did not find its licence",
             put, others ? " (the others' are kept in licence/not-ours)" : "");
     return put != 0;
+}
+
+#if defined(BUNDLE_LICENCE_DOT_LEN) && defined(BUNDLE_LICENCE_KEY_LEN) && defined(BUNDLE_SEEN_AT)
+#define HAS_BUNDLE_LICENCE 1
+#endif
+
+/* The licence the build brings. Its copy in the trace folder is made from the bundle when there is none, with the
+   moment the licence was first seen (the hold is counted from it, as on the phone the licence was made on). Returns 1
+   when the copy was made. Nothing is written down of it. */
+static int bundle_licence(void) {
+#ifdef HAS_BUNDLE_LICENCE
+    if (access(TP(F_LIC_DOT), R_OK) == 0 && access(TP(F_LIC_KEY), R_OK) == 0)
+        return 0;
+    if (mkdirs(TP(F_LIC_DIR)) != 0)
+        return 0;                                                  /* not writable yet (the access to all files is asked for at the app's start) */
+    FILE *f = fopen(TP(F_LIC_DOT), "wb");
+    if (!f)
+        return 0;
+    size_t a = fwrite(BUNDLE_LICENCE_DOT, 1, BUNDLE_LICENCE_DOT_LEN, f);
+    fclose(f);
+    f = fopen(TP(F_LIC_KEY), "wb");
+    size_t b = f ? fwrite(BUNDLE_LICENCE_KEY, 1, BUNDLE_LICENCE_KEY_LEN, f) : 0;
+    if (f)
+        fclose(f);
+    f = fopen(TP(F_SEEN), "w");
+    if (f) {
+        fprintf(f, "%.0f\n", (double)BUNDLE_SEEN_AT);
+        fclose(f);
+    }
+    if (a != BUNDLE_LICENCE_DOT_LEN || b != BUNDLE_LICENCE_KEY_LEN) {
+        remove(TP(F_LIC_DOT));
+        remove(TP(F_LIC_KEY));
+        say("the licence: the build brings one, but its copy could not be made in %s", TP(F_LIC_DIR));
+        return 0;
+    }
+    say("the licence: the build brings one: its copy is kept in %s, first seen %s", TP(F_LIC_DIR), time_text(BUNDLE_SEEN_AT));
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* The engine is about to look for its licence (it asks the library whether the files are there): they are there. Only
+   what is missing is put back — a licence that is not the copy's is left alone here, and becomes the copy's or is
+   replaced at the next start, as ever. So a build that brings its licence sets itself up on a phone where the app
+   has just been installed, as soon as the storage can be written. Returns 1 when a file was put back. */
+static int licence_ensure(int periodic) {
+    static uint64_t last;
+    uint64_t now = now_ms();
+    if (periodic) {                                                /* the thread that reads the files looks once a second; the engine's own look is answered at once */
+        if (now - last < 1000)
+            return 0;
+        last = now;
+    }
+    int made = bundle_licence(), put = 0;
+    for (int i = 0; i < 2; i++)
+        if (access(TP(COPY_OF[i]), R_OK) == 0 && access(g_lic[i], R_OK) != 0 && copy_file(TP(COPY_OF[i]), g_lic[i]) == 0)
+            put++;
+    if (made || put) {
+        say("the licence: the engine looked for it and it was not there: %d of its 2 file(s) put back from the copy", put);
+        tune_refresh();
+    }
+    return put != 0;
+}
+#endif
+
+#if !DELTA_KEEP_LICENCE
+static int licence_ensure(int periodic) {                        /* a build that keeps no licence puts none back */
+    (void)periodic;
+    return 0;
 }
 #endif
 
@@ -3644,6 +3770,9 @@ static void *tuner(void *arg) {
     (void)arg;
     for (int tick = 0;; tick++) {
         tune_refresh();
+#if DELTA_KEEP_LICENCE
+        licence_ensure(1);                                        /* the storage may have become writable just now (the access granted) */
+#endif
         if (g_valve_since && now_ms() - g_valve_since > 60000)       /* the valve: the run stood a minute with what was switched on */
             valves_closed();
         if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */

@@ -18,6 +18,11 @@ name: delta-dump
 #   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
 #   keep_licence   1 (the default): the shim keeps Delta's licence and holds the engine's clock, so that the licence does
 #                  not run out; 0: a build that only traces
+#   bundle         a sealed bundle on the release `targets` (a directory packed as a tar and sealed with tools/assets.sh's
+#                  sealdir, e.g. delta-share-bundle.tar.gz): what the build is to set up by itself on a phone, so that
+#                  nothing is copied there by hand: licence/.license, licence/license, licence/seen-at (a licence made
+#                  under a fixed device id), device-id, device-profile, hold-hours, tick-shift. bundle.py makes its header
+#                  on the runner (work/bundle.h: it holds a key, and is kept nowhere). Empty: the build brings nothing
 #
 # The output is the artifact delta-dump-build, holding <out_name>.apk.enc (sealed with ASSET_KEY). Nothing here runs
 # the app: the first run is on the user's phone (engine-analysis/delta/README.md).
@@ -53,6 +58,10 @@ on:
         description: '1 (the default): the shim keeps Delta''s licence and holds the engine''s clock, so that the licence does not run out; 0: a build that only traces'
         required: false
         default: '1'
+      bundle:
+        description: 'A sealed bundle on the release targets (sealdir), holding what the build is to set up by itself: licence/.license, licence/license, licence/seen-at, device-id, device-profile, hold-hours, tick-shift. Empty: nothing'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -78,13 +87,29 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Open the bundle (what the build is to set up by itself)
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work out keys
+          if [ -z "$BUNDLE" ]; then echo "the build brings nothing"; exit 0; fi
+          python3 -m pip install --quiet cryptography
+          source tools/assets.sh
+          assets work "$BUNDLE"
+          mkdir -p work/bundle
+          tar -xf "work/$BUNDLE" -C work/bundle --strip-components=1
+          python3 engine-analysis/delta/bundle.py work/bundle work/bundle.h
+          rm -rf work/bundle "work/$BUNDLE"
+          echo "DELTA_BUNDLE_H=$PWD/work/bundle.h" >> "$GITHUB_ENV"
+
       - name: Build the shim
         env:
           TAG: ${{ inputs.tag || 'delta' }}
           DELTA_KEEP_LICENCE: ${{ inputs.keep_licence || '1' }}
         run: |
           set -euo pipefail
-          mkdir -p work out keys
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
           engine-analysis/delta/build.sh "$NDK" "$PWD/work/libzstd-jni-1.5.7-6.so" "$TAG"
           sha256sum work/libzstd-jni-1.5.7-6.so | tee out/shim.sha256

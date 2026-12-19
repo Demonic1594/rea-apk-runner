@@ -190,11 +190,19 @@ between phones is the Android level and the screen; `device-profile` fixes them 
 written down as numbers (`jni: the engine reads Build$VERSION.SDK_INT: ...`), which is how a phone's own values are
 taken for its profile.
 
-For another phone, then: the build, and a copy of the trace folder's `device-id`, `device-profile`, `hold-hours`,
-`tick-shift`, `held-callers` and `licence/` (the copy and its moment). On a phone where the app has just been
-installed: start it once, allow the access to all files it asks for, close it; put the files into
-`/storage/emulated/0/KawaiiDebug/delta-trace/`; start it again. The shim makes Delta's folder itself where it puts
-the licence back, so the order of the folders does not matter.
+**A build that sets itself up (the bundle).** Nothing has to be copied to the other phone by hand. A build can bring
+the licence and the settings that go with it, compiled into the shim: `bundle.py` turns a directory —
+`licence/.license`, `licence/license`, `licence/seen-at`, `device-id`, `device-profile`, `hold-hours`, `tick-shift`,
+as they lie in the trace folder of the phone the key was entered on — into a header (`BUNDLE_...`), and `build.sh`
+compiles the shim with it (`DELTA_BUNDLE_H`; the workflow's input `bundle` names the directory packed and sealed on
+the release, opened on the runner into `work/bundle.h`, which is kept nowhere). The bundle holds a key: it is never
+committed and never printed; the workflow says its shape only. The files of the trace folder stand above the bundle
+where they exist. Such a build on a phone where the app has just been installed: install it, start it, allow the
+access to all files it asks for (the app's own requirement: its files lie in the shared storage) — and the licence
+is in place before the engine first looks for it. For the shim makes the copy from the bundle as soon as the storage
+can be written, puts the two files into Delta's folder before the engine starts, and again, at once, whenever the
+engine asks the library whether the files are there and they are not; the fixed id and the fixed facts are the
+build's from the first start on, so the engine is given the shim's tables from the first start too.
 
 **The licence is kept.** The engine takes its licence files away through the library's `unlink` (seen at a failed
 check: `exists`, `remove_file`, `unlink`, for each file). While a copy is kept, a request of the engine to `unlink`,
