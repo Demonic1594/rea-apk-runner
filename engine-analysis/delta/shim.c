@@ -1611,11 +1611,7 @@ static const char *jni_from(uintptr_t a) {
         snprintf(b, 112, "E+0x%llx", (unsigned long long)(a - g_base));
         return b;
     }
-#if defined(__ANDROID__)
-    Dl_Info di;                                                  /* Android's name for it; a desktop's is Dl_info */
-#else
-    Dl_info di;
-#endif
+    Dl_info di;                                                  /* as Android's and a desktop's header name it */
     if (dladdr((void *)a, &di) && di.dli_fname) {
         const char *nm = strrchr(di.dli_fname, '/');
         nm = nm ? nm + 1 : di.dli_fname;
