@@ -1419,7 +1419,7 @@ static void *accept_loop(void *arg) {
             if (c)
                 *c = fd;                                          /* before the thread starts: it reads it */
             pthread_attr_init(&at);
-            pthread_attr_setstacksize(&at, 1024u << 10);          /* a system may give a thread little (musl: 128 KiB): the handshake needs more */
+            pthread_attr_setstacksize(&at, 256u << 10);           /* a system may give a thread little (musl: 128 KiB): the handshake and the answers need more; and a stack is mapped and unmapped with each connection, so no more than that */
             if (!c || pthread_create(&t, &at, serve, c) != 0) {
                 free(c);
                 close(fd);

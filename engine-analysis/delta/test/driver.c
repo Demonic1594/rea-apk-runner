@@ -209,17 +209,75 @@ static void fill_gap(uintptr_t from, uintptr_t to) {
    On the phone the linker reserves a library's room without a name first, so the page has no name (`nameless`); the
    loader here maps those pages readable instead, so it is made by hand: three pages just below an address, of the
    file, without rights, of the file. How many were mapped (3 when all). */
+/* Is the stretch [from, to) free: no mapping of the process lies in it? (the map is read afresh) */
+static int stretch_is_free(uintptr_t from, uintptr_t to) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[1024];
+    int free_ = 1;
+    while (f && fgets(line, sizeof line, f)) {
+        uintptr_t start, end;
+        if (sscanf(line, "%lx-%lx", &start, &end) != 2)
+            break;
+        if (start < to && end > from)
+            free_ = 0;
+    }
+    if (f)
+        fclose(f);
+    return free_;
+}
+
+/* The highest free stretch of `size` byte(s) that ends at most at `below_top` (a gap between two mappings of the
+   process, or above the lowest one): its start, or 0 when there is none */
+static uintptr_t free_stretch_below(size_t size, uintptr_t below_top) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    static uintptr_t spans[8192][2];
+    int n = 0;
+    char line[1024];
+    while (f && fgets(line, sizeof line, f) && n < 8192) {
+        if (sscanf(line, "%lx-%lx", &spans[n][0], &spans[n][1]) == 2)
+            n++;
+    }
+    if (f)
+        fclose(f);
+    for (int i = n - 1; i >= 0; i--) {                           /* the gap before each mapping, from the highest down */
+        uintptr_t gap_end = spans[i][0], gap_start = i > 0 ? spans[i - 1][1] : 0x10000;
+        if (gap_end <= below_top && gap_end >= gap_start + size)
+            return gap_end - size;
+    }
+    return 0;
+}
+
+/* A page without rights between two mapped parts of a file, as the linker on the phone leaves one between the parts of
+   a library: three pages of the file mapped by hand, the middle one without rights (the loader here maps those pages
+   readable instead). Where: right below `below` when those three pages are free — under a library just loaded that is
+   not so here: what the linker keeps about a library it loads is often put right under it; then the highest free
+   stretch below. Nothing lying there is ever written over: the mappings are made only where nothing is
+   (MAP_FIXED_NOREPLACE), and all three are undone when one fails. 3 when made, else 0. */
 static int padding_of(const char *path, char *below, int nameless) {
-    int fd = open(path, O_RDONLY), made = 0;
+    int fd = open(path, O_RDONLY);
     if (fd < 0)
         return 0;
     long ps = g_ps;
-    if (mmap(below - 3 * ps, (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0) == below - 3 * ps &&
-        mmap(below - 2 * ps, (size_t)ps, PROT_NONE, (nameless ? MAP_ANONYMOUS : 0) | MAP_PRIVATE | MAP_FIXED, nameless ? -1 : fd, 0) == below - 2 * ps &&
-        mmap(below - ps, (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0) == below - ps)
-        made = 3;
+    size_t size = (size_t)(3 * ps);
+    uintptr_t at = stretch_is_free((uintptr_t)below - size, (uintptr_t)below) ? (uintptr_t)below - size : free_stretch_below(size, (uintptr_t)below);
+    if (!at || at & ((uintptr_t)ps - 1)) {
+        close(fd);
+        return 0;
+    }
+    void *a = mmap((void *)at, (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0);
+    void *b = a == MAP_FAILED ? a : mmap((void *)(at + ps), (size_t)ps, PROT_NONE, (nameless ? MAP_ANONYMOUS : 0) | MAP_PRIVATE | MAP_FIXED_NOREPLACE, nameless ? -1 : fd, 0);
+    void *c = b == MAP_FAILED ? b : mmap((void *)(at + 2 * ps), (size_t)ps, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0);
     close(fd);
-    return made;
+    if (a != (void *)at || b != (void *)(at + ps) || c != (void *)(at + 2 * ps)) {   /* nothing is half made */
+        if (a == (void *)at)
+            munmap(a, (size_t)ps);
+        if (b == (void *)(at + ps))
+            munmap(b, (size_t)ps);
+        if (c == (void *)(at + 2 * ps))
+            munmap(c, (size_t)ps);
+        return 0;
+    }
+    return 3;
 }
 static void take_habit_pages(void) {
     g_ps = sysconf(_SC_PAGESIZE);
@@ -352,8 +410,9 @@ static int echo_start(void) {                                   /* listens on th
 }
 
 /* Python's TLS as the engine's, against the stand-in, trusting the root named alone (standin_probe.py): 0 when it was
-   answered; 1 when it could not be run (no interpreter told of, none there) */
-static int probe(const char *port, const char *pem) {
+   answered; 1 when it could not be run (no interpreter told of, none there). With `ask` (a path and what the body is
+   to be), the request is made and its body compared; else only the handshake is asked for. */
+static int probe(const char *port, const char *pem, const char *path, const char *expected) {
     const char *src = getenv("DELTA_TEST_SRC");
     char script[4096];
     pid_t pid;
@@ -365,7 +424,10 @@ static int probe(const char *port, const char *pem) {
     if (pid < 0)
         return 1;
     if (pid == 0) {
-        execlp("python3", "python3", script, port, pem, (char *)NULL);
+        if (path)
+            execlp("python3", "python3", script, port, pem, path, expected, (char *)NULL);
+        else
+            execlp("python3", "python3", script, port, pem, (char *)NULL);
         _exit(127);
     }
     if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 127)
@@ -483,6 +545,52 @@ static int bundled(const char *dir) {
             check(first_hold >= 0 && brings_at >= 0 && first_hold < brings_at, "on a phone where the app has just been installed, the hold is engaged before the licence's copy is made: the engine's clock never runs ahead of it, not even in the first start");
         }
         check(said_back, "the log says that the licence was put back when the engine looked for it");
+    }
+    /* ---- the stand-in on a phone where the build is installed fresh: a request of a kind the build brings an answer for
+         is answered with it, and no real service is asked */
+    {
+        char *(*bundle_text)(void) = (char *(*)(void))dlsym(real, "fake_bundle_text");
+        char *bundle = bundle_text ? bundle_text() : NULL;
+        const char *bb = bundle ? strstr(bundle, "-----BEGIN CERTIFICATE-----") : NULL;
+        const char *be = bb ? strstr(bb, "-----END CERTIFICATE-----") : NULL;
+        long pn = bb && be ? (long)(be + 25 - bb) : 0;
+        static char pem[2048], pempath[4096], lpath[4096], port_text[16] = "";
+        int port = 0, brings = 0, asked = 0, pr, wrote = 0;
+        snprintf(lpath, sizeof lpath, "%s/test-log.txt", dir);
+        FILE *lf = fopen(lpath, "r");
+        while (lf && fgets(line, sizeof line, lf)) {
+            const char *at = strstr(line, "stand-in: listening on the loopback, port ");
+            brings |= strstr(line, "the build brings 1 recording(s)") != NULL;
+            asked |= strstr(line, "exchange ") != NULL && strstr(line, "passed on to the real service") != NULL;
+            if (at)
+                sscanf(at + strlen("stand-in: listening on the loopback, port "), "%d", &port);
+        }
+        if (lf)
+            fclose(lf);
+        check(brings && port > 0, "the log says the build brings a recording, and the stand-in listens");
+        if (pn > 300 && pn < (long)sizeof pem - 1) {
+            memcpy(pem, bb, (size_t)pn);
+            pem[pn] = 0;
+            snprintf(pempath, sizeof pempath, "%s/engine-root.pem", dir);
+            wrote = put_text(pempath, pem);
+        }
+        snprintf(port_text, sizeof port_text, "%d", port);
+        pr = port > 0 && wrote ? probe(port_text, pempath, "/public/connectivity", "{\"bundled\":true}") : 1;
+        check(pr != -1, pr == 0 ? "on a phone where the build is installed fresh, a request of a kind the build brings an answer for is answered with that answer"
+                                : pr == 1 ? "Python's TLS is not there, or the stand-in's port or the root was not had: that was not run" : "the request of a kind the build brings an answer for was not answered with it (Python's TLS says so)");
+        {
+            snprintf(lpath, sizeof lpath, "%s/test-log.txt", dir);
+            FILE *lf = fopen(lpath, "r");
+            int passed = 0, replayed = 0;
+            while (lf && fgets(line, sizeof line, lf)) {
+                passed |= strstr(line, "exchange ") != NULL && strstr(line, "passed on to the real service") != NULL;
+                replayed |= strstr(line, "exchange 1: answered from the recording") != NULL;
+            }
+            if (lf)
+                fclose(lf);
+            check(!passed && (replayed || pr == 1), "and the real service was not asked for it (answered from the recording the build brings)");
+        }
+        (void)asked;
     }
     return 2;
 }
@@ -1082,7 +1190,7 @@ int main(int argc, char **argv) {
                 wrote = put_text(path, pem);
             }
             snprintf(port_text, sizeof port_text, "%d", port);
-            pr = said_listen && wrote ? probe(port_text, path) : 1;
+            pr = said_listen && wrote ? probe(port_text, path, NULL, NULL) : 1;
             check(pr == 0 || pr == 1, pr == 0 ? "a client that trusts the root found in the engine's bundle alone trusts the stand-in (Python's TLS, as the engine's, is answered over it)"
                                               : "Python's TLS is not there to be the engine against the stand-in: that was not run");
             (void)lpath;

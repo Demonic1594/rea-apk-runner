@@ -241,6 +241,13 @@ if [ $rc -eq 7 ]; then                                            # ---- the sam
     printf 'sdk 34\nwidth 1080\nheight 1920\ndpi 320\nserial\n' > "$B/bundle/device-profile"
     printf '1\n' > "$B/bundle/hold-hours"
     printf '0.25\n' > "$B/bundle/tick-shift"
+    python3 - "$B/bundle/standin-records" <<'BREC'                   # an answer the build brings: for any name, to the connectivity check
+import sys
+body = b'{"bundled":true}'
+answer = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\nConnection: keep-alive\r\n\r\n" + body
+method, path = b"GET", b"/public/connectivity"
+open(sys.argv[1], "wb").write(b"STANDIN02" + (1).to_bytes(4, "big") + (0).to_bytes(2, "big") + len(method).to_bytes(2, "big") + method + len(path).to_bytes(2, "big") + path + len(answer).to_bytes(4, "big") + answer)
+BREC
     python3 "$SRC/bundle.py" "$B/bundle" "$B/bundle.h" > /dev/null
     "$CC" -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -DBUILD_TAG='"test"' -I"$HERE/stubs" \
         -include "$B/bundle.h" -Wl,-z,max-page-size=16384 -o "$B/libzstd-jni-1.5.7-6.so" "$SRC/shim.c" "$SRC/forwarders.S" "$BR/standin.o" "$BR/libbearssl.a" -ldl -lpthread -lm
