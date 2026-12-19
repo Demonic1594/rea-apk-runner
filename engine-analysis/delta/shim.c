@@ -419,6 +419,9 @@ static const char *where(uintptr_t a) {                        /* an address as 
                           (Settings.Secure.getString), in place of the phone's own. A licence made under it belongs to
                           no phone: it works wherever the build shows the same one. Never written down. The tables
                           are put in the engine's way from the first start then, whatever jni-watch says
+     block-addresses      while it exists, the block holds by address too, and the engine's connections to public DNS
+                          resolvers are refused (its way around a refused name). Not by default: with the key service
+                          out of reach the engine refuses its licence at once (seen on the phone)
      device-profile       facts of the phone the engine is given in place of the phone's own, a name and a value on each
                           line: sdk N, width N, height N, dpi N, serial TEXT (serial alone: empty). What the engine
                           reads of them is written down as numbers
@@ -440,7 +443,7 @@ enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
-    F_DEVID, F_PROFILE, F_TICKSHIFT,
+    F_DEVID, F_PROFILE, F_TICKSHIFT, F_BLOCKADDR,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -448,7 +451,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
-    "helper-hooks-failed", "device-id", "device-profile", "tick-shift",
+    "helper-hooks-failed", "device-id", "device-profile", "tick-shift", "block-addresses",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -1733,11 +1736,19 @@ static int blocked(const char *host) {
     return 0;
 }
 
-/* ---- the block by address. A name refused at the library is not the end of it: the engine asks a public DNS
-   resolver for it over a direct connection (seen on the phone: connect(8.8.8.8:443), the query, then a connection to
-   the name's address). So every name the engine asks for and is refused is remembered, looked up by the shim itself
-   with the phone's resolver (again every half minute), and connections to its addresses are refused as well; and
-   connections to the public resolvers are refused for the engine, whatever the name. */
+/* ---- the block by address, for when it is asked for (the file "block-addresses"). A name refused at the library is
+   not the end of it: the engine asks a public DNS resolver for it over a direct connection (seen on the phone:
+   connect(8.8.8.8:443), the query, then a connection to the name's address). With the file there, every name the
+   engine asks for and is refused is remembered, looked up by the shim itself with the phone's resolver (again every
+   half minute), and connections to its addresses are refused as well; and connections to the public resolvers are
+   refused for the engine, whatever the name.
+   It is not done by default, and must not be: on the phone (19 Dec, 22:57) a fresh install with the key service out
+   of reach in every way read its licence files, asked the service, got nothing, and at once decided the licence was
+   invalid and tried to remove it. The engine needs to reach that service at every start. What it asks it is not
+   known; that it decides with its own clock is shown by the two starts after the first key's real end (15:18 and
+   17:23 that day), in which the service was reached as ever and the licence was accepted. So the way to it stays
+   open: the name is refused at the library, as the files "block" and "block-licensed" say, and the engine's own way
+   around that is left to it. */
 struct addr_set {
     struct in_addr v4[48];
     struct in6_addr v6[48];
@@ -1829,7 +1840,7 @@ static void addr_refresh(void) {
 /* Is the engine to be refused this address? 1: a public DNS resolver (the engine asks it over a direct connection);
    2: an address of a name it was refused. 0: no. */
 static int route_refused(const struct sockaddr *addr, socklen_t len) {
-    if (!addr)
+    if (!addr || access(TP(F_BLOCKADDR), R_OK) != 0)             /* only when the file "block-addresses" asks for it */
         return 0;
     int cur = __atomic_load_n(&g_addr_cur, __ATOMIC_ACQUIRE);
     struct in_addr v4;

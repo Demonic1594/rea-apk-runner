@@ -204,18 +204,22 @@ can be written, puts the two files into Delta's folder before the engine starts,
 engine asks the library whether the files are there and they are not; the fixed id and the fixed facts are the
 build's from the first start on, so the engine is given the shim's tables from the first start too.
 
-**The key service is not reached, by name or by address.** The files `block` and `block-licensed` refuse the names
-of the key service at the library (`getaddrinfo`). That alone did not stop the engine: on the phone (19 Dec) it asked
-a public DNS resolver for each refused name over a direct connection (`connect(8.8.8.8:443)`, the query), and
-connected to the name's address — in every start, with the licence accepted all the same. What it asked that service,
-and what it would do with the answer, is not known; so the way is closed. Every name the engine asks for and is
-refused is remembered; the shim looks it up itself with the phone's resolver (again whenever the blocked names
-change, and every half minute) and refuses the engine's connections to its addresses (`net: connect(...) refused:
-an address of a name the engine was refused`); and while a name is blocked, the engine's connections to public DNS
-resolvers (Google's, Cloudflare's, Quad9's, and others, on 443, 853 and 53; and `sendto` to them) are refused too.
-With the files gone, both are lifted again. What was shown by the two starts after the first key's real end (15:18
-and 17:23 that day): the decision to accept the licence is the engine's own — its files and its clock — and comes
-before any network activity.
+**The engine must reach its key service at every start; whether the licence is good it decides itself.** The files
+`block` and `block-licensed` refuse the names of the key service at the library (`getaddrinfo`). That does not keep
+the engine from it: on the phone (19 Dec) it asked a public DNS resolver for each refused name over a direct
+connection (`connect(8.8.8.8:443)`, the query), and connected to the name's address — in every start, with the
+licence accepted all the same. When the way was closed completely (the resolver and the addresses refused;
+22:57 that day, a fresh install), the engine read its licence files, asked the service, got nothing, and at once
+decided the licence was invalid and tried to remove it. So the service's answer, or at least the exchange with it,
+is part of every start. What is asked is not known. That the decision whether the licence is good is the engine's
+own — its files and its clock — is shown by the two starts after the first key's real end (15:18 and 17:23 that
+day): the service was reached as ever, and the licence, really ended, was accepted; both licence files were written
+again after the exchange, byte for byte as before.
+
+So the way to the service stays open: its name is refused at the library, as the files say, and the engine's own way
+around that is left to it. The block by address exists, for when it is asked for (`block-addresses`: the refused
+names' addresses, looked up by the shim itself; and the engine's connections to public DNS resolvers) — and must
+not be the default, for the reason above.
 
 **The licence is kept.** The engine takes its licence files away through the library's `unlink` (seen at a failed
 check: `exists`, `remove_file`, `unlink`, for each file). While a copy is kept, a request of the engine to `unlink`,

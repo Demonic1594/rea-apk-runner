@@ -863,7 +863,11 @@ int main(int argc, char **argv) {
         la.sin_addr.s_addr = htonl(0x7F000001);
         int listening = ls >= 0 && bind(ls, (struct sockaddr *)&la, sizeof la) == 0 && listen(ls, 4) == 0 && getsockname(ls, (struct sockaddr *)&la, &al) == 0;
         int lp = listening ? ntohs(la.sin_port) : 0;
-        sleep(2);                                              /* the shim looks the refused name up itself within a second or two */
+        check(fake_connect_to && listening && fake_connect_to("127.0.0.1", lp) == 0, "by default the way to the refused name's address is left open (the engine needs to reach its key service: with the way closed it refuses its licence)");
+        char apath[4096];
+        snprintf(apath, sizeof apath, "%s/trace/block-addresses", dir);
+        put_text(apath, "1\n");                                /* the block by address, when it is asked for */
+        sleep(3);                                              /* the shim looks the refused name up itself within a second or two */
         check(fake_connect_to && listening && fake_connect_to("127.0.0.1", lp) == -ECONNREFUSED, "a name the engine was refused: connections to its address are refused too (the engine would ask a public resolver for the name and connect by address)");
         check(fake_connect_to && fake_connect_to("8.8.8.8", 443) == -ECONNREFUSED, "while a name is blocked, the engine's connection to a public DNS resolver is refused (it asks it over a direct connection)");
         char lpath[4096];
@@ -877,6 +881,7 @@ int main(int argc, char **argv) {
         if (f)
             fclose(f);
         check(said_addr && said_resolver, "the log says that both were refused, and why");
+        remove(apath);
         snprintf(p, sizeof p, "%s/trace/block-licensed", dir);   /* p again names the file of the block, as it did before this part */
         remove(p);
         sleep(3);
