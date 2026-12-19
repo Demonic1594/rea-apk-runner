@@ -409,7 +409,11 @@ static const char *where(uintptr_t a) {                        /* an address as 
      no-helper-hooks      while it exists, they are left alone
      device-id            sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's
                           (Settings.Secure.getString), in place of the phone's own. A licence made under it belongs to
-                          no phone: it works wherever the build shows the same one. Never written down
+                          no phone: it works wherever the build shows the same one. Never written down. The tables
+                          are put in the engine's way from the first start then, whatever jni-watch says
+     device-profile       facts of the phone the engine is given in place of the phone's own, a name and a value on each
+                          line: sdk N, width N, height N, dpi N, serial TEXT (serial alone: empty). What the engine
+                          reads of them is written down as numbers
      jni-classes          a part of a class's name on each line: the natives of those classes, and only those, are
                           wrapped (gloop, the engine's loader class, unless the file says otherwise)
 
@@ -424,7 +428,7 @@ enum {
     F_SHIFT, F_HOLD, F_REAL, F_BLOCK, F_BLOCK_LICENCED, F_NORESTORE,
     F_LIC_DIR, F_LIC_DOT, F_LIC_KEY, F_SEEN, F_PREV_DIR, F_PREV_DOT, F_PREV_KEY, F_NOTOURS_DIR, F_NOTOURS_DOT, F_NOTOURS_KEY, F_RAW,
     F_CENSUS, F_HELD, F_NORAW, F_NOTICK, F_TICKPLACE, F_JNI, F_JNI_CLASSES, F_JNI_STARTS, F_JNI_FAILED, F_HELPER_HOOKS, F_NO_HELPER_HOOKS, F_HELPER_FAILED,
-    F_DEVID,
+    F_DEVID, F_PROFILE,
     F_COUNT
 };
 static const char *const TRACE_FILES[F_COUNT] = {
@@ -432,7 +436,7 @@ static const char *const TRACE_FILES[F_COUNT] = {
     "licence", "licence/.license", "licence/license", "licence/seen-at", "licence/previous", "licence/previous/.license",
     "licence/previous/license", "licence/not-ours", "licence/not-ours/.license", "licence/not-ours/license", "raw-syscalls", "census", "held-callers", "no-raw", "no-tick",
     "tick-place", "jni-watch", "jni-classes", "jni-starts", "jni-watch-failed", "helper-hooks", "no-helper-hooks",
-    "helper-hooks-failed", "device-id",
+    "helper-hooks-failed", "device-id", "device-profile",
 };
 static char g_trace[F_COUNT][PATH_MAX];
 static char g_lic[2][PATH_MAX];                                    /* the licence files, where Delta keeps them */
@@ -560,6 +564,61 @@ static void held_place(const char *text, struct held_list *list) {
 static char g_devid[17];
 static int g_devid_said;
 
+/* The other facts of the phone the engine asks Java for: the Android level (Build$VERSION.SDK_INT), the screen
+   (DisplayMetrics.widthPixels, heightPixels, densityDpi), and the property it asks SystemProperties for (the serial
+   number's, empty on Android 10 and later). The file "device-profile" fixes them, a name and a value on each line
+   (sdk, width, height, dpi, serial: `serial` alone for an empty one): the engine is given them in place of the
+   phone's own, so that a licence made under them, and a fixed id, works wherever the same files are. What the
+   engine reads is written down: the numbers; of the serial only its length. */
+struct device_profile {
+    int sdk, width, height, dpi;                                   /* -1: not fixed */
+    int serial_n;                                                  /* -1: not fixed */
+    char serial[64];
+};
+static struct device_profile g_profile;
+static int g_profile_said;
+
+static void profile_read(void) {
+    struct device_profile p;
+    memset(&p, 0, sizeof p);
+    p.sdk = p.width = p.height = p.dpi = p.serial_n = -1;
+    FILE *f = fopen(TP(F_PROFILE), "r");
+    if (f) {
+        char line[160];
+        while (fgets(line, sizeof line, f)) {
+            char name[32], value[96];
+            for (int i = 0; line[i]; i++)
+                if (line[i] == '\n' || line[i] == '\r')
+                    line[i] = 0;
+            if (sscanf(line, "%31s %95s", name, value) != 2)
+                value[0] = 0;
+            long n = strtol(value, NULL, 10);
+            if (strcmp(name, "sdk") == 0 && n > 0)
+                p.sdk = (int)n;
+            else if (strcmp(name, "width") == 0 && n > 0)
+                p.width = (int)n;
+            else if (strcmp(name, "height") == 0 && n > 0)
+                p.height = (int)n;
+            else if (strcmp(name, "dpi") == 0 && n > 0)
+                p.dpi = (int)n;
+            else if (strcmp(name, "serial") == 0) {
+                snprintf(p.serial, sizeof p.serial, "%s", value);
+                p.serial_n = (int)strlen(p.serial);
+            }
+        }
+        fclose(f);
+    }
+    if (memcmp(&p, &g_profile, sizeof p) == 0)
+        return;
+    g_profile = p;
+    if (p.sdk > 0 || p.width > 0 || p.height > 0 || p.dpi > 0 || p.serial_n >= 0) {
+        g_profile_said = 0;
+        say("the device facts: the engine is given fixed ones from now on, from the file %s (sdk %d, width %d, height %d, dpi %d, serial a string of %d character(s))",
+            TP(F_PROFILE), p.sdk, p.width, p.height, p.dpi, p.serial_n);
+    } else if (g_profile_said)
+        say("the device facts: the file %s fixes nothing any more: the phone's own again", TP(F_PROFILE));
+}
+
 static void devid_read(void) {
     static int was;                                               /* 0: the phone's own id; 1: a fixed one; 2: a file that is no id */
     int now = 0;
@@ -597,6 +656,7 @@ static void tune_refresh(void) {
     static int first = 1;
     pthread_mutex_lock(&g_tune);
     devid_read();
+    profile_read();
     double hours = number_in(TP(F_HOLD), HOLD_HOURS);
     long long shift = (long long)number_in(TP(F_SHIFT), 0.0), seen = (long long)number_in(TP(F_SEEN), 0.0), hold = 0;
     if (hours > 0 && seen > 0)
@@ -1621,18 +1681,58 @@ static const char *jni_from(uintptr_t a) {
     return b;
 }
 
-/* Java's answer to the device id question is the fixed one, when there is one */
+/* Java's answers about the device are fixed ones, where files say so: the id (Settings.Secure.getString), and the
+   property the engine asks SystemProperties for (the serial number's) */
 static jmethodID g_devid_method;                                  /* the id Java gave for Settings.Secure.getString */
+static jmethodID g_sysprop_method;                                /* the id Java gave for SystemProperties.get */
+static jfieldID g_f_sdk, g_f_width, g_f_height, g_f_dpi;         /* the fields of the Android level and of the screen */
 
-static jobject jni_fixed_id(JNIEnv *env, jmethodID m, jobject r) {
-    if (!g_devid[0] || !r || m != g_devid_method)
+static jobject jni_fixed_object(JNIEnv *env, jmethodID m, jobject r) {
+    const char *fixed = NULL;
+    if (!r)
         return r;
-    jobject f = TBL(env)->NewStringUTF(REAL(env), g_devid);
-    if (!f)
+    if (g_devid[0] && m == g_devid_method) {
+        fixed = g_devid;
+        if (!g_devid_said++)
+            say("jni: the engine asked Java for the device id, and is given the fixed one (sixteen characters, never written down)");
+    } else if (g_profile.serial_n >= 0 && m == g_sysprop_method) {
+        fixed = g_profile.serial;
+        if (!g_profile_said++)
+            say("jni: the engine asked Java for a system property, and is given the fixed one (a string of %d character(s))", g_profile.serial_n);
+    }
+    if (!fixed)
         return r;
-    if (!g_devid_said++)
-        say("jni: the engine asked Java for the device id, and is given the fixed one (sixteen characters, never written down)");
-    return f;
+    jobject f = TBL(env)->NewStringUTF(REAL(env), fixed);
+    return f ? f : r;
+}
+
+/* What the engine read of the Android level or of the screen: written down (a number, and whose), and the fixed one
+   where there is one */
+static jint jni_fact(JNIEnv *env, jfieldID f, jint r, uintptr_t from) {
+    static int said[4][2];                                        /* what was written down already: the phone's own, the fixed one */
+    const char *name;
+    int k, fixed = -1;
+    if (f == g_f_sdk) {
+        name = "Build$VERSION.SDK_INT", k = 0;
+        if (g_profile.sdk > 0)
+            fixed = g_profile.sdk;
+    } else if (f == g_f_width) {
+        name = "DisplayMetrics.widthPixels", k = 1;
+        if (g_profile.width > 0)
+            fixed = g_profile.width;
+    } else if (f == g_f_height) {
+        name = "DisplayMetrics.heightPixels", k = 2;
+        if (g_profile.height > 0)
+            fixed = g_profile.height;
+    } else if (f == g_f_dpi) {
+        name = "DisplayMetrics.densityDpi", k = 3;
+        if (g_profile.dpi > 0)
+            fixed = g_profile.dpi;
+    } else
+        return r;
+    if (said[k][fixed >= 0]++ < 3)
+        say("jni: the engine reads %s: %d (%s), from %s", name, fixed >= 0 ? fixed : r, fixed >= 0 ? "the fixed one" : "the phone's own", jni_from(from));
+    return fixed >= 0 ? fixed : r;
 }
 
 /* the calls, written down: which method (by the name its id was given), what came back, and from where it was asked */
@@ -1718,6 +1818,8 @@ static jmethodID wr_GetStaticMethodID(JNIEnv *env, jclass c, const char *name, c
         jni_remember(g_jni_ids, &g_jni_ids_n, JNI_MAX_IDS, r, text);
         if (name && strcmp(name, "getString") == 0 && strncmp(cls, "android/provider/Settings$Secure", 32) == 0)
             g_devid_method = r;                                   /* the device id question */
+        else if (name && strcmp(name, "get") == 0 && strcmp(cls, "android/os/SystemProperties") == 0)
+            g_sysprop_method = r;                                 /* the engine asks for a property by name (the serial number's) */
     }
     if (key_trace(name ? name_key(text) : 1))
         say("jni: the method %s%s, from %s", text, r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
@@ -1728,6 +1830,14 @@ static jfieldID wr_GetFieldID(JNIEnv *env, jclass c, const char *name, const cha
     jfieldID r = TBL(env)->GetFieldID(REAL(env), c, name, sig);
     char cls[96];
     jni_text_of(g_jni_classes, g_jni_classes_n, c, cls, sizeof cls);
+    if (r && name && strcmp(cls, "android/util/DisplayMetrics") == 0) {   /* the screen: its fields are remembered, to answer for them */
+        if (strcmp(name, "widthPixels") == 0)
+            g_f_width = r;
+        else if (strcmp(name, "heightPixels") == 0)
+            g_f_height = r;
+        else if (strcmp(name, "densityDpi") == 0)
+            g_f_dpi = r;
+    }
     if (key_trace(name ? name_key(name) : 1))
         say("jni: the field %s.%s %s%s, from %s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
@@ -1737,6 +1847,8 @@ static jfieldID wr_GetStaticFieldID(JNIEnv *env, jclass c, const char *name, con
     jfieldID r = TBL(env)->GetStaticFieldID(REAL(env), c, name, sig);
     char cls[96];
     jni_text_of(g_jni_classes, g_jni_classes_n, c, cls, sizeof cls);
+    if (r && name && strcmp(name, "SDK_INT") == 0 && strcmp(cls, "android/os/Build$VERSION") == 0)
+        g_f_sdk = r;                                              /* the Android level */
     if (key_trace(name ? name_key(name) : 1))
         say("jni: the field %s.%s %s (static)%s, from %s", cls, name ? name : "?", sig ? sig : "", r ? "" : " (not found: a Java error is pending)", jni_from((uintptr_t)__builtin_return_address(0)));
     return r;
@@ -1949,9 +2061,9 @@ static void wr_CallVoidMethodV(JNIEnv *env, jobject o, jmethodID m, va_list ap) 
 static void wr_CallVoidMethodA(JNIEnv *env, jobject o, jmethodID m, const jvalue *a) { TBL(env)->CallVoidMethodA(REAL(env), o, m, a); jni_called_v(env, m, "CallVoidMethod", (uintptr_t)__builtin_return_address(0)); }
 static void wr_CallVoidMethod(JNIEnv *env, jobject o, jmethodID m, ...) { va_list ap; va_start(ap, m); TBL(env)->CallVoidMethodV(REAL(env), o, m, ap); va_end(ap); jni_called_v(env, m, "CallVoidMethod", (uintptr_t)__builtin_return_address(0)); }
 
-static jobject wr_CallStaticObjectMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jobject r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
-static jobject wr_CallStaticObjectMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jobject r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodA(REAL(env), o, m, a)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
-static jobject wr_CallStaticObjectMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = jni_fixed_id(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); va_end(ap); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallStaticObjectMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jobject r = jni_fixed_object(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallStaticObjectMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jobject r = jni_fixed_object(env, m, TBL(env)->CallStaticObjectMethodA(REAL(env), o, m, a)); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
+static jobject wr_CallStaticObjectMethod(JNIEnv *env, jclass o, jmethodID m, ...) { va_list ap; jobject r; va_start(ap, m); r = jni_fixed_object(env, m, TBL(env)->CallStaticObjectMethodV(REAL(env), o, m, ap)); va_end(ap); jni_called_O(env, m, "CallStaticObjectMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 
 static jboolean wr_CallStaticBooleanMethodV(JNIEnv *env, jclass o, jmethodID m, va_list ap) { jboolean r = TBL(env)->CallStaticBooleanMethodV(REAL(env), o, m, ap); jni_called_L(env, m, "CallStaticBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
 static jboolean wr_CallStaticBooleanMethodA(JNIEnv *env, jclass o, jmethodID m, const jvalue *a) { jboolean r = TBL(env)->CallStaticBooleanMethodA(REAL(env), o, m, a); jni_called_L(env, m, "CallStaticBooleanMethod", r, (uintptr_t)__builtin_return_address(0)); return r; }
@@ -2073,7 +2185,9 @@ static jboolean fwd_GetBooleanField(JNIEnv *env, jobject a0, jfieldID a1) { retu
 static jbyte fwd_GetByteField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetByteField(REAL(env), a0, a1); }
 static jchar fwd_GetCharField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetCharField(REAL(env), a0, a1); }
 static jshort fwd_GetShortField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetShortField(REAL(env), a0, a1); }
-static jint fwd_GetIntField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetIntField(REAL(env), a0, a1); }
+static jint fwd_GetIntField(JNIEnv *env, jobject a0, jfieldID a1) {
+    return jni_fact(env, a1, TBL(env)->GetIntField(REAL(env), a0, a1), (uintptr_t)__builtin_return_address(0));
+}
 static jlong fwd_GetLongField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetLongField(REAL(env), a0, a1); }
 static jfloat fwd_GetFloatField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetFloatField(REAL(env), a0, a1); }
 static jdouble fwd_GetDoubleField(JNIEnv *env, jobject a0, jfieldID a1) { return TBL(env)->GetDoubleField(REAL(env), a0, a1); }
@@ -2091,7 +2205,9 @@ static jboolean fwd_GetStaticBooleanField(JNIEnv *env, jclass a0, jfieldID a1) {
 static jbyte fwd_GetStaticByteField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticByteField(REAL(env), a0, a1); }
 static jchar fwd_GetStaticCharField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticCharField(REAL(env), a0, a1); }
 static jshort fwd_GetStaticShortField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticShortField(REAL(env), a0, a1); }
-static jint fwd_GetStaticIntField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticIntField(REAL(env), a0, a1); }
+static jint fwd_GetStaticIntField(JNIEnv *env, jclass a0, jfieldID a1) {
+    return jni_fact(env, a1, TBL(env)->GetStaticIntField(REAL(env), a0, a1), (uintptr_t)__builtin_return_address(0));
+}
 static jlong fwd_GetStaticLongField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticLongField(REAL(env), a0, a1); }
 static jfloat fwd_GetStaticFloatField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticFloatField(REAL(env), a0, a1); }
 static jdouble fwd_GetStaticDoubleField(JNIEnv *env, jclass a0, jfieldID a1) { return TBL(env)->GetStaticDoubleField(REAL(env), a0, a1); }
@@ -3487,7 +3603,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     pick_dir();                                                   /* first: the log file is in that directory */
     paths_init();
     int watching = 0;
-    if (access(TP(F_JNI), F_OK) == 0) {                           /* the engine is to be watched at Java's interface from a start on */
+    devid_read();                                                 /* before the engine comes: a fixed id needs the shim's tables in Java's interface */
+    if (access(TP(F_JNI), F_OK) == 0 || g_devid[0]) {             /* the engine is to be watched at Java's interface from a start on, or its id is fixed */
         double from = number_in(TP(F_JNI), 1.0), starts = number_in(TP(F_JNI_STARTS), 0.0) + 1.0;
         FILE *sf = fopen(TP(F_JNI_STARTS), "w");
         if (sf) {

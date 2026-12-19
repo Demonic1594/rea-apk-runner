@@ -131,7 +131,8 @@ tried without a new build:
 | `no-tick` | while it exists, the game's `tick` is left alone |
 | `helper-hooks` | the engine's functions for the licence that say who asks them (`helper:` lines: the place the call came from, and the frames above it): a distance from the engine's start in hex, a name, on each line. The eight of this build unless the file says otherwise |
 | `no-helper-hooks` | while it exists, they are left alone |
-| `device-id` | sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's (`Settings.Secure.getString`), in place of the phone's own. Never written down |
+| `device-id` | sixteen hexadecimal characters: the id the engine is given when it asks Java for the device's (`Settings.Secure.getString`), in place of the phone's own. Never written down. The tables are put in the engine's way from the first start then, whatever `jni-watch` says |
+| `device-profile` | other facts of the phone the engine is given in place of the phone's own, a name and a value on each line: `sdk N`, `width N`, `height N`, `dpi N`, `serial TEXT` (`serial` alone: empty). What the engine reads of them is written down as numbers |
 | `helper-hooks-failed` | the same valve for the stubs at the engine's helpers: a start leaves them off while it is there |
 | `jni-watch` | while it exists at the app's start, the engine is given the shim's tables in place of Java's, and what it asks of Java is written down (`jni:` lines: the classes, methods and fields by name; strings by length, never what they say; a web address by its host). It may hold a number: the start of this build from which that begins (an empty file: at once) |
 | `jni-classes` | a part of a class's name on each line: the natives of those classes, and only those, are wrapped (`gloop`, the engine's loader class, unless the file says otherwise) |
@@ -179,6 +180,18 @@ and device, and a licence made under one id does not work under another. With si
 the fixed id: its two licence files work on every phone that runs the build with the same id, and the hold keeps
 them from running out. Nothing of a real device leaves the phone. The moment the licence files change, the copy is
 made again and the hold is counted from that moment (`licence/previous/` keeps the one before).
+
+On the phone (19 Dec) this was confirmed: with a fixed id the check read the first licence file and stopped — no
+second file, no time — and both files were removed; and every question about the device that the log shows is asked
+by the engine itself (`E+0x...`): the id, a property by a name of 11 characters (the serial number's: empty), the
+Android level, the screen's size and density, the package's name and version, the directories. What can differ
+between phones is the Android level and the screen; `device-profile` fixes them too. The reads of the engine are
+written down as numbers (`jni: the engine reads Build$VERSION.SDK_INT: ...`), which is how a phone's own values are
+taken for its profile.
+
+For another phone, then: the build, and a copy of the trace folder's `device-id`, `device-profile`, `hold-hours`
+and `licence/` (the copy and its moment) — put there after the access to all files is granted, and the app started
+once and closed.
 
 **Who asks the engine's licence helpers (`helper-hooks`).** The engine's calls to its own functions are indirect —
 each target is worked out at the moment of the call — so the function that decides whether a licence is good cannot be

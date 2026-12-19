@@ -39,6 +39,13 @@ static jint g_natives_n, g_others_n;
 
 static jclass j_FindClass(JNIEnv *e, const char *name) { (void)e; return (jclass)name; }
 static jmethodID j_GetStaticMethodID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jmethodID)name; }
+static jfieldID j_GetFieldID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jfieldID)name; }
+static jfieldID j_GetStaticFieldID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jfieldID)name; }
+static jint j_GetStaticIntField(JNIEnv *e, jclass c, jfieldID f) { (void)e; (void)c; return strcmp((const char *)f, "SDK_INT") == 0 ? 33 : 0; }   /* the phone's own facts of the test: Android 33 */
+static jint j_GetIntField(JNIEnv *e, jobject o, jfieldID f) {
+    (void)e; (void)o;
+    return strcmp((const char *)f, "widthPixels") == 0 ? 1000 : strcmp((const char *)f, "heightPixels") == 0 ? 2000 : strcmp((const char *)f, "densityDpi") == 0 ? 300 : 0;   /* a screen of 1000 by 2000, 300 dpi */
+}
 static jmethodID j_GetMethodID(JNIEnv *e, jclass c, const char *name, const char *sig) { (void)e; (void)c; (void)sig; return (jmethodID)name; }
 static jboolean j_ExceptionCheck(JNIEnv *e) { (void)e; return 0; }
 static jstring j_NewStringUTF(JNIEnv *e, const char *s) { (void)e; return (jstring)s; }
@@ -60,6 +67,11 @@ static jobject j_CallStaticObjectMethodV(JNIEnv *e, jclass c, jmethodID m, va_li
         (void)va_arg(ap, jobject);
         (void)va_arg(ap, jstring);
         return (jobject)g_android_id;
+    }
+    if (strcmp((const char *)m, "get") == 0) {                   /* SystemProperties.get: the phone's serial number's property, as the test's phone gives it */
+        (void)va_arg(ap, jstring);
+        (void)va_arg(ap, jstring);
+        return (jobject) "REALSERIAL";
     }
     return NULL;
 }
@@ -87,6 +99,7 @@ static void java_make(void) {
     g_j.CallStaticLongMethodV = j_CallStaticLongMethodV; g_j.CallStaticLongMethod = j_CallStaticLongMethod;
     g_j.CallStaticObjectMethodV = j_CallStaticObjectMethodV; g_j.CallStaticObjectMethod = j_CallStaticObjectMethod;
     g_j.RegisterNatives = j_RegisterNatives;
+    g_j.GetFieldID = j_GetFieldID; g_j.GetStaticFieldID = j_GetStaticFieldID; g_j.GetIntField = j_GetIntField; g_j.GetStaticIntField = j_GetStaticIntField;
     memset(&g_v, 0, sizeof g_v);
     g_v.GetEnv = v_GetEnv; g_v.AttachCurrentThread = v_Attach; g_v.AttachCurrentThreadAsDaemon = v_Attach; g_v.DetachCurrentThread = v_Detach;
     g_env.functions = (const struct JNINativeInterface_ *)&g_j;
@@ -94,6 +107,7 @@ static void java_make(void) {
 }
 
 static int failures;
+#define PHONE_FACTS (33 + 1000 + 2000 + 300 + 10 + 'R')          /* what the test's phone answers about itself: the Android level, the screen, the serial property (with its first character) */
 
 static void check(int ok, const char *what) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what);
@@ -565,7 +579,7 @@ int main(int argc, char **argv) {
         JNIEnv *env = (JNIEnv *)&g_env;                         /* Java's own table, as Java hands it to a native */
         jlong (*native)(JNIEnv *, jclass, jint, jstring) = (jlong (*)(JNIEnv *, jclass, jint, jstring))g_natives[0].fnPtr;
         jlong r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
-        check(r == g_java_ms + (jlong)strlen(g_android_id) + 5 + g_android_id[0], "a native called by Java with Java's own table asks Java through the shim's, and gets Java's answers (the time, a string of 16 characters)");
+        check(r == g_java_ms + (jlong)strlen(g_android_id) + 5 + g_android_id[0] + PHONE_FACTS, "a native called by Java with Java's own table asks Java through the shim's, and gets Java's answers (the time, a string of 16 characters, the Android level, the screen, a property)");
         {
             char dpath[4096];
             snprintf(dpath, sizeof dpath, "%s/trace/device-id", dir);
@@ -580,26 +594,36 @@ int main(int argc, char **argv) {
             check(file_is(dpath, "FEDCBA9876543210\n"), "the file device-id is written for the test");
             sleep(2);                                              /* the files are read again every second */
             r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
-            check(r == g_java_ms + 16 + 5 + 'F', "with sixteen hexadecimal characters in device-id, the native is given that id in place of Java's answer (the same length: the first character tells)");
+            check(r == g_java_ms + 16 + 5 + 'F' + PHONE_FACTS, "with sixteen hexadecimal characters in device-id, the native is given that id in place of Java's answer (the same length: the first character tells)");
+            char ppath[4096];
+            snprintf(ppath, sizeof ppath, "%s/trace/device-profile", dir);
+            put_text(ppath, "sdk 34\nwidth 1080\nheight 1920\nserial\n");   /* the Android level and the screen fixed; the density left the phone's; the property empty */
+            sleep(2);                                              /* the files are read again every second */
+            r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
+            check(r == g_java_ms + 16 + 5 + 'F' + 34 + 1080 + 1920 + 300, "with a device profile, the Android level and the screen's size are the fixed ones, the density not named stays the phone's, and the property is the empty fixed one");
+            remove(ppath);
             put_text(dpath, "not an id\n");
             sleep(2);
             r = native ? native(env, (jclass) "com/roblox/gloop/Loader", 5, NULL) : -1;
-            check(r == g_java_ms + 16 + 5 + g_android_id[0], "a file that is not sixteen hexadecimal characters is not used: Java's answer again");
+            check(r == g_java_ms + 16 + 5 + g_android_id[0] + PHONE_FACTS, "a file that is not sixteen hexadecimal characters is not used, and a profile that is gone: Java's answers again");
             remove(dpath);
             sleep(2);
             snprintf(p, sizeof p, "%s/test-log.txt", dir);
             f = fopen(p, "r");
-            int fixed_said = 0, from_said = 0, lines = 0;
+            int fixed_said = 0, from_said = 0, facts_said = 0, lines = 0;
             while (f && fgets(line, sizeof line, f)) {
                 if (lines++ < before)
                     continue;
                 fixed_said |= strstr(line, "asked Java for the device id, and is given the fixed one") != NULL;
                 from_said |= strstr(line, "jni: call android/provider/Settings$Secure.getString") != NULL && strstr(line, ", from ") != NULL;
+                facts_said |= (strstr(line, "the engine reads Build$VERSION.SDK_INT: 33 (the phone's own)") != NULL) | 2;   /* the phone's own: 1 */
+                facts_said |= (strstr(line, "the engine reads DisplayMetrics.widthPixels: 1080 (the fixed one)") != NULL) | 4;   /* a fixed one: 2 */
             }
             if (f)
                 fclose(f);
             check(fixed_said, "the log says that the engine asked for the device id and was given the fixed one (and never what it is)");
             check(from_said, "the lines about Java's interface say from where each call was asked");
+            check(facts_said == 7, "the log says what the engine read of the Android level and of the screen: the phone's own numbers, and the fixed ones where the profile says so");
         }
         jstring (*native2)(JNIEnv *, jclass) = (jstring (*)(JNIEnv *, jclass))g_natives[1].fnPtr;
         jstring url = native2 ? native2(env, (jclass) "com/roblox/gloop/Loader") : NULL;

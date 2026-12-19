@@ -99,8 +99,9 @@ PY
 cat >> "$WORK/fake_engine.c" <<'C'
 /* the engine as Java sees it: its JNI_OnLoad asks for the table of its thread, registers its natives, and finds the
    Java it will call; a native, called by Java with a table of its own, asks Java for the time and for a string */
-static jclass g_system, g_secure;
-static jmethodID m_time, m_get;
+static jclass g_system, g_secure, g_version, g_metrics, g_props;
+static jmethodID m_time, m_get, m_prop;
+static jfieldID f_sdk, f_width, f_height, f_dpi;
 jlong fake_native_start(JNIEnv *env, jclass c, jint a, jstring s) {
     (void)c; (void)s;
     jlong t = JNI_TABLE(env)->CallStaticLongMethod(env, g_system, m_time);
@@ -108,6 +109,13 @@ jlong fake_native_start(JNIEnv *env, jclass c, jint a, jstring s) {
     const char *u = JNI_TABLE(env)->GetStringUTFChars(env, id, 0);
     jlong r = t + (u ? (jlong)strlen(u) : 0) + a + (u ? (jlong)u[0] : 0);   /* the first character too: so that the test can tell one string of sixteen from another */
     JNI_TABLE(env)->ReleaseStringUTFChars(env, id, u);
+    /* the other facts of the phone the engine asks Java for: the Android level, the screen, a system property */
+    jobject m = (jobject) "the screen";
+    jobject ser = JNI_TABLE(env)->CallStaticObjectMethod(env, g_props, m_prop, (jstring) "ro.serialno", (jstring) "");
+    const char *sv = JNI_TABLE(env)->GetStringUTFChars(env, ser, 0);
+    r += JNI_TABLE(env)->GetStaticIntField(env, g_version, f_sdk) + JNI_TABLE(env)->GetIntField(env, m, f_width) +
+         JNI_TABLE(env)->GetIntField(env, m, f_height) + JNI_TABLE(env)->GetIntField(env, m, f_dpi) + (sv ? (jlong)strlen(sv) : 0) + (sv ? (jlong)sv[0] : 0);
+    JNI_TABLE(env)->ReleaseStringUTFChars(env, ser, sv);
     return r;
 }
 jstring fake_native_context(JNIEnv *env, jclass c) { (void)c; return JNI_TABLE(env)->NewStringUTF(env, "https://platoboost.com/key/1/check?x=1"); }
@@ -128,6 +136,14 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     m_time = JNI_TABLE(env)->GetStaticMethodID(env, g_system, "currentTimeMillis", "()J");
     g_secure = JNI_TABLE(env)->FindClass(env, "android/provider/Settings$Secure");
     m_get = JNI_TABLE(env)->GetStaticMethodID(env, g_secure, "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;");
+    g_version = JNI_TABLE(env)->FindClass(env, "android/os/Build$VERSION");
+    f_sdk = JNI_TABLE(env)->GetStaticFieldID(env, g_version, "SDK_INT", "I");
+    g_metrics = JNI_TABLE(env)->FindClass(env, "android/util/DisplayMetrics");
+    f_width = JNI_TABLE(env)->GetFieldID(env, g_metrics, "widthPixels", "I");
+    f_height = JNI_TABLE(env)->GetFieldID(env, g_metrics, "heightPixels", "I");
+    f_dpi = JNI_TABLE(env)->GetFieldID(env, g_metrics, "densityDpi", "I");
+    g_props = JNI_TABLE(env)->FindClass(env, "android/os/SystemProperties");
+    m_prop = JNI_TABLE(env)->GetStaticMethodID(env, g_props, "get", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     return JNI_VERSION_1_6;
 }
 C
