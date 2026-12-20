@@ -40,7 +40,7 @@ on:
         required: true
         default: 'Delta-2.750.2046-03-unmodified.apk'
       engine:
-        description: 'Another engine packed like Delta'"'"'s (a directory of engine-analysis/delta/engines, e.g. kawaii-2.0.0): its exports are forwarded and it is written out. Empty: Delta'"'"'s own'
+        description: "Another engine packed the way Delta's is (a directory of engine-analysis/delta/engines, e.g. kawaii-2.0.0): its exports are forwarded and it is written out. Empty: Delta's own"
         required: false
         default: ''
       package:
