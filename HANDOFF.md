@@ -569,10 +569,14 @@ the native with `getApplicationContext()` of an activity: the real `RobloxApplic
 object), whose PackageManager reports our key. Our wrapper (`NoKeyPackageManager`) logs every query: it was asked
 during the bootstrap (on main) and never during the challenge. So the fix is **P7b**: in the bridge method that
 calls the native (`a$orig(Context, String)`), `getApplicationContext()` is replaced by `NoKey.wrap(context)` - the
-application context behind the PackageManager that reports the original signer. Not explained: why 06:48 and 06:49
-answered the challenge on the phone with that same real context, and 09:20 and 09:21 did not (between them the app
-was uninstalled and installed again, its uid changed, 1.9.4 fix4/fix5 ran, and `android_id.txt` was absent at 09:20:
-the device id is not it, the emulator answers the challenge for either id). With P7b the question does not matter.
+application context behind the PackageManager that reports the original signer. Why 06:48 and 06:49 answered the
+challenge on the phone with that real context, and 09:20 and 09:21 did not: Android's ApplicationPackageManager
+caches every PackageInfo inside the process (`mPackageInfoCache`, one instance per process), and our wrapper
+corrects the certificate on the object it gets back - the cached one. So a query of the real application with the
+same key, soon after the bootstrap, returned that corrected object: the vendor's certificate, without the wrapper
+being asked. The challenges of 06:48 and 06:49 came 5 and 8 s after the start; those of 09:20 and 09:21 after 31 and
+5 s in processes whose cache had been renewed in between (the first after a reinstall and 1.9.4 runs). The device id
+is not it: the emulator answers the challenge for either id. With P7b none of this matters.
 
 **P10b** (2.0.x): the vendor's Java has a second way to the device id (`w2.h(Context)` in 2.0.x: `Settings.Secure
 android_id` hashed with a prefix): what the vendor's server is told. It now goes through `NoKey.androidId()` where
@@ -600,3 +604,29 @@ jobject: `capobj.py STEM jobj ADDR`); `engine-analysis/smalice.py` reads a smali
 
 Tools on this box: `/tmp/opencode/k200/chain-local.sh` (chain.sh with the JVM test not fatal),
 `/tmp/opencode/k200/smalice.py`, `/tmp/opencode/cap201/{edis.py, capobj.py, relocate_engine.py, replay.sh, replay2.sh}`.
+
+**The builds (20 Dec 2026, after 11:40 UTC).** Inputs `kawaii-build-inputs-fix8.tar.gz` (2194 files; public sealed as
+`.enc`, clear in the private `targets`; the plain `kawaii-build-inputs.tar.gz` names hold the same; a copy in the
+phone's `KawaiiDebug/_backup-2026-12-15/`). fix7 was the first try: its P10b took `v(n)` for its scratch, which with
+one register more is the parameter itself - the roundtrip check stopped the 2.0.1 build (run `50620754392`; the local
+chain had hidden it: `chain-local.sh` now has `pipefail`). With fix8:
+- 2.0.1: run `50621983468`, ALL CHECKS PASSED, 73 JVM tests, the capture test on x86-64 and aarch64/qemu with the
+  per-process engine directory. `kawaii-2.0.1-signedin-mini-kdebug2.apk`, 206,966,049 bytes, sha256
+  `6db90f62e2eab90e82f040eac52bbcf2d211454af6d62f40e1d35b23565e1669`; on the phone as
+  `/sdcard/apks/Kawaii-2.0.1-capture.apk`; sealed as `kawaii-2.0.1-capture-b13.apk.enc` (public) and clear (private).
+- 1.9.4 fix6: run `50620780120`, ALL CHECKS PASSED, 119 JVM tests. `kawaii-1.9.4-signedin-mini-kdebug2.apk`,
+  208,676,997 bytes, sha256 `9e1f374a6758c6201a6d5fbe2d61f7d7f39e9c0eae6f02c0b63e1231bf2b4dd0`; on the phone as
+  `/sdcard/apks/Kawaii-1.9.4-restore.apk`; `kawaii-1.9.4-full-fix6.apk(.enc)`.
+
+The run asked of the user: build 13 over build 12 (an update), the genuine sign-in, a short script seven times; then
+uninstall and 1.9.4 fix6. For the stub pipeline afterwards: `version=2.0.1`, the natives `authorize`, `valid`,
+`begin`, `queue` from the call-1 captures, `call=1`, `boot_epoch` from the capture (`time - boottime_ns`),
+`uid=16507` (the application's uid in the capture of 09:21, read from the ApplicationInfo objects in the saved heap:
+`capobj.py STEM findclass` did not find the class by name there - the boot image's name strings were not in memory -
+the uid was found as the one int in 10000..19999 in the objects that hold the package name), `android_id` empty
+(the secret).
+
+Two things found on the way: `KawaiiDebug/account.txt` differed in its last character from the account the user typed
+on 20 Dec (the vendor's lease of 06:49 carries sha256 of the typed one as its line 2): corrected to the list's value
+(`accounts.txt`, the user's own list: "an account is bound for good to the device id it first signed in with").
+And `ls --full-time` without the date misleads: `accounts.txt`, `device-ids.txt`, `android_id.txt` are of 11 Dec.
