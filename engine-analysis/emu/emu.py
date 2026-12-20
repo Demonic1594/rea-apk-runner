@@ -119,6 +119,26 @@ PROFILE = {
         "vmcode": (0x2459000, 0x37f4000), "code": (0x8000, 0x37f4000),
         "data": ((0x2218000, 0x2456000), (0x5fd4000, 0x6201000)),
     },
+    # 2.0.1 (20 Dec 20): another engine (60,536,400 bytes in the file; 380 exports, 194 of them JNI natives: 148
+    # zstd-jni, 46 Kawaii). The packer's layout as before: code with no file content (0x249c7e0 bytes, the licence
+    # natives at 0x138....), data, the VM's code with no file content (0x1e06098 bytes), the file-backed blob, data.
+    # Read from the file's dynamic section and program headers, and from the dump of the load
+    # (engine-kawaii201-load.dmp: lookdump.py): the VM's code begins with 0x3000 zero bytes at 0x26fd000, the cave.
+    # The licence natives are about twice 1.9.4's (nativeAuthorizationValid 24 -> 948 bytes); the 2.0.0 ones are
+    # the same, 16 bytes lower. A native that is intact begins with `str xN, [sp, #-0x10]!` where xN is the
+    # register that then receives the token: bootstrap 6, install 23, installcrashguard ?, valid 23, suspend 10,
+    # revoke 6, unload 0, begin 27, queue 26, authorize 3, beginauthorization 13.
+    "2.0.1": {
+        "size": 0x7ec4000, "natives": {
+            "bootstrap": 0x13896b4, "install": 0x1380eec, "installcrashguard": 0x1380804, "valid": 0x1388b9c,
+            "suspend": 0x1388f50, "revoke": 0x1388fec, "unload": 0x1389450, "begin": 0x138225c, "queue": 0x1382a24,
+            "authorize": 0x1386adc, "beginauthorization": 0x13842a0,
+        },
+        "rela": [(0x7ec0f5c, 0x228), (0x7ec1184, 0x21a8)], "symtab": 0x7c65858, "strtab": 0x7c6a028,
+        "hooked_image": False, "javavm": None, "memcpy": None,
+        "vmcode": (0x26fd000, 0x4504000), "code": (0x8000, 0x4504000),
+        "data": ((0x24a0000, 0x26fb000), (0x7c60000, 0x7ec4000)),
+    },
 }
 P = PROFILE["1.9.1"]
 

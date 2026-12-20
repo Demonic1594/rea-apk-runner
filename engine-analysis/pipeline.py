@@ -63,7 +63,13 @@ BASE = 0x7aacebf000            # where the emulator loads the engine
 MEET = 4                       # instructions in a row by which two paths are known to have met again
 SYNC = 12                      # find_select: instructions in a row that must be the same where two parted paths meet again
 MIN_RUN = 48                   # ... and the number of lines the two runs then keep to the same instructions
-CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there)
+CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there): 1.9.2 .. 1.9.4
+CAVE = {"2.0.1": 0x26fd100}    # where it is in the builds whose protected segment lies elsewhere (emu.py: PROFILE, vmcode)
+
+
+def cave_of(version):
+    """the first cave of a vendor build: the zeroed start of the VM's code, 0x100 bytes in"""
+    return CAVE.get(version, CAVE0)
 PC_RELATIVE = ("adrp", "b", "bl", "br", "cbz", "cbnz", "tbz", "tbnz")
 
 # the natives' addresses by version (emu.py's PROFILE has the same)
@@ -74,6 +80,8 @@ NATIVES = {
               "authorize": 0x1232a1c, "beginauthorization": 0x1231964},
     "1.9.4": {"bootstrap": 0x123430c, "install": 0x122f8dc, "valid": 0x1233b90, "begin": 0x1230498, "queue": 0x1230c60,
               "authorize": 0x1232adc, "beginauthorization": 0x1231a24},
+    "2.0.1": {"bootstrap": 0x13896b4, "install": 0x1380eec, "valid": 0x1388b9c, "begin": 0x138225c, "queue": 0x1382a24,
+              "authorize": 0x1386adc, "beginauthorization": 0x13842a0},
 }
 CHAIN_SPEC = {               # what a chain does to the genuine run
     "sig-authorize": {"native": "authorize", "tamper": "2:0:0", "what": "the signature of the lease (nativeAuthorize)"},
@@ -1165,14 +1173,14 @@ def main():
     a.add_argument("--max-iterations", type=int, default=12)
     a.add_argument("--window", type=int, default=600000, help="instructions recorded around the jump")
     a.add_argument("--look-back", type=int, default=1500, help="fetches of the stream before the jump that the window starts at")
-    a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)
+    a.add_argument("--cave", type=lambda x: int(x, 0), default=None, help="where the stubs' code goes (default: the build's cave, cave_of())")
     a.add_argument("--with-stubs", default=None, help="a stubs.json to start from")
     a = sub.add_parser("merge", help="the stubs of every chain in one table")
     a.add_argument("--chains", required=True)
     a.add_argument("--out", required=True)
     a.add_argument("--version", required=True)
     a.add_argument("--engine", default=None)
-    a.add_argument("--cave", type=lambda x: int(x, 0), default=CAVE0)
+    a.add_argument("--cave", type=lambda x: int(x, 0), default=None, help="where the stubs' code goes (default: the build's cave, cave_of())")
     a = sub.add_parser("verify", help="the genuine runs with the merged stubs")
     common(a)
     a.add_argument("--stubs", required=True)
@@ -1184,6 +1192,8 @@ def main():
     a.add_argument("--jobs", default=None, help="the jobs of the run (gh api .../actions/runs/<id>/jobs): how a chain's job ended")
     a.add_argument("--limit-minutes", type=int, default=330, help="the timeout-minutes of a chain's job")
     o = ap.parse_args()
+    if getattr(o, "cave", None) is None and hasattr(o, "cave"):
+        o.cave = cave_of(o.version)
     {"truth": cmd_truth, "chain": cmd_chain, "merge": cmd_merge, "verify": cmd_verify, "again": cmd_again}[o.cmd](o)
 
 
