@@ -605,7 +605,7 @@ jobject: `capobj.py STEM jobj ADDR`); `engine-analysis/smalice.py` reads a smali
 Tools on this box: `/tmp/opencode/k200/chain-local.sh` (chain.sh with the JVM test not fatal),
 `/tmp/opencode/k200/smalice.py`, `/tmp/opencode/cap201/{edis.py, capobj.py, relocate_engine.py, replay.sh, replay2.sh}`.
 
-**The builds (20 Dec 2026, after 11:40 UTC).** Inputs `kawaii-build-inputs-fix8.tar.gz` (2194 files; public sealed as
+**The builds (20 Dec 2026, after 11:40 UTC)** - *both of these die at start on the phone: see section 13 (one register of P7b).* Inputs `kawaii-build-inputs-fix8.tar.gz` (2194 files; public sealed as
 `.enc`, clear in the private `targets`; the plain `kawaii-build-inputs.tar.gz` names hold the same; a copy in the
 phone's `KawaiiDebug/_backup-2026-12-15/`). fix7 was the first try: its P10b took `v(n)` for its scratch, which with
 one register more is the parameter itself - the roundtrip check stopped the 2.0.1 build (run `50620754392`; the local
@@ -630,3 +630,71 @@ Two things found on the way: `KawaiiDebug/account.txt` differed in its last char
 on 20 Dec (the vendor's lease of 06:49 carries sha256 of the typed one as its line 2): corrected to the list's value
 (`accounts.txt`, the user's own list: "an account is bound for good to the device id it first signed in with").
 And `ls --full-time` without the date misleads: `accounts.txt`, `device-ids.txt`, `android_id.txt` are of 11 Dec.
+
+## 13. 20 Dec 2026, 14:00-16:30 UTC: why the new builds died at start; the vendor's update check, its release feed and the launcher
+
+**The start-up crash was mine.** The user installed 2.0.1 build 13 and 1.9.4 fix6: both closed at once, every time.
+The user's fix4 (the build of 15 Dec) started normally and then went to the Kawaii Launcher. Build 14 (the same
+builds with two additions: `NoKey.watchCrashes()` writes every uncaught exception with its stack to nokey.log, and
+the hook logs the six fatal signals to minihook.log, see `engine-analysis/capture/README.md`) said it in one line:
+
+    CRASH: uncaught exception on main: java.lang.VerifyError: Verifier rejected class
+    su.paramore.kawaiilua.ui.KawaiiLuaRuntimeBridge: ... a$orig(Context, String) failed to verify:
+    [0x14] register v3 has type Reference: android.content.Context but expected Reference: java.lang.String
+
+P7b (section 12) wrote `invoke-static {p0, p0}, nativeBeginAuthorization(Context, String)`: the second argument of
+the native was the context register (a group counted wrong in `patch_nokey.py`). The class fails verification when
+RobloxApplication.onCreate reaches it, so nothing ever starts. Nothing saw it: the JVM test does not run smali,
+`dalvik_lint.py` counted registers but not their types, and `check_apks.py`'s own check of P7b only looked for a
+`p\d+` after the first register. Now: `patch_nokey.py` takes the native's second argument from its own group and
+refuses a register used twice; `check_apks.py` reads the three registers (in the form androguard prints them:
+without braces - its first version of that check stopped run `50645385057`, which was otherwise right);
+`dalvik_lint.py` flags a register that stands for two parameters of different types (it says so on fix7's dex, and
+nothing else on 241 methods). Not explained by this: the old 2.0.1 (build 12, without P7b) died the same way at
+10:01 and 11:18 (section 12) - and fix4's own last process of 15:02 (started by the launcher) ended the same way
+after `initialize` returned; the logger of build 14 will say why if it happens again.
+
+**The vendor's update check (decoded from fix4's own literals; `engine-analysis/dexdec.py` runs the decoders):**
+every start asks `https://lua.paramore.su/api/releases?target=app` for product `app`, channel `regular`, and
+compares with its version `1.9.4`: `UPDATE_REQUIRED` -> "Kawaii <version> is available. Update in the launcher to
+continue." with Exit / Retry / Open launcher; when the launcher (`su.paramore.kawaii.releases`) is installed it is
+opened at once and the app closes (`finishAffinity`); `CANNOT_VERIFY` -> "Couldn't verify Kawaii", "App release could
+not be verified"; offline -> "An online update check is required on every launch. Check your connection and retry,
+or open the launcher."; without the launcher -> `https://lua.paramore.su/api/releases/launcher` in the browser.
+Other strings of the vendor's Java: `/api/account/subscription`, `/api/client/usage`, `/api/account`,
+`/api/account/hwid/reset`, "This account is connected to another device. Reset its HWID on lua.paramore.su or in
+Discord.", "You're out of free and paid time. Complete the keysystem or buy a key ...", the name `hexrays.su`, and
+the name `lua.paramore.su` resolved over DNS-over-HTTPS (`1.1.1.1/dns-query`, `8.8.8.8/resolve`, `1.0.0.1`) with
+`104.21.58.127` and `172.67.159.224` written in (Cloudflare).
+
+**The release feed is open.** `tools/kawaii_releases.py` (`list`, `latest`, `fetch VERSION DIR`, `check STATE`):
+`GET /api/releases?target=app` answers JSON (20 releases per page, `nextBefore`), each with `version`, `robloxBuild`,
+`publishedAt`, `changelog`, `artifacts.regular` and `artifacts.farmer` (`fileName`, `size`, `sha256`, `downloadUrl`);
+`GET /api/releases/download?id=71&sha=<sha256>` answers the APK (no account, no key). Newest app release on 20 Dec:
+**2.0.1, id 71, published 05:11 UTC, robloxBuild 2.750.2046, 207,473,790 bytes, sha256 `db337469...` - the file the
+user gave** (`base_new.apk`). Before it: 2.0.0 (id 70, 00:58 UTC), 1.9.4 (id 68, 14 Dec), 1.9.3 (11 Dec), 1.9.2
+(10 Dec), 1.9.1 (6 Dec). Launcher target: 1.3.0 (id 69, 20 Dec), 1.2.3, 1.2.2 ... So a new vendor build can be seen
+and fetched the minute it is published, without the launcher and without the phone.
+
+**The Kawaii Launcher** (`/sdcard/apks/base_launcher.apk`, 381,759 bytes, sha256 `37bd4241...` = the feed's launcher
+1.3.0; `su.paramore.kawaii.releases`, "Kawaii Launcher" 1.3.0 (11), minSdk 26, targetSdk 37, permissions INTERNET,
+REQUEST_INSTALL_PACKAGES, REQUEST_DELETE_PACKAGES; activities `SubscriptionActivity` (the first) and `ReleaseActivity`;
+the same string obfuscation as the executor, Kotlin). Its literals, decoded: it signs in with the account id
+(`kawaii_[a-f0-9]{64}`, the cookie `kawaii_session=`), `/api/account`, `signin`, `signout`, `/api/account/discord`
+(`unlink`), `/api/account/hwid/reset` (`hwidResetAvailableAt`), `/api/account/redeem` (`KW-[A-F0-9]{64}`, "days"),
+"Update to Kawaii Launcher", `/api/releases?target=app` with `&before=` and `&variant=farmer`, `apk-downloads`,
+`installed-app`, `installedIdentity`, `installedReleaseVersion`, `pendingVersion`, `versionCode`, the class
+`su.paramore.kawaiilua.ui.FarmerActivity` (how it tells the variants apart), `android.intent.action.INSTALL_PACKAGE`
+with `INSTALLER_PACKAGE_NAME` and `RETURN_RESULT`, "The update does not match this launcher's package and signing
+identity.", "This build is older than the installed app, so Android won't install it over the top. Uninstall the
+current app first. Its Roblox sign-ins and settings are removed with it...", and `getLaunchIntentForPackage` +
+`startActivity` (it opens `com.roblox.client` after an update). Nothing in it kills or stops another app. So the
+loop the user saw with fix4 is: Roblox starts -> the check says UPDATE_REQUIRED -> the launcher opens, Roblox closes
+-> the launcher starts Roblox again -> the same. Warned the user not to update through the launcher: over our build
+Android refuses it (another key), and the launcher's way is to uninstall ours first.
+
+**State at 16:00 UTC.** Builds with inputs `kawaii-build-inputs-fix11.tar.gz` (P7b right, build 14, the crash log):
+1.9.4 fix8 = run `50646113958`, 2.0.1 = run `50646137810` (see below for their outcome). On the phone:
+`/sdcard/apks/Kawaii-1.9.4-restore.apk` = fix4 (the user's; it opens the launcher), `Kawaii-1.9.4-test.apk` = fix7
+(fix6 + the crash log: dies at start, to be removed), `Kawaii-2.0.1-capture.apk` = build 13 (dies at start).
+KawaiiDebug is set for 1.9.4 (offline-auth, patch-engine, account.txt, android_id.txt, base-original.apk = 1.9.4's).
