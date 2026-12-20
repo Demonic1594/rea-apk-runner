@@ -430,53 +430,77 @@ Done and checked (20 Dec):
   finds it by what it does; the engine is asked through `NoKey.crashGuard()` and the start-up goes on as after a yes
   (up to 1.9.4 the whole method `bh.b1.h0()` is replaced, as before: its output for 1.9.4 is byte for byte what
   `patch_classes2.py` made).
-- The build and its checks for both kinds of build, on Actions:
-  - 2.0.1, licence only: run `50589494274` (`variant=plain`, `patch_sets=signedin`, `key=debug2`), all checks passed;
-    `kawaii-2.0.1-signedin-kdebug2.apk`, 206,945,406 bytes. NOT for the user yet: without the hook the engine's own
-    checks are the vendor's (it signs in through the vendor's server and the engine refuses the re-signed build).
-  - 2.0.1 with the hook, licence only: run `50590752919` (`variant=mini`), all checks passed: the hook library built
-    against the 2.0.1 engine, the capture test on x86-64 and on aarch64 under qemu with that engine, the stub builder
-    44 cases; `kawaii-2.0.1-signedin-mini-kdebug2.apk`, 206,966,049 bytes (sealed, in the run's artifacts for two
-    days: rerun the workflow when it is to be used). Nothing of the hook needed porting for the build; whether the
-    engine's `openat` wrapper still has the eight words the hook looks for (the redirect of its read of the APK) is
-    seen on the phone only. That build is the capture build of 2.0.1: with the file `KawaiiDebug/capture` its
-    `capture.c` saves what the emulator needs. Its run replaces the installed 1.9.4 (same package, same key) and
-    needs `KawaiiDebug/base-original.apk` to be the vendor's 2.0.1 (today it is 1.9.4's: `NoKey.stageOriginalApk`
-    copies it for the engine at every start). Do not ask for that run before the dump has shown the eight words.
-  - 2.0.0, licence only: runs `50587347944` (and `50587064904` before the fix of the extras switch), all checks passed.
-  - 1.9.4 with the new inputs: run `50588096032` (`variant=mini`), all checks passed (119 JVM tests, the stub builder
-    44 cases, both dex files): the user's 1.9.4 builds as before. Its size is the user's build's (208,676,997 bytes);
-    the sha256 differs because classes4 has the intended additions. Nothing to install.
+- P1b, every version: the vendor's launcher is never opened. In `k3` (1.9.4: `n3`; 2.0.1: `c3`) the method
+  `b(Activity)Z` looks up another of the vendor's apps by an obfuscated package name ("the launcher"), starts it and
+  closes this app (`finishAffinity`); it is reached from `a(int, String)V`, the release check's failure handler
+  (the flags `h` and `g` set to false, then the hand-over, or where the launcher is not installed a dialog). Since
+  20 Dec the vendor's server's answer makes 1.9.4 do that at every start (the day 2.0.1 came out): the app closed
+  itself and opened the launcher. Now `b(Activity)Z` answers false (as where the launcher is not installed) and
+  `a(int, String)V` stops after its two flags. `check_apks.py` checks both.
+- The build and its checks, on Actions (all "ALL CHECKS PASSED"):
+  - 1.9.4 fix5 (the launcher repair; everything else fix4): run `50596896899` (`variant=mini`): 119 JVM tests, the
+    stub builder 44 cases, 233 hand-written methods linted. `kawaii-1.9.4-full-fix5.apk`, 208,676,997 bytes, sha256
+    `519c15e616fca2d895ba744c50cfdfe2a874576d2f87c1fc2065ac305e6a971a`: both `targets` releases; on the phone as
+    `/sdcard/apks/Kawaii-1.9.4-restore.apk` (it installs over fix4: same version, same key).
+  - 2.0.1 with the hook, licence only: run `50590752919` (`variant=mini`): the hook library built against the 2.0.1
+    engine, the capture test on x86-64 and on aarch64 under qemu with that engine, the stub builder 44 cases;
+    `kawaii-2.0.1-signedin-mini-kdebug2.apk`, 206,966,049 bytes. It is the capture build of 2.0.1.
+  - 2.0.1 plain: run `50589494274`; 2.0.0 plain: `50587347944`; 1.9.4 mini with the inputs before fix5: `50588096032`.
   - On this device, with a throwaway key: 2.0.0 and 2.0.1 pass the whole chain (83 checks); 1.9.4 with the inputs of
-    15 Dec and those of 20 Dec gives the same checks (Roblox's dex identical, classes4 differing only by `NoKeyExtras`,
-    `NoKey.crashGuard()` and the `EXTRAS` switch).
+    15 Dec and those of 20 Dec gives the same checks.
 - The inputs are replaced on both `targets` releases (section 2). `kawaii-build.yml` knows 2.0.0 and 2.0.1.
-- The dump build for 2.0.1: `/sdcard/apks/Kawaii-2.0.1-dump.apk` ("Kawaii dump", package `com.roblox.kawaii`; the
-  Delta shim with the engine's 380 exports, trace-only: run `50588636718`; `engines/kawaii-2.0.1`). It writes
-  `KawaiiDebug/delta-dump/engine-kawaii201-{load,t0,t1,t30}.dmp` (about 135 MB each) and `kawaii201-log.txt`. The user
-  was asked to install and start it once (message of 20 Dec, 06:10 UTC); the files were not on the phone at 06:15.
+- The dump of 2.0.1's engine (`/sdcard/apks/Kawaii-2.0.1-dump.apk`, deleted since; run `50588636718`):
+  `KawaiiDebug/delta-dump/engine-kawaii201-load.dmp` (133 MB, complete; `t0` is cut off: the app died while
+  writing it). Read with `lookdump.py` (INFO / AT / FIND / DIFF): the licence natives are in their final form at the
+  load, each behind the packer's five-instruction entry (push, a 32-bit constant, jump to a dispatcher) -- the
+  virtualising protector of 1.9.1 to 1.9.4, so the emulator is the way again; and the engine's `openat` wrapper
+  stands exactly once with the eight words the hook looks for, at E+0x14cf0f0 (the hook patches at +0x10).
+- The capture of 2.0.1 (the user's genuine sign-in of 06:49 UTC, pid 21383; `KawaiiDebug/capture-out`, 3.7 GB,
+  to keep until its replay inputs are sealed): `cap-21383-1-{bootstrap,beginauthorization,authorize}` complete,
+  `authorizationvalid` cut off. What it shows: **the engine refused the genuine lease**
+  (`nativeBeginAuthorization` -> 2 parts, the server answered, `nativeAuthorize -> false`: "native authorization
+  error"). In 1.9.4 the same step said true. The refusal is the first of 2.0.1's "stronger anti-tamper checks".
+- The emulator replays that call to the same false (`/tmp/opencode/cap201`: `replay.sh`, `replay2.sh`, `walk.py`,
+  `NOTES-authorize.md`; the profile 2.0.1 is in `emu.py`, `pipeline.py`, `ctx.py`). `NOTES-authorize.md` has the map
+  of `nativeAuthorize`: the header, the format, line 2 of the lease, the two halves of the engine's challenge and the
+  times are checks that branch, and the genuine lease passes them all; the session line and the 80-byte signature
+  change nothing in the stream; after the time check 131,000 fetches of two loops (the shape of a hash) run without
+  reading anything but the machine's stack, and the verdict is false.
 
 Not done (the engine's half; each step needs the one before):
 
-1. The dump of 2.0.1's decrypted engine from the phone (the dump build above). Then read the plain engine: confirm
-   the licence natives are plain at the load (their first instructions recognisable at the offsets above), look at
-   them and at the new anti-tamper (mount table, fork/exec, `process_vm_readv`).
-2. The capture hook against the 2.0.1 engine: its build and its tests pass (run `50590752919`). What is left is
-   read off the dump: that the engine's own `openat` wrapper still begins with the eight words of `minihook.c`
-   (`lookdump.py FIND`, words in `/tmp/opencode/k200/firstlook.sh` and in the C). If it does not, the hook's search
-   words are the port; then the `mini` build again.
-3. The user's run of the capture build (on Actions: `variant=mini`, `patch_sets=signedin`, `key=debug2`,
-   `version=2.0.1`): the file `KawaiiDebug/capture`, `KawaiiDebug/base-original.apk` = the vendor's 2.0.1, a genuine
-   sign-in (the procedure: the "capture" entries of NOTES.md and `engine-analysis/capture/README.md`); the output
-   sealed as `cap<pid>-replay-inputs.tar.gz.enc`.
-4. The emulator's profile (`engine-analysis/emu/emu.py`, `pipeline.py` `NATIVES`, `ctx.py`), truth jobs, the chains,
-   the merge with `verify`; `splice_stubs.py` into `mini/minihook.c` and `engine-analysis/capture/minihook.c`.
-   (If 2.0.1's licence natives are 2.0.0's shifted by 16 bytes, which their sizes say, the work is the capture and the
-   profile, not a new analysis: to be seen on the dump.)
-5. The final build, ONE apk in `apks/`, the user installs. It replaces the installed 1.9.4 (same package, same key:
+1. ~~The dump~~, ~~the hook's words~~, ~~the capture~~: done (above).
+2. The refusal's cause: the comparison the verdict comes from, between the end of the 1,259-fetch loop (about
+   fetch 624,000) and the push of the constant 0 (about fetch 630,140). Record it with
+   `/tmp/opencode/cap201/next.sh`, then read what is compared (the digest the machine computed against line 7 of
+   the lease, or the signature): `walk.py` follows a value back. Then either make the engine's key material what the
+   vendor's server uses (what it is bound to: the certificate, the engine's integrity, the device id Java sent), or
+   force the comparison with a stub at the machine's choosing instruction (by the stream's address, as the 1.9.4
+   stubs do) -- and see whether the engine's state is then that of an authorised run.
+3. The other natives of 2.0.1 with the same method (`nativeAuthorizationValid` 948 bytes, `nativeInstall`,
+   `nativeBeginExecution`, `nativeQueue`, the permit's lines), the emulator's chains (`stub-pipeline.yml` knows
+   2.0.1), `splice_stubs.py` into `mini/minihook.c`.
+4. The final build, ONE apk in `apks/`, the user installs. It replaces the installed 1.9.4 (same package, same key:
    `debug2`): say so when it is delivered.
 
+For a next capture run (when one is needed): the user installs the capture build (uninstall 1.9.4 first: Android
+refuses the older version over the newer); `KawaiiDebug` must be prepared at that moment and not before:
+`offline-auth`, `patch-engine` and `account.txt` parked in `KawaiiDebug/_during-capture/`, `capture` present,
+`base-original.apk` = the vendor's 2.0.1 (it is parked as `_during-capture/base-original-2.0.1.apk`; 1.9.4's is in
+place now); after the run `capture` is removed first, the flags put back only once 1.9.4 is installed again.
+
 What went wrong on 20 Dec, so that it is not repeated:
+
+- The vendor's release check was neutralised only in its flag (`k3.a()Z` -> true), not in what its failure handler
+  does (the hand-over to the launcher): invisible until the vendor's answer changed, on 20 Dec. When a check is
+  switched off, read what else its answer reaches.
+- The user's 1.9.4 switches were put back while the 2.0.1 capture build was still the installed app: started then,
+  it says "init failed" and "the engine made no challenge". The state of `KawaiiDebug` belongs to the build that is
+  installed: change it when the user is about to start that build, never before.
+- A check of `check_apks.py` looked for `->h:Z` in what androguard prints, and it prints `->h Z`: `ValueError`
+  after the APK was built. Look for the field's name only (`K3 + "->h"`).
+- `minihook.log`'s lines carry the time but not the date: matching `07:0[2-9]:` found lines of an earlier day and
+  read as a start of 1.9.4 "today". In an undated log, take the lines after the last known line of today.
 
 - Putting P11-P15 of `patch_nokey.py` under the extras switch, the range that was re-indented ran to the P16 marker
   -- and the bridge's patches P6-P8 sit after P15 in the file. On a licence-only build they were skipped silently:
@@ -510,9 +534,12 @@ What went wrong on 20 Dec, so that it is not repeated:
 - A file that appears in `/sdcard/apks/` that is not ours is the user's: look at what it is (package, version, hash
   against the known ones) before anything else. `base_new.apk` on 20 Dec was 2.0.1, a version nobody had announced.
 
-Local helpers of 20 Dec (in `/tmp/opencode/k200/`, to go with the notes): `chain.sh <version> <the vendor's apk>
-<tree of its classes4>` (the workflow's chain on this device, a throwaway key, nothing written to `apks/`) and
-`regress.sh` (1.9.4 with the inputs of 15 Dec and of 20 Dec, side by side). The trees: `tree/smali-2.0.0`,
+Local helpers of 20 Dec (to go with the notes). In `/tmp/opencode/k200/`: `chain.sh <version> <the vendor's apk>
+<tree of its classes4>` (the workflow's chain on this device, a throwaway key, nothing written to `apks/`),
+`regress.sh` (1.9.4 with the inputs of 15 Dec and of 20 Dec, side by side), `firstlook.sh` (the first look at the
+dumps of 2.0.1). In `/tmp/opencode/cap201/`: the capture of pid 21383 laid out for the emulator (links to the
+phone's files), `replay.sh` and `replay2.sh` (one replay of a native, as the pipeline runs it; the second counts),
+`walk.py` (a value of a `--live` trace followed back to where it was made), `next.sh`, `NOTES-authorize.md`. The trees: `tree/smali-2.0.0`,
 `tree/smali-2.0.1`, `reg/tree194`. A throwaway keystore is at `/workspace/rea-apk-runner/keys/local.keystore`
 (excluded from git by `.git/info/exclude`): the real keys are the Actions secrets `KEYSTORE_*`.
 
