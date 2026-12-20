@@ -121,17 +121,19 @@ jobs:
         run: |
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
-          # another engine than Delta's: its forwarders are made on the runner, into a directory of their own
+          # another engine than Delta's: its forwarders are made on the runner, into a directory of their own (GITHUB_ENV
+          # would be seen by the next steps only: build.sh runs in this one)
+          XE=""
           if [ -n "$ENGINE" ]; then
             [ -f "engine-analysis/delta/engines/$ENGINE/exports.txt" ] || { echo "::error::no engine $ENGINE under engine-analysis/delta/engines"; exit 1; }
             python3 engine-analysis/delta/gen_forwarders.py "engine-analysis/delta/engines/$ENGINE/exports.txt" work/engine
-            echo "DELTA_EXPORTS=$PWD/work/engine" >> "$GITHUB_ENV"
+            XE="$PWD/work/engine"
             case "$ENGINE" in kawaii-*) [ "$DELTA_KEEP_LICENCE" = 0 ] || { echo "::error::the shim's licence side knows only Delta's places: build another engine with keep_licence=0"; exit 1; } ;; esac
           fi
           python3 -m pip install --quiet cryptography
           # the build's own stand-in: a root for the build, and a certificate for the key service's names signed by it
           python3 engine-analysis/delta/certs.py work/certs.h
-          DELTA_CERTS_H="$PWD/work/certs.h" engine-analysis/delta/build.sh "$NDK" "$PWD/work/libzstd-jni-1.5.7-6.so" "$TAG"
+          DELTA_EXPORTS="$XE" DELTA_CERTS_H="$PWD/work/certs.h" engine-analysis/delta/build.sh "$NDK" "$PWD/work/libzstd-jni-1.5.7-6.so" "$TAG"
           rm -f work/certs.h                                   # it holds a private key: it is not kept past the build
           sha256sum work/libzstd-jni-1.5.7-6.so | tee out/shim.sha256
 

@@ -176,7 +176,9 @@ def verify(old, new, package, label=None):
         for (no, ro, dto, do), (nn, rn, dtn, dn) in zip(ao, an):
             assert no == nn
             if no == "label" and to == "application" and label is not None:
-                assert ro is None and rn == label and dto == 0x01 and dtn == 0x03, "the application's label is not the literal asked for"
+                # it was a reference to a resource (Delta: no raw value) or a literal (Kawaii 2.0.0 names itself "Kawaii <3")
+                assert (ro is None and dto == 0x01) or (isinstance(ro, str) and dto == 0x03), "the application's label was neither a resource nor a literal: %r (type 0x%x)" % (ro, dto)
+                assert rn == label and dtn == 0x03, "the application's label is not the literal asked for"
                 changed += 1
                 continue
             assert dto == dtn
