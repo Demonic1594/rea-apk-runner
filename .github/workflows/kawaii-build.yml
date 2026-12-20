@@ -127,8 +127,10 @@ jobs:
           export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass "$KEYSTORE_STORE_PASS" -alias "$KEYSTORE_ALIAS" 2>/dev/null | sha256sum | cut -d' ' -f1)"
           echo "signing key: $KEY (certificate sha256 $KAWAII_KEY_SHA256)"
           SFX=""; [ "$KEY" != "debug" ] && SFX="-k$KEY"
-          # does this build carry the extras? (vendornames.extras of the vendor version: every one up to 1.9.4, never 2.0.0)
-          EXTRAS="$("$PY" -c "import os, sys; sys.path.insert(0, '.'); import vendornames; print('1' if vendornames.extras(os.environ.get('KAWAII_VERSION', '1.9.2')) else '0')" 2>/dev/null || true)"
+          # does this build carry the extras? (vendornames.extras of the vendor version: every one up to 1.9.4, never 2.0.0).
+          # The system python3: PY is defined further down, and an answer that is not 0 or 1 stops the build
+          EXTRAS="$(python3 -c "import os, sys; sys.path.insert(0, '.'); import vendornames; print('1' if vendornames.extras(os.environ.get('KAWAII_VERSION', '1.9.2')) else '0')" 2>&1)" || { echo "vendornames.extras did not answer: $EXTRAS"; exit 1; }
+          [ "$EXTRAS" = 0 ] || [ "$EXTRAS" = 1 ] || { echo "vendornames.extras answered '$EXTRAS', not 0 or 1"; exit 1; }
           echo "the extras of this build: $EXTRAS (Kawaii $VERSION)"
           case "$VARIANT" in *mini*)
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
