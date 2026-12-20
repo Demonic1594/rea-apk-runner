@@ -377,5 +377,10 @@ followed by `memsz` bytes for segment 0, then segment 1, and so on. A page the k
 zeros and counted in the log. The code segment is the one with the execute flag (1): in the file it was encrypted; in
 the dump it is what the engine runs.
 
+`lookdump.py` looks into dumps without writing files, for the first look at a new engine: `INFO DUMP...` (per segment
+whether it is plain code now: the share of the instruction words that decode), `AT DUMP OFFSET[:COUNT[:NAME]]...`
+(the first instructions at engine-relative offsets: are the natives plain?), `FIND DUMP WORD...` (where a sequence of
+instruction words stands: the engine's `openat` wrapper), `DIFF DUMP_A DUMP_B` (what changed between two dumps).
+
 `undump.py DUMP OUT.so [ENGINE.so]` writes a dump back as a library file (the segments keep their file offsets, so
 the ELF header stays valid: Ghidra, readelf and objdump read it) and says how much of the code differs from the file.
