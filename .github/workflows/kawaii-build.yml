@@ -1,6 +1,9 @@
 name: kawaii-build
 
-# Builds the Kawaii instrumented APKs on the runner instead of on the phone (1.9.1 and 1.9.2).
+# Builds the Kawaii instrumented APKs on the runner instead of on the phone (the vendor's 1.9.1 to 2.0.0).
+#
+# A build of 2.0.0 carries the licence only (vendornames.extras): no extras of the interface (its workspace is C++
+# inside the engine), no keep-alive, no tunnel client. The steps that belong to them are left out there.
 #
 # Inputs come from the "targets" release of this repo:
 #   base.apk                   the original APK of 1.9.1; base_new.apk for 1.9.2
@@ -35,7 +38,7 @@ on:
         required: false
         default: 'debug'
       version:
-        description: 'The vendor version: 1.9.1 (base.apk), 1.9.2 (base_new.apk) or 1.9.3 (base_newest.apk)'
+        description: 'The vendor version: 1.9.1 (base.apk), 1.9.2 (base_new.apk), 1.9.3 (base_newest.apk), 1.9.4 (base_194.apk) or 2.0.0 (base_200.apk)'
         required: false
         default: '1.9.2'
 
@@ -87,7 +90,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           mkdir -p /tmp/dl
-          case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; 1.9.4) ASSET=base_194.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
+          case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; 1.9.4) ASSET=base_194.apk;; 2.0.0) ASSET=base_200.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
           assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
@@ -124,13 +127,16 @@ jobs:
           export KAWAII_KEY_SHA256="$(/usr/lib/jvm/java-17-openjdk/bin/keytool -exportcert -keystore /workspace/rea-apk-runner/keys/$KEY.keystore -storepass "$KEYSTORE_STORE_PASS" -alias "$KEYSTORE_ALIAS" 2>/dev/null | sha256sum | cut -d' ' -f1)"
           echo "signing key: $KEY (certificate sha256 $KAWAII_KEY_SHA256)"
           SFX=""; [ "$KEY" != "debug" ] && SFX="-k$KEY"
+          # does this build carry the extras? (vendornames.extras of the vendor version: every one up to 1.9.4, never 2.0.0)
+          EXTRAS="$("$PY" -c "import os, sys; sys.path.insert(0, '.'); import vendornames; print('1' if vendornames.extras(os.environ.get('KAWAII_VERSION', '1.9.2')) else '0')" 2>/dev/null || true)"
+          echo "the extras of this build: $EXTRAS (Kawaii $VERSION)"
           case "$VARIANT" in *mini*)
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
             ./mini/build.sh "$NDK" mini/minihook.so
             echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
             rm -rf /tmp/captest && mkdir -p /tmp/captest/lib
-            case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.4) BASEAPK=base_194.apk;; *) BASEAPK=base_newest.apk;; esac
+            case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.3) BASEAPK=base_newest.apk;; 1.9.4) BASEAPK=base_194.apk;; 2.0.0) BASEAPK=base_200.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac
             python3 -c "import zipfile,sys; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/storage/emulated/0/apks/'+sys.argv[1]).read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))" "$BASEAPK"
             cc -O1 -o /tmp/captest/captest-x86 mini/test/capture_test.c || exit 1
             /tmp/captest/captest-x86 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-x86 || { echo "the capture's code fails its test on x86-64"; exit 1; }
@@ -142,6 +148,7 @@ jobs:
             echo "######## 0c. the hook's stub builder against the one tap's: both must write the same words for every row of the table and every kind (the hook carries ARM64 assembly: built for aarch64, run under qemu like the capture test)"
             CC="/tmp/opencode/venv/bin/python -m ziglang cc -target aarch64-linux-musl" RUN="qemu-aarch64-static" /tmp/opencode/venv/bin/python mini/test/stub_words.py mini/minihook.c "$GITHUB_WORKSPACE/engine-analysis/pipeline.py" mini/test || { echo "the hook's stub builder and the one tap's write different words"; exit 1; }
             du -sh /tmp/captest/out-arm/engine 2>/dev/null || true
+            if [ "$EXTRAS" = 1 ]; then    # the tunnel client is one of the extras
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
             rm -rf /tmp/wireproxy-src
             git clone -q --depth 1 --branch v1.0.7 https://github.com/pufferffish/wireproxy /tmp/wireproxy-src
@@ -151,6 +158,9 @@ jobs:
             # the same client for Linux/arm64: to test the tunnel's behaviour off the phone
             (cd /tmp/wireproxy-src && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /workspace/rea-apk-runner/work/kawaii-nokey/out/wireproxy-linux-arm64 ./cmd/wireproxy)
             ls -la mini/wireproxy out/wireproxy-linux-arm64 && readelf -h mini/wireproxy | grep -E "Type|Machine"
+            else
+              echo "######## 0b. no tunnel client: the extras are not this build's"
+            fi
             ;;
           esac
           J=/usr/lib/jvm/java-17-openjdk/bin
@@ -166,19 +176,25 @@ jobs:
             ./java/test/run.sh > java/test/run.log 2>&1 || { grep -n "FAIL\|Exception\|error:" java/test/run.log | head -n 20; exit 1; }
             tail -n 1 java/test/run.log
           fi
-          # classes2.dex: from 1.9.4 on it is made from the vendor build's own file (the inputs carry the patched
-          # classes2.dex of 1.9.2, which is also 1.9.3's; 1.9.4's differs)
+          # Roblox's dex: from 1.9.4 on it is made from the vendor build's own file (the inputs carry the patched
+          # classes2.dex of 1.9.2, which is also 1.9.3's). The start-up guard that killed the process when the engine
+          # refused is in classes2.dex up to 1.9.4 and in classes.dex from 2.0.0 (patch_roblox_dex.py has the table)
           case "$VERSION" in
-            1.9.[4-9]|1.[1-9][0-9].*)
-              echo "######## 2b. classes2 of this vendor build: bh.b1.h0() no longer kills the process"
-              case "$VERSION" in 1.9.1) BASE2=base.apk;; 1.9.2) BASE2=base_new.apk;; 1.9.3) BASE2=base_newest.apk;; *) BASE2=base_194.apk;; esac
-              rm -rf c2 && mkdir -p c2
-              python3 -c "import zipfile,sys; open('/tmp/dl/classes2.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$BASE2" classes2.dex
-              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/classes2.dex c2 > out/baksmali2.log 2>&1 || { tail -n 20 out/baksmali2.log; exit 1; }
-              echo "classes2 smali files: $(find c2 -name '*.smali' | wc -l)"
-              "$PY" patch_classes2.py c2
-              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c2 out/classes2.patched.dex 27 > out/assemble2.log 2>&1 || { tail -n 20 out/assemble2.log; exit 1; }
-              ls -la out/classes2.patched.dex | awk '{print $5, $9}'
+            1.9.[4-9]|1.[1-9][0-9].*|[2-9].*)
+              echo "######## 2b. Roblox's dex of this vendor build: the start-up no longer kills the process when the engine says no"
+              case "$VERSION" in 1.9.1) BASE2=base.apk;; 1.9.2) BASE2=base_new.apk;; 1.9.3) BASE2=base_newest.apk;; 1.9.4) BASE2=base_194.apk;; *) BASE2=base_200.apk;; esac
+              RD=classes2.dex; [ "$VERSION" = 2.0.0 ] && RD=classes.dex
+              rm -rf c2 c2.orig c2.check && mkdir -p c2
+              python3 -c "import zipfile,sys; open('/tmp/dl/roblox.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$BASE2" "$RD"
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2 > out/baksmali2.log 2>&1 || { tail -n 20 out/baksmali2.log; exit 1; }
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2.orig > out/baksmali2-orig.log 2>&1 || { tail -n 20 out/baksmali2-orig.log; exit 1; }
+              echo "$RD smali files: $(find c2 -name '*.smali' | wc -l)"
+              "$PY" patch_roblox_dex.py c2
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c2 "out/${RD%.dex}.patched.dex" 27 > out/assemble2.log 2>&1 || { tail -n 20 out/assemble2.log; exit 1; }
+              "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c2.check > out/baksmali2-check.log 2>&1 || { tail -n 20 out/baksmali2-check.log; exit 1; }
+              "$PY" roundtrip.py c2.orig c2 c2.check
+              "$PY" dalvik_lint.py "out/${RD%.dex}.patched.dex" roblox
+              ls -la "out/${RD%.dex}.patched.dex" | awk '{print $5, $9}'
               ;;
           esac
           for set in $PATCH_SETS; do
@@ -207,6 +223,7 @@ jobs:
             echo "######## 7. [$set] independent verification of the APKs"
             "$PY" check_apks.py $names > "out/check_apks-$set.log" 2>&1 || { grep -n "FAIL\|Traceback\|Error" "out/check_apks-$set.log" | cut -c1-240 | head -n 20; tail -n 1 "out/check_apks-$set.log"; exit 1; }
             tail -n 3 "out/check_apks-$set.log"
+            if [ "$EXTRAS" = 1 ]; then    # only a build with the extras adds the keep-alive's service to the manifest
             echo "######## 8. [$set] the manifest as apktool reads it (a reader of its own; Android's own is the one that counts on the phone)"
             for n in $names; do
               rm -rf out/mt && mkdir -p out/mt
@@ -216,6 +233,9 @@ jobs:
               grep -o '<service[^>]*NoKeyKeep[^>]*/*>' out/mt/AndroidManifest.xml | head -n 1
               grep -o '<uses-permission[^>]*\(REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\|FOREGROUND_SERVICE_SPECIAL_USE\)[^>]*/>' out/mt/AndroidManifest.xml
             done
+            else
+              echo "######## 8. [$set] the manifest is the vendor's own in this build (check_apks.py compared it): nothing for apktool to read"
+            fi
           done
           sha256sum /storage/emulated/0/apks/kawaii-*.apk
 
