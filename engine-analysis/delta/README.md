@@ -91,7 +91,9 @@ the process. `test/trace.sh <work dir> <exports.txt> [tag]` tries that build on 
 Input `engine` names another engine packed the way Delta's is (its library too `libzstd-jni-1.5.7-6.so`): a
 directory of `engines/` with its `exports.txt`. The shim then forwards that engine's exports (`gen_forwarders.py`
 makes its forwarders on the runner) and writes it out; it must be built with `keep_licence=0`, since the licence
-side knows only Delta's places. First use: Kawaii 2.0.0 (`engines/kawaii-2.0.0`, 380 exports). Each build's folder
+side knows only Delta's places. First use: Kawaii 2.0.0 (`engines/kawaii-2.0.0`, 380 exports); its patch 2.0.1
+exports the same 380 names (`engines/kawaii-2.0.1` holds the same list: the engine is another binary, 60,536,400
+bytes, whose natives lie 16 bytes further on). Each build's folder
 of the trace is its own, named after its tag (`<tag>-trace` in `KawaiiDebug`; Delta's is `delta-trace`, as before).
 
 Input `bundle`
