@@ -24,9 +24,9 @@ KEEP="${DELTA_KEEP_LICENCE:-1}"
 BH="${DELTA_BUNDLE_H:-}"
 CH="${DELTA_CERTS_H:-}"
 BR="${DELTA_BEARSSL:-$OUT.bearssl}"
-XE="${DELTA_EXPORTS:-$HERE}"
-[ -f "$XE/names.h" ] && [ -f "$XE/forwarders.S" ] || { echo "DELTA_EXPORTS does not name a directory with names.h and forwarders.S (gen_forwarders.py makes them)"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
+XE="${DELTA_EXPORTS:-$HERE}"
+[ -f "$XE/names.h" ] && [ -f "$XE/forwarders.S" ] && [ -f "$XE/exports.txt" ] || { echo "DELTA_EXPORTS does not name a directory with names.h, forwarders.S and exports.txt (gen_forwarders.py makes them)"; exit 1; }
 case "$KEEP" in 0|1) ;; *) echo "DELTA_KEEP_LICENCE is 0 or 1: '$KEEP'"; exit 1 ;; esac
 case "$TAG" in ''|*[!A-Za-z0-9_-]*) echo "the tag may hold letters, digits, - and _ only: '$TAG'"; exit 1 ;; esac
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
