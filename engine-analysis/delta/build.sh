@@ -12,6 +12,9 @@
 #   build without it: the stand-in is how the engine is answered without the key service being asked
 #   DELTA_BEARSSL in the environment: where BearSSL (the stand-in's TLS) is unpacked and built, a few MB: the default is
 #   beside the output, <output>.bearssl. BEARSSL_SRC is bearssl.sh's own: already-unpacked sources
+#   DELTA_EXPORTS in the environment: the directory of names.h and forwarders.S of the engine this shim is built for
+#   (gen_forwarders.py makes them of its exports). The default is this directory: Delta's engine. Another engine that
+#   is packed the same way (engines/<engine>/exports.txt) is forwarded the same, with its own list
 # The shim is refused unless it exports exactly the functions of exports.txt (besides the toolchain's own _init and _fini).
 set -eu
 NDK="$1"
@@ -21,6 +24,8 @@ KEEP="${DELTA_KEEP_LICENCE:-1}"
 BH="${DELTA_BUNDLE_H:-}"
 CH="${DELTA_CERTS_H:-}"
 BR="${DELTA_BEARSSL:-$OUT.bearssl}"
+XE="${DELTA_EXPORTS:-$HERE}"
+[ -f "$XE/names.h" ] && [ -f "$XE/forwarders.S" ] || { echo "DELTA_EXPORTS does not name a directory with names.h and forwarders.S (gen_forwarders.py makes them)"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 case "$KEEP" in 0|1) ;; *) echo "DELTA_KEEP_LICENCE is 0 or 1: '$KEEP'"; exit 1 ;; esac
 case "$TAG" in ''|*[!A-Za-z0-9_-]*) echo "the tag may hold letters, digits, - and _ only: '$TAG'"; exit 1 ;; esac
@@ -36,9 +41,9 @@ BSRC=$(cat "$BR/src-dir")
 set -- --target=aarch64-linux-android26 -std=gnu11 -O2 -fPIC -shared -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra \
     -Wno-unused-parameter -DBUILD_TAG="\"$TAG\"" -DDELTA_KEEP_LICENCE="$KEEP" -Wl,--build-id=none -Wl,-z,max-page-size=16384
 [ -n "$BH" ] && set -- -include "$BH" "$@"                         # what the build brings
-"$BIN/clang" "$@" -o "$OUT" "$HERE/shim.c" "$HERE/forwarders.S" "$BR/standin.o" "$BR/libbearssl.a" -ldl -llog -lm
+"$BIN/clang" "$@" -o "$OUT" "$HERE/shim.c" "$XE/forwarders.S" "$BR/standin.o" "$BR/libbearssl.a" -ldl -llog -lm
 "$BIN/llvm-readelf" --dyn-syms -W "$OUT" | awk 'NR>3 && $7 != "UND" && $8 != "" && $8 !~ /^_init$/ && $8 !~ /^_fini$/ {sub(/@.*/, "", $8); print $8}' | sort -u > "$OUT.exported"
-sort -u "$HERE/exports.txt" > "$OUT.expected"
+sort -u "$XE/exports.txt" > "$OUT.expected"                  # gen_forwarders.py leaves a copy of the list beside what it made
 if ! cmp -s "$OUT.exported" "$OUT.expected"; then
     echo "the shim does not export exactly the engine's functions (expected against exported):"
     diff "$OUT.expected" "$OUT.exported" || true

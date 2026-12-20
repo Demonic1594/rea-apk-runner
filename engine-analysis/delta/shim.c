@@ -83,7 +83,7 @@ int __system_property_get(const char *name, char *value);       /* Android's; na
 #define BUILD_TAG     "delta"                                   /* which build this shim is in: it names the files */
 #endif
 #define MAX_SEGS      24
-#define TRACE_DIR     "/storage/emulated/0/KawaiiDebug/delta-trace"
+#define TRACE_DIR     "/storage/emulated/0/KawaiiDebug/" BUILD_TAG "-trace"   /* each build's files of the trace are its own: Delta's are delta-trace, as before */
 #define LICENCE_DIR   "/storage/emulated/0/Delta/Internals/Cache"
 static const char *const LICENCE_NAMES[] = {".license", "license"}; /* Delta's licence: two files in that folder */
 #ifndef DELTA_KEEP_LICENCE
@@ -732,8 +732,10 @@ static void devid_read(void) {
         say("the device id: the file %s is gone: Java answers with the phone's own again", TP(F_DEVID));
 }
 
+#if DELTA_KEEP_LICENCE
 static void named_refresh(void);                               /* below, with the stand-in: the addresses of the file standin-addresses */
 static void standin_refused(void);                             /* below: the engine refused the licence, and what the stand-in kept before is not kept */
+#endif
 
 /* Reads the files of the trace and sets what the engine is given from them. Says what changed. */
 static void tune_refresh(void) {
@@ -811,7 +813,9 @@ static void tune_refresh(void) {
     if (first)
         say("the places given the real time: %d, %s", n, from_file ? "named in the file real-time-callers" : "as named in the shim (this build of the engine)");
     first = 0;
+#if DELTA_KEEP_LICENCE
     named_refresh();                                             /* the addresses of the file standin-addresses, whose connections are led too */
+#endif
 }
 
 static int real_time_caller(uintptr_t a) {
@@ -1007,7 +1011,9 @@ static int licence_kept(const char *path) {
 
 static void licence_kept_said(const char *path, const char *how) {
     static int said;
+#if DELTA_KEEP_LICENCE
     standin_refused();                                          /* the engine takes its licence for refused: an answer kept just before is not one to answer with again */
+#endif
     if (said++ < 4)
         say("the licence: the engine asked to %s %s: answered as done, and not carried out (the licence is kept)", how, path);
 }
@@ -1973,6 +1979,7 @@ static ssize_t hook_recvfrom(int fd, void *buf, size_t n, int flags, struct sock
     return r;
 }
 
+#if DELTA_KEEP_LICENCE                                   /* the stand-in is the licence's business: a build that only traces has none */
 /* =====================================================================================================================
    The stand-in for the key service (standin.c).
    The engine asks its key service at every start, and with the service out of reach it refuses its licence at once
@@ -2310,6 +2317,8 @@ static void standin_begin(void) {
     if (!standin_start())
         say("the stand-in does not run: the engine talks to the key service itself");
 }
+
+#endif
 
 /* ------------------------------------------------------------------ what the engine logs, and what it asks of the system */
 static int (*real___android_log_vprint)(int, const char *, const char *, va_list);
@@ -3531,7 +3540,7 @@ static void helper_hooks_read(void) {
     }
 }
 
-static int helper_hooks_install(void) {
+__attribute__((unused)) static int helper_hooks_install(void) {   /* unused by a build that only traces */
     if (g_helper_done || !g_base || access(TP(F_NO_HELPER_HOOKS), F_OK) == 0)
         return g_helper_done;
     helper_hooks_read();
@@ -4137,7 +4146,7 @@ static unsigned g_tick_asked;                                     /* how often t
 static void (*game_push_number)(void *, double);                  /* the script system's: a number onto its stack */
 static int g_tick_done;
 
-static int game_tick(void *L) {                                   /* the game's "tick" for the scripts */
+__attribute__((unused)) static int game_tick(void *L) {           /* the game's "tick" for the scripts (unused by a build that only traces) */
     __atomic_add_fetch(&g_tick_asked, 1u, __ATOMIC_RELAXED);
     double v = game_tick_real();
     if (g_hold) {
@@ -4153,6 +4162,7 @@ static int game_tick(void *L) {                                   /* the game's 
     return 1;
 }
 
+#if DELTA_KEEP_LICENCE
 static int tick_install(void) {
     if (g_tick_done || access(TP(F_NOTICK), F_OK) == 0)
         return g_tick_done;
@@ -4224,6 +4234,8 @@ static int tick_install(void) {
 
 /* Every ten seconds: whether the scripts ask the game's tick (a count in a window that stands still is asked
    from there: so the next trace says if it is) */
+#endif
+
 static void tick_report(void) {
     unsigned n = __atomic_exchange_n(&g_tick_asked, 0u, __ATOMIC_RELAXED);
     if (g_tick_done > 0)
@@ -4326,7 +4338,9 @@ static void *tuner(void *arg) {
 #if DELTA_KEEP_LICENCE
         licence_ensure(1);                                        /* the storage may have become writable just now (the access granted) */
 #endif
+#if DELTA_KEEP_LICENCE
         standin_refresh();                                        /* what the files say of the stand-in; its recordings to their file when it can be written */
+#endif
         if (__atomic_load_n(&g_asked_new, __ATOMIC_RELAXED) || tick % 30 == 29) {   /* the names the engine was refused: their addresses, looked up again */
             __atomic_store_n(&g_asked_new, 0, __ATOMIC_RELAXED);
             addr_refresh();
@@ -4336,8 +4350,10 @@ static void *tuner(void *arg) {
         if (tick % 2 == 1) {                                      /* the map of the process, and libraries loaded since */
             maps_refresh();
             census_install();
+#if DELTA_KEEP_LICENCE
             tick_install();
             ca_swap(1);                                           /* the engine's bundle of roots: the stand-in's root is still in its place */
+#endif
         }
         if (tick % 10 == 9) {
             tick_report();
@@ -4411,15 +4427,30 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_handle = h;
     hook_imports();
     tune_refresh();                                              /* what the engine is given, from the files of the trace */
-    if (access(TP(F_NORAW), F_OK) != 0 || access(TP(F_RAW), F_OK) == 0)   /* the engine's own calls to the kernel are relayed (not while no-raw exists; raw-syscalls of the first builds forces it) */
+#if DELTA_KEEP_LICENCE
+    /* the engine's own calls to the kernel are relayed (not while no-raw exists; raw-syscalls forces it) */
+    if (access(TP(F_NORAW), F_OK) != 0 || access(TP(F_RAW), F_OK) == 0)
         install_raw();
     helper_hooks_install();                                       /* the engine's helpers for the licence say who asks them */
+#else
+    /* a build that only traces is passive: the engine's code is not touched where it is not watched. The places the
+       shim knows how to stub or relay are Delta's (its helpers, its direct calls to the kernel); in another engine they
+       would be so many wrong addresses. So here nothing is relayed or stubbed unless the file raw-syscalls asks for it,
+       the game's tick is left alone, and there is no stand-in (the licence is not this build's business) */
+    if (access(TP(F_RAW), F_OK) == 0)
+        install_raw();
+#endif
 #if DELTA_KEEP_LICENCE
     keep_licence();                                              /* before the engine starts: its licence files are made the copy's again */
 #endif
+#if DELTA_KEEP_LICENCE
     named_refresh();
     standin_begin();                                             /* before the engine's own code runs: the stand-in's root is in the engine's bundle */
     start_thread(tuner, "tuner");
+#else
+    start_thread(tuner, "tuner");
+    dump("load");                                                /* the engine is plain from the moment its initialisers have run: written out now, before anything can end the process */
+#endif
 #if DELTA_KEEP_LICENCE
     start_thread(keeper, "keeper");
 #endif
@@ -4427,6 +4458,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     jint (*onload)(JavaVM *, void *) = (jint (*)(JavaVM *, void *))dlsym(h, "JNI_OnLoad");
     jint r = onload ? onload(watching ? g_jni_fake_vm : vm, reserved) : JNI_VERSION_1_6;
     say("the engine's JNI_OnLoad returned %d", (int)r);
+#if DELTA_KEEP_LICENCE
     ca_swap(1);                                                  /* the engine's own start may set its data as it was */
+#endif
     return r;
 }

@@ -81,7 +81,20 @@ runner and gone with it;
 `debug2` is the key of the user's Kawaii builds, and only for a build with the APK's own package). The runner reads the
 signed build back with `aapt2 dump badging` and refuses it if the package is not the one asked for.
 
-Input `keep_licence` (default `1`) says whether the shim keeps the licence and holds the clock (below). Input `bundle`
+Input `keep_licence` (default `1`) says whether the shim keeps the licence and holds the clock (below). With `0` the
+build only traces, and it is **passive**: nothing of the engine's code is touched where it is not watched — no relays
+of its direct calls to the kernel unless the file `raw-syscalls` asks for them, no stubs at the helpers, no stand-in,
+no replacement of the game's `tick` (those places are Delta's; in another engine they would be so many wrong
+addresses) — and the engine is written out at the load as well (`engine-<tag>-load.dmp`), before anything can end
+the process. `test/trace.sh <work dir> <exports.txt> [tag]` tries that build on a desktop for any export list.
+
+Input `engine` names another engine packed the way Delta's is (its library too `libzstd-jni-1.5.7-6.so`): a
+directory of `engines/` with its `exports.txt`. The shim then forwards that engine's exports (`gen_forwarders.py`
+makes its forwarders on the runner) and writes it out; it must be built with `keep_licence=0`, since the licence
+side knows only Delta's places. First use: Kawaii 2.0.0 (`engines/kawaii-2.0.0`, 380 exports). Each build's folder
+of the trace is its own, named after its tag (`<tag>-trace` in `KawaiiDebug`; Delta's is `delta-trace`, as before).
+
+Input `bundle`
 may hold `standin-records` too (what the stand-in kept on another phone: see "The stand-in for the key service").
 
 `build.sh <ndk> <output .so> [tag]` builds the shim alone and refuses it unless it exports exactly `exports.txt`

@@ -13,6 +13,9 @@ name: delta-dump
 #                  default). throwaway: a key made on the runner for this build and gone with it. debug2: the key the
 #                  user's Kawaii builds carry (the secrets of kawaii-build.yml), for a build that is to install over one
 #                  of them: only with the APK's own package, since Android matches package and certificate together.
+#   engine         another engine packed the way Delta's is, whose library is also libzstd-jni-1.5.7-6.so: the name of
+#                  a directory of engine-analysis/delta/engines/ (its exports.txt); the shim forwards that engine's
+#                  exports instead of Delta's and writes that engine out. Empty: Delta's own
 #   label          the application's name on the screen (the app's is Roblox): the dump builds are told apart from it
 #   out_name       the name of the build, without .apk
 #   tag            names the shim's files on the phone: engine-<tag>-t0.dmp, ..., <tag>-log.txt
@@ -36,6 +39,10 @@ on:
         description: 'APK on the release targets, without .enc: Delta-2.750.2046-03-unmodified.apk or Delta-2.750.2046-03-patched.apk'
         required: true
         default: 'Delta-2.750.2046-03-unmodified.apk'
+      engine:
+        description: 'Another engine packed like Delta'"'"'s (a directory of engine-analysis/delta/engines, e.g. kawaii-2.0.0): its exports are forwarded and it is written out. Empty: Delta'"'"'s own'
+        required: false
+        default: ''
       package:
         description: 'The application''s package in the build (default com.roblox.delta: beside the app it was taken from; empty: its own)'
         required: false
@@ -110,9 +117,17 @@ jobs:
         env:
           TAG: ${{ inputs.tag || 'delta' }}
           DELTA_KEEP_LICENCE: ${{ inputs.keep_licence || '1' }}
+          ENGINE: ${{ inputs.engine }}
         run: |
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
+          # another engine than Delta's: its forwarders are made on the runner, into a directory of their own
+          if [ -n "$ENGINE" ]; then
+            [ -f "engine-analysis/delta/engines/$ENGINE/exports.txt" ] || { echo "::error::no engine $ENGINE under engine-analysis/delta/engines"; exit 1; }
+            python3 engine-analysis/delta/gen_forwarders.py "engine-analysis/delta/engines/$ENGINE/exports.txt" work/engine
+            echo "DELTA_EXPORTS=$PWD/work/engine" >> "$GITHUB_ENV"
+            case "$ENGINE" in kawaii-*) [ "$DELTA_KEEP_LICENCE" = 0 ] || { echo "::error::the shim's licence side knows only Delta's places: build another engine with keep_licence=0"; exit 1; } ;; esac
+          fi
           python3 -m pip install --quiet cryptography
           # the build's own stand-in: a root for the build, and a certificate for the key service's names signed by it
           python3 engine-analysis/delta/certs.py work/certs.h
