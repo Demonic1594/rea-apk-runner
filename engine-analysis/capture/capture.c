@@ -30,7 +30,9 @@
 #endif
 #define CAP_CALLS 6                                  /* how many calls of each native save their state */
 #define CAP_N 9
-#define CAP_HEAP_NATIVES 6                           /* the first call of each of these many natives also saves the rest of the memory */
+/* Since 20 Dec 2026 the seventh, bootstrap, is among them: with the Java memory and the native heaps as they are at its entry,
+   the emulator can run the bootstrap whole and show what the engine measures and derives there (its key material). */
+#define CAP_HEAP_NATIVES 7                           /* the first call of each of these many natives also saves the rest of the memory */
 #define CAP_BEGIN 4                                  /* where the two natives of a script execution are in the lists below */
 #define CAP_QUEUE 5
 #define CAP_QUEUE_LIMIT (512UL << 20)                /* at most this much copied memory waits to be written */

@@ -698,3 +698,125 @@ Android refuses it (another key), and the launcher's way is to uninstall ours fi
 `/sdcard/apks/Kawaii-1.9.4-restore.apk` = fix4 (the user's; it opens the launcher), `Kawaii-1.9.4-test.apk` = fix7
 (fix6 + the crash log: dies at start, to be removed), `Kawaii-2.0.1-capture.apk` = build 13 (dies at start).
 KawaiiDebug is set for 1.9.4 (offline-auth, patch-engine, account.txt, android_id.txt, base-original.apk = 1.9.4's).
+
+## 14. 20 Dec 2026, 17:00-21:00 UTC: `nativeAuthorize` of 2.0.1 mapped block by block -- what the engine reads, and what it never reads
+
+**The method.** `emu/ctx.py --blockhash FILE` writes, at the start of every block, a hash of x0..x30, sp, the flags and
+v0..v31, the block's address and the number of the fetch; `engine-analysis/blockcmp.py A B` and `bhsum.py` (REF=the
+genuine run) compare two runs of a native block by block. One run is the genuine sign-in of pid 4513 (16:11 UTC, build
+14: 5,379,534 blocks, 49,553,844 instructions, 630,881 fetches of the VM's stream); each other run has ONE changed input
+(a bit of a lease line or of the signature, a poked byte of the engine's data, the clock shifted). Where the two runs'
+registers part is where the input is read; where they are the same again is where its influence ends; a run that ends
+early took a branch. 40 such runs were made (`/tmp/opencode/cap201/out/*.bh`; the hash without v0..v31, the files
+without `v`, missed everything the engine moves 16 bytes at a time: take the `v` ones). The first version of the hash
+read 33 registers per block through Unicorn (140 us a block: 13 minutes a run); the one kept reads the CPU context
+once (`uc.context_update`, 4 us). `fetchmap.py` places every fetch of a `--live` window (`--live-at N:L`), so a fetch
+number becomes a trace line; then `lively.py --decomp` on a slice of it shows the VM's own operations (cells `sp+0xNN`,
+the constants it builds, the jump targets it computes).
+
+**The map of `nativeAuthorize` (2.0.1, fetch numbers of this capture):**
+
+| fetch | what runs | a changed input |
+|---|---|---|
+| ~200 | one 64-bit field (+0x158) of the object at `E+0x26e4138` (its vtable is in libroblox.so's bss: an object of Roblox's own runtime) | -- |
+| 9,913 | a branch on the capability block `E+0x26e7d40..da0`: empty (ours) or not | all `ff`: another route, ends at 190k |
+| 10,382 | a branch on the byte `E+0x26e3fe8` (0 in every capture): with 1 a sub-program of 1,999 fetches runs that calls into libroblox.so (vtable slot 6, request `0x10006`) and the engine's own objects at `E+0x26e6xxx`; with that call stubbed the answer is still false: not the gate | 1: the sub-program; 2: as 0 |
+| 10,871 | the 8 words `E+0x26e7d48..d98` copied and hashed (splitmix's fold, seed `"kawaii!"`, the golden-ratio constant) | -- |
+| 11,296 | the clock (plain code at `E+0x14cb018`) | its influence ends at 501,380 |
+| 21k-29k | the structure of the text: the first character of the two time lines, the final newline | a changed one: exit at 28k-29k |
+| 32,675 | the age of the challenge | 119 s old: exit (60 s: none) |
+| 37k-120k | loop A over line 7 (1,312 fetches a byte): is the character a hex digit (gates of NAND/NOR, then a computed jump: accepted +0xbd, refused -0xbe) | a hex digit changed: the path is the same |
+| 121k-146k | line 2 against the stored string `E+0x26e70c8` | changed: exit at 146,079 |
+| 146k | line 3 | exit at 146,464 |
+| 147k-227k | line 6 | exit at 227,316 |
+| 227k-422k | 195,000 fetches that no changed input reaches | -- |
+| 422k-487k | loop B over line 7 (1,019 fetches a byte): the digit decoded (`c-'0'`, `c-'a'`), a computed jump again | changed: the influence ends inside the byte's own turn |
+| 505,449-507,869 | **signature bytes 0..7, each read once** (in the order 0, 1, 7, 2, 3, 4, 5, 6), put together as one little-endian u64 (FNV-1a's basis `0xcbf29ce484222325` and prime `0x100000001b3` and `0x44b82fa09b5a53` sit in VM registers around it), and pushed on the VM's stack at fetch 506,755 -- and never read again. **Bytes 8..79 are never read**: the whole rest of the signature and the whole 16-byte seal (proved by a run with all 80 bytes zero: its only differences are in 505,449..507,869) | bytes 0, 1, 2, 4, 7: differences until 506,755 (byte 7: 507,869); any other byte: none at all |
+| 506,755 | the once flag `E+0x26e9618` (-1 = done), then the status byte `E+0x26e7d38` (1) | status 0: exit |
+| 508,106-554,085 | the 16 bytes at `E+0x26e7e00` (written by `nativeBeginAuthorization`) | zero: exit at 508,402; a changed value: the same path, differences until 554,085 |
+| 517,430-630,881 | the 16 bytes at `E+0x26e7cc8` (written by the bootstrap: bytes 48..64 of the 160 at `E+0x26e7c98`), used to the last fetch; the label `challenge` (as a 128-bit VM register) is built at its start: a key derived by a label | zero, or a changed value: the same path; differences to the end |
+| ~563k | the life of the lease (expiry - issue = 120 s) | 119 s: exit at 587k |
+| 630,881 | the last fetch. The VM pushes a constant 0 (`csetm` then `subs w13, w13, w13`, lines 1479004-1479005 of the window from 611,000), the epilogue hands it to the native: x0 = 0 | -- |
+
+**What follows from it.** Every check that can branch passes for the genuine lease (the exits above all need a changed
+input). Everything after the last of them is one path, the same for the genuine lease and for every changed signature,
+changed line 7, changed key bytes and a clock 60 s off; it ends in a *constant* false. In 1.9.4 the same native read the
+whole 64-byte signature ("the signature, which is the heavy part", REPORT section 9); here 72 of the 80 bytes are never
+touched. So the verification that would read them is never entered in our build, and nothing the captured state lets me
+change opens it: the comparison that fails is a constant-time one (its outcome is the same for the genuine input and
+for a changed one), and its other side is not in the lease. What is left for that other side: what the engine established
+BEFORE the call -- the 160 bytes of the bootstrap (their 16 at `E+0x26e7cc8` are used until the last fetch) and the 16
+bytes of the challenge -- or the field of the Roblox-side object it reads first of all. Between 17:00 and 18:00 UTC I
+chased three wrong leads, each closed by an experiment: the flag `E+0x26e3fe8` (the sub-program it opens is the
+tearing-down of an installed authorisation, not the gate); the 16 bytes of the challenge (zero is an exit, a changed
+value is not); the clock (the window is between 60 and 119 s; inside it nothing changes).
+
+**What the engine's data says (the diff of the saved data pieces, bootstrap entry -> begin entry -> authorize entry ->
+`nativeAuthorizationValid` entry):** the bootstrap writes 160 bytes at `E+0x26e7c98`, the status byte `E+0x26e7d38` = 1,
+the once flag, 293 bytes at `E+0x26e4140`, 96 at `E+0x26e48a0` and `(2.14.3; 2.14.3)` at `E+0x2553d08`. `begin` writes
+the 192-hex string `E+0x26e70c8` (= lease lines 2, 3, 6), the time at `E+0x26e7188` (boottime in ns, the moment of the
+challenge), `E+0x26e7190` = 1, the pending byte `E+0x26e71a0` = 1 and the 16 bytes at `E+0x26e7e00` (plain C++ at
+`E+0x13869d8..6ac8`, right before `nativeAuthorize`'s own code, stores the block and returns 1). The refused
+`nativeAuthorize` wipes all of it (the 192-hex string, the 160 bytes, the status, the 16 bytes): why the engine answers
+`null` to every later challenge until the process restarts. With the once flag cleared before the run, the engine's
+`init` runs inside `nativeAuthorize`: `getrandom` once, two threads started, a condition broadcast, no file, no
+`exec`, and outside its own image only three words of the Roblox-side object: the 160 bytes are not derived from
+anything the process reads at that moment.
+
+**The Java side, read with `engine-analysis/dexann.py` (a method printed with its literals decoded):** `n2.a(JSONObject)`
+is what Java hands to the native as "the signature": `Base64(signature)` (64 bytes) followed by `Base64(seal)` (16
+bytes) -- 80 bytes; a length other than 64 or 16 is "Invalid authorization signature.". `c2.a(farmer, response, id)`
+requires `protocol` = 2 (and for a farmer account `accountType` = `farmer`, the `instanceId`). The request is
+`{protocol, hwid, nonce, instanceId | usage}`; the headers `X-Kawaii-Auth-Key` and `X-Kawaii-Seal` are constants of
+the Java. The lines of the lease are checked in Java too before the native sees them (header, line count, sha256 of the
+account, the device line twice, sha256(session) = line 7, the times against `serverTime`); the native's false is
+reported as "The authorization signature could not be verified.". Of the bridge's natives only `initializeCrashGuard`
+(has Roblox's code for caller: `og.k0.s()` in classes.dex) is reached from Java classes; `onEnvironmentChanged`,
+`onVulnerabilitySettingsChanged`, `f()` (the native suspend) and the like have no Java caller: the C++ workspace or the
+engine calls them. In our build the guard is asked (`NoKey.crashGuard()`), and it said yes (no REFUSED line at
+16:11:02).
+
+**On the phone (pid 4513):** the challenge at 16:11:28.69, the lease at 16:11:29.76, and the native ran at 16:11:44.7,
+16 s later, because the capture was still writing 713 MiB; at 16:36 (pid 9445's run without the capture) the native ran
+within a second: false both times. One defect of ours seen on the way: the recovery's `the bridge says: (not readable:
+java.lang.IllegalArgumentException: Expected receiver of type su.pa...` -- a diag accessor of P5 is called on the
+wrong receiver (harmless for the licence, to fix).
+
+**Open, and the next step taken.** To see what the bootstrap measures and derives (the 160 bytes), it has to be
+replayed whole, and for that its capture needs the Java memory and the native heaps, which the capture build saved only
+for the first six natives. `engine-analysis/capture/capture.c`: `CAP_HEAP_NATIVES` 6 -> 7 (bootstrap the seventh).
+Inputs `kawaii-build-inputs-fix13.tar.gz` (= fix12 + that one line; 2194 entries; sealed on the public `targets`, clear
+on the private one): run `50676762458`, ALL CHECKS PASSED (not kept). With it goes one repair of the Java:
+`NoKey` found the bridge's own fields by the names of 1.9.x (`n` the one instance, `v` the message, `x` the context
+for the engine, `y` the activity): on 2.0.x they are `m`, `u`, `w`, `x`, so every such lookup failed in silence (the
+offline sign-in was handed the application itself, and a refused sign-in's reason was never read: "the bridge says:
+(not readable: ... Expected receiver of type ...)"). They are found by what they are now (`bridgeInstance()`,
+`bridgeValue(type)`); the JVM test on this box with `KAWAII_VERSION=2.0.1`: 73 passed. Inputs
+`kawaii-build-inputs-fix14.tar.gz` (fix13 + that; same two places). **Build 16**: run `50677307632`, ALL CHECKS PASSED,
+`kawaii-2.0.1-signedin-mini-kdebug2.apk`, 206,966,049 bytes, sha256 `1c47ae803a0051cbc8fdb8e9f2a749ad75da4e002988f3934cf2e8461d9bcdb8`;
+on the phone as `/sdcard/apks/Kawaii-2.0.1-capture-b16.apk`, sealed as `Kawaii-2.0.1-capture-b16.apk.enc` on the
+public `targets` and clear on the private one. `KawaiiDebug/capture` was created at 20:45 UTC (the rest of
+KawaiiDebug is as the captures of the afternoon left it: no account.txt, `android_id.txt`, `base-original.apk` = 2.0.1).
+The run asked of the user: install build 16 over build 14 and start the app once -- no sign-in needed; the app stands
+still for about 15 s at its start while the memory is read (if Android offers Close on an "isn't responding": Wait).
+Then: `layout.py`, `replay.sh ... 0x13896b4`
+(bootstrap) with `--java-calls`, and the reads and calls of that replay say which of the hook's traces, if any, the
+bootstrap looks at: the three entries of libart's JNIEnv table that the hook replaces (`CallStaticObjectMethod{,V,A}`)
+and the page it leaves writable, the 16 bytes of the engine's openat wrapper, or the signer by another way than the
+PackageManager (the engine imports `fork`, `execvp`, `waitpid`, `getmntent`: a child process asking `cmd package` would
+not be seen by anything in the process). The emulator can run the libroblox.so side of the flag's sub-program once the
+library's GOT is relocated (`--files libroblox.so=...` maps its file bytes; the relocations are not applied: the first
+load through the GOT reads 0).
+
+Not done: what the 195,000 fetches between 227k and 422k compute; what the key derived from the label `challenge` is
+used on; the comparison the verdict comes from (it is in memory until the end: no register carries a difference after
+554,085 in any run, so the accumulator that the last fetch returns is written by a constant-time comparison whose
+outcome is the same for every input tried); `nativeAuthorizationValid`, `nativeInstall`, `nativeQueue` of 2.0.1.
+
+Local helpers of the evening, in `/tmp/opencode/cap201/`: `bh.sh TAG [ctx.py's options]` (one block-hash run of pid
+4513's authorize; `out/TAG.bh`, `out/TAG.fetch`), `bhexp.sh A|B|C` (the 40 runs), `bhsum.py` (REF=genuinev),
+`blockcmp.py`, `fetchmap.py`, `slice.py` (a backward slice through a window: a draft), `seal-upload.sh FILE NAME` (the
+key from the user's backup, never printed), `edis_capture.py`. The venv has `numpy` since tonight (`blockcmp.py`,
+`bhsum.py` need it). The signature bytes and the lease of pid 4513 are in `out/c4513-lease.bin` and
+`out/c4513-sigblob.bin` (the server's answer: to delete with the other capture material). `/sdcard/KawaiiDebug/capture-out`
+holds 10.5 GB tonight (23.6 GB free on the volume).
