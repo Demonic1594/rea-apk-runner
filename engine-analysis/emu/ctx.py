@@ -226,6 +226,7 @@ def main():
             pieces.append((a, n, data_, os.path.basename(idx)[:-4].rsplit("-", 1)[-1]))
     for pk in o.poke:                                         # after the pieces: they hold the memory as it was captured
         k, v = pk.split("=")
+        e.ensure((base + int(k, 16)) & 0x0000FFFFFFFFFFFF)   # an address in a saved window (the native heap, the Java memory) is mapped first
         e.wr(base + int(k, 16), bytes.fromhex(v if len(v) % 2 == 0 else "0" + v))
     if o.call:
         ctx["regs"]["pc"] = "%#x" % (base + int(o.call, 16))
