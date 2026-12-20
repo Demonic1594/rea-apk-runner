@@ -26,6 +26,8 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <signal.h>
+#include <ucontext.h>
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
@@ -578,7 +580,55 @@ static void *patchThread(void *unused) {
     return NULL;
 }
 
+/* =====================================================================================================================
+   Why a process died (build 14). The six fatal signals are caught: SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE and SIGTRAP.
+   What is known is written to this log with raw syscalls - the signal, the address it hit, the instruction, the stack -
+   and then the handler that was there when this library was loaded is called with the same signal, as the kernel would
+   have called it: the runtime recovers its own null checks there (so a line here is a crash only when nothing follows
+   it), and a real crash goes on to Android's dialog and tombstone as before. Java's uncaught exceptions are written to
+   nokey.log by NoKey.watchCrashes.                                                                                           */
+#define CRASHSignals 6
+static const int crashSignals[CRASHSignals] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP};
+static struct sigaction gCrashPrev[CRASHSignals];
+
+static void crashLog(int sig, siginfo_t *info, void *uc) {
+    char buf[640];
+    ucontext_t *u = (ucontext_t *) uc;
+    struct timespec ts;
+    unsigned long pc = (unsigned long) u->uc_mcontext.pc, sp = (unsigned long) u->uc_mcontext.sp, lr = (unsigned long) u->uc_mcontext.regs[30];
+    unsigned long far = (unsigned long) (info ? info->si_addr : NULL);
+    struct sigaction *prev = NULL;
+    int i, fd, n;
+    for (i = 0; i < CRASHSignals; i++) if (crashSignals[i] == sig) { prev = &gCrashPrev[i]; break; }
+    clock_gettime(CLOCK_REALTIME, &ts);
+    n = snprintf(buf, sizeof buf, "minihook: CRASH: signal %d%s: at address 0x%lx, instruction 0x%lx, lr 0x%lx, sp 0x%lx, thread %d, %ld s since the epoch%s\n",
+                 sig, sig == SIGSEGV ? " (SIGSEGV)" : sig == SIGBUS ? " (SIGBUS)" : sig == SIGABRT ? " (SIGABRT)" : sig == SIGILL ? " (SIGILL)" : sig == SIGFPE ? " (SIGFPE)" : " (SIGTRAP)",
+                 far, pc, lr, sp, (int) syscall(SYS_gettid), (long) ts.tv_sec,
+                 far < 0x10000 ? " (a low address: maybe one of the runtime's own null checks, which it recovers from)" : "");
+    fd = open(LOGFILE, O_WRONLY | O_APPEND | O_CLOEXEC | O_CREAT, 0666);
+    if (fd >= 0) {
+        if (n > 0) syscall(SYS_write, fd, buf, n);
+        close(fd);
+    }
+    /* on to the handler that was there when this library was loaded, called as the kernel would have called it */
+    if (prev && (prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction != NULL) { prev->sa_sigaction(sig, info, uc); return; }
+    if (prev && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN && prev->sa_handler != NULL) { prev->sa_handler(sig); return; }
+    signal(sig, SIG_DFL);
+    syscall(SYS_tgkill, (long) getpid(), (long) syscall(SYS_gettid), sig);
+}
+
+static void installCrashLog(void) {
+    struct sigaction sa, old;
+    int i;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crashLog;
+    sa.sa_flags = SA_SIGINFO;
+    for (i = 0; i < CRASHSignals; i++)
+        if (sigaction(crashSignals[i], &sa, &old) == 0) gCrashPrev[i] = old;
+}
+
 __attribute__((constructor)) static void minihookInit(void) {
+    installCrashLog();
     FILE *f;
     pthread_t thread;
 

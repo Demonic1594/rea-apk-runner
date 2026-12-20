@@ -15,6 +15,13 @@ so the engine's start-up call reads genuine bytes. The wrapper is found by its e
 `/storage/emulated/0/KawaiiDebug/capture` exists. It saves, for the emulator, the state of the thread that
 enters one of the licence natives of the engine:
 
+Why a process died (build 14): the hook catches the six fatal signals for a moment and writes what is known to
+`minihook.log` (`CRASH: signal ...` with the address, the instruction and the thread) before it calls the handler that was
+there with the same signal (Android's dialog and tombstone as before; a line is a crash only when nothing follows it, since
+the runtime recovers its own null checks that way too). Java's uncaught exceptions go to `nokey.log` from
+`NoKey.watchCrashes()`. `test/crashlog_test.sh` runs the hook's part of it on this machine.
+
+
 - `capture-out/engine-<pid>/zstd.<offset>.<perms>.<size>.bin` and `maps.txt` beside them: the engine's whole
   memory as the emulator's code image (written at the first native call, with the patched words restored; one
   directory per process: the image holds absolute addresses of its own);
