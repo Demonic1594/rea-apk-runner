@@ -410,7 +410,10 @@ anti-tamper checks" and a key system with 12 h sessions: expect shapes of check 
 - 2.0.1: the vendor's "quick patch" (saveinstance's FileName option, Drawing and Streamproof, anti-crash off outside a
   game, three interface nits). Against 2.0.0 only five entries of the APK differ: the three signature files,
   `classes4.dex` (+1,664 bytes: 63 classes changed, one inner class added) and the engine (60,536,400 bytes, entry
-  `0x452a158`). Roblox's three dex files, the manifest and the resources are byte for byte 2.0.0's. Every JNI native
+  `0x452a158`). Roblox's three dex files, the manifest and the resources are byte for byte 2.0.0's. What changed in
+  the classes is the vendor's string obfuscation re-keyed (every encoded literal, the keys, the two decoders
+  `KawaiiLuaBootstrap.a(String)` and `KawaiiLuaRuntimeBridge.d(String)`); methods and fields are the same, and the
+  only new code is in `g2` (19 methods) and `u2` (one). Every JNI native
   of the bridge moved by exactly 16 bytes and kept its size (only `nativeGameStallMs` grew by 32): the patch touched
   other code. So: `nativeInstall 0x1380eec`, `nativeBeginExecution 0x138225c`, `nativeQueue 0x1382a24`,
   `nativeAuthorize 0x1386adc`, `nativeAuthorizationValid 0x1388b9c`, `nativeRevokeAuthorization 0x1388fec`,
@@ -431,6 +434,15 @@ Done and checked (20 Dec):
   - 2.0.1, licence only: run `50589494274` (`variant=plain`, `patch_sets=signedin`, `key=debug2`), all checks passed;
     `kawaii-2.0.1-signedin-kdebug2.apk`, 206,945,406 bytes. NOT for the user yet: without the hook the engine's own
     checks are the vendor's (it signs in through the vendor's server and the engine refuses the re-signed build).
+  - 2.0.1 with the hook, licence only: run `50590752919` (`variant=mini`), all checks passed: the hook library built
+    against the 2.0.1 engine, the capture test on x86-64 and on aarch64 under qemu with that engine, the stub builder
+    44 cases; `kawaii-2.0.1-signedin-mini-kdebug2.apk`, 206,966,049 bytes (sealed, in the run's artifacts for two
+    days: rerun the workflow when it is to be used). Nothing of the hook needed porting for the build; whether the
+    engine's `openat` wrapper still has the eight words the hook looks for (the redirect of its read of the APK) is
+    seen on the phone only. That build is the capture build of 2.0.1: with the file `KawaiiDebug/capture` its
+    `capture.c` saves what the emulator needs. Its run replaces the installed 1.9.4 (same package, same key) and
+    needs `KawaiiDebug/base-original.apk` to be the vendor's 2.0.1 (today it is 1.9.4's: `NoKey.stageOriginalApk`
+    copies it for the engine at every start). Do not ask for that run before the dump has shown the eight words.
   - 2.0.0, licence only: runs `50587347944` (and `50587064904` before the fix of the extras switch), all checks passed.
   - 1.9.4 with the new inputs: run `50588096032` (`variant=mini`), all checks passed (119 JVM tests, the stub builder
     44 cases, both dex files): the user's 1.9.4 builds as before. Its size is the user's build's (208,676,997 bytes);
@@ -449,13 +461,14 @@ Not done (the engine's half; each step needs the one before):
 1. The dump of 2.0.1's decrypted engine from the phone (the dump build above). Then read the plain engine: confirm
    the licence natives are plain at the load (their first instructions recognisable at the offsets above), look at
    them and at the new anti-tamper (mount table, fork/exec, `process_vm_readv`).
-2. The capture hook (`engine-analysis/capture/minihook.c`, `capture.c`; copies in the inputs' `mini/`) against the
-   2.0.1 engine: the engine's own `openat` wrapper for the APK read is found by eight instruction words, and the
-   capture test (`mini/test/capture_test.c`, run by the workflow on x86-64 and under qemu, with
-   `mini/test/maps-phone.txt`: a memory map of a 1.9.x build) must pass with the new library before a `mini` build of
-   2.0.1 can be made.
-3. The capture build on Actions (`variant=mini`, `patch_sets=signedin`, `key=debug2`, `version=2.0.1`), the user's run
-   with a genuine sign-in, the output sealed as `cap<pid>-replay-inputs.tar.gz.enc`.
+2. The capture hook against the 2.0.1 engine: its build and its tests pass (run `50590752919`). What is left is
+   read off the dump: that the engine's own `openat` wrapper still begins with the eight words of `minihook.c`
+   (`lookdump.py FIND`, words in `/tmp/opencode/k200/firstlook.sh` and in the C). If it does not, the hook's search
+   words are the port; then the `mini` build again.
+3. The user's run of the capture build (on Actions: `variant=mini`, `patch_sets=signedin`, `key=debug2`,
+   `version=2.0.1`): the file `KawaiiDebug/capture`, `KawaiiDebug/base-original.apk` = the vendor's 2.0.1, a genuine
+   sign-in (the procedure: the "capture" entries of NOTES.md and `engine-analysis/capture/README.md`); the output
+   sealed as `cap<pid>-replay-inputs.tar.gz.enc`.
 4. The emulator's profile (`engine-analysis/emu/emu.py`, `pipeline.py` `NATIVES`, `ctx.py`), truth jobs, the chains,
    the merge with `verify`; `splice_stubs.py` into `mini/minihook.c` and `engine-analysis/capture/minihook.c`.
    (If 2.0.1's licence natives are 2.0.0's shifted by 16 bytes, which their sizes say, the work is the capture and the
