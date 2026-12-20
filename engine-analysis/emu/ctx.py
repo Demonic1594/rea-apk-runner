@@ -100,6 +100,7 @@ def main():
     ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
     ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
     ap.add_argument("--regs", default=None, help="write the registers (x0..x30, sp) as they are at every fetch of the program stream to this file")
+    ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
     ap.add_argument("--arg", action="append", default=[], help="with --call: REG=VALUE (hex): x1=1234")
     ap.add_argument("--java", action="append", default=[], help="with --call: REG=bytes:FILE or REG=string:FILE or REG=class - a Java object of this emulator in that register")
@@ -124,6 +125,8 @@ def main():
     ap.add_argument("--real-lr", action="store_true", help="with --call: the native returns to where it returned on the phone (a trap is put there), not to an address on the stack")
     ap.add_argument("stem")
     o = ap.parse_args()
+    if o.blockhash and not o.fetchlog:                   # --blockhash counts the fetches through the field log
+        o.fetchlog, o.fetch_light = os.devnull, True
     ctx = json.load(open(o.stem + ".ctx.json"))
     base = int(ctx["base"], 16)
     emu.BASE = base                                    # the engine sits where it sat on the device
@@ -330,9 +333,26 @@ def main():
 
     tailblocks, tailreads = (__import__("collections").deque(maxlen=o.tail), __import__("collections").deque(maxlen=600)) if o.tail else (None, None)
     fieldlog = [None]                     # the field log, told of every block
+    bhash = open(o.blockhash, "wb") if o.blockhash else None     # --blockhash: one record per block
+    bh_buf = []
+    if bhash is not None:
+        import ctypes, zlib                                  # the context's bytes x0 .. the flags (x0 at +104, the flags end at +576)
+        bh_ctx = e.uc.context_save()
+        bh_addr = ctypes.cast(bh_ctx.context, ctypes.c_void_p).value
+        bh_regs = (ctypes.c_char * (576 - 104)).from_address(bh_addr + 104)
+        bh_vfp = (ctypes.c_char * (0x100 * 32 + 16)).from_address(bh_addr + 0xc38)     # v0 .. v31, each 16 bytes every 0x100
+        BH = struct.Struct("<QII")
 
     def on_block(uc, address, size, ud):
         state["n"] += 1
+        if bhash is not None:                               # --blockhash: what two runs are compared by
+            uc.context_update(bh_ctx)                      # the registers of this block's start, as Unicorn keeps them
+            v_ = bytes(bh_vfp)                                                             # x0 .. the flags, then v0 .. v31 (low words, high words)
+            r_ = bytes(bh_regs) + v_[0::256][:32] + v_[8::256][:32]
+            bh_buf.append(BH.pack(((zlib.adler32(r_) & 0xffffffff) << 32) | (zlib.crc32(r_) & 0xffffffff),
+                                  (address - base) & 0xffffffff, fieldlog[0].n if fieldlog[0] is not None else 0xffffffff))
+            if len(bh_buf) >= 65536:
+                bhash.write(b"".join(bh_buf)); bh_buf[:] = []
         if fieldlog[0] is not None:
             fieldlog[0].on_block(uc, address, size)
         if tailblocks is not None:
@@ -355,7 +375,7 @@ def main():
     # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
     # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
     # emulator's own block hook then counts the blocks, unless --no-block-count.
-    if o.trace or o.tail or o.stop_after or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
+    if o.trace or o.tail or o.stop_after or o.blockhash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
         e.uc.hook_add(UC_HOOK_BLOCK, on_block)
     fetchlog = None
     if o.fetchlog:
@@ -662,6 +682,9 @@ def main():
     data.close()
     imports.close()
     others.close()
+    if bhash is not None:
+        bhash.write(b"".join(bh_buf))
+        bhash.close()
     log("ctx: %d read(s) above sp; pc E+0x%x; the words above sp now (first 0x200): %s" % (
         len(state["reads"]), e.uc.reg_read(A.UC_ARM64_REG_PC) - base, " ".join("%016x" % e.u64(sp + i) for i in range(0, 0x200, 8))))
 

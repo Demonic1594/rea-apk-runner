@@ -1551,6 +1551,8 @@ def module_of(e, addr):
 
 def c_dladdr(e, a):
     info = a[1]
+    if os.environ.get("EMU_LOG_DLADDR"):                  # what the engine asks dladdr about (a module's range, its own base)
+        log("emu: dladdr(0x%x): %s load 0x%x" % ((a[0],) + module_of(e, a[0])))
     if IMPORTS <= a[0] < IMPORTS + 0x10000:       # a function this emulator answers for the C library
         libc = getattr(e, "phone_libc", None)
         e.w64(info, e.cstr_ptr(libc[3] if libc else "/apex/com.android.runtime/lib64/bionic/libc.so"))
