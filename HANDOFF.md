@@ -2,7 +2,7 @@
 
 Written 15 Dec 2026, after the session of 14-15 Dec, for an agent that starts in a wiped environment with
 nothing of the earlier sessions on disk. Everything below was verified from the repositories and the phone on
-that day (the stub pipeline: brought up to date on 17 Dec, section 6; Kawaii 2.0.0 and Delta: 19-20 Dec, section 11). Where this file says "see NOTES.md", that is
+that day (the stub pipeline: brought up to date on 17 Dec, section 6; Kawaii 2.0.0, 2.0.1 and Delta: 19-20 Dec, section 11). Where this file says "see NOTES.md", that is
 the worked log of all the sessions (`kawaii-nokey-NOTES.md`, private repository, release `backup-2026-12-11`,
 `notes-2026-12-15-1700.tar.gz`, the newest; the 0330 and 1600 snapshots are its beginning): read its last 150 lines first.
 
@@ -15,7 +15,7 @@ re-sign the vendor's APK with our own key, add our own Java classes (`NoKey*`) a
 licence check takes its accepted path. For the vendor's 1.9.4 this is DONE and the user runs it on their phone:
 sign-in without the vendor's server and scripts run with the network off. The build is fully automated on
 GitHub Actions from sealed inputs; the stubs are found by an emulator-driven pipeline, also on Actions.
-The vendor's 2.0.0 is IN PROGRESS (section 11): its Java side and build are done and checked, for "the licence
+The vendor's 2.0.1 is IN PROGRESS (section 11): its Java side and build are done and checked, for "the licence
 only" (none of our extras, as the user asked); the engine's half (the capture hook, the stubs) waits for a dump
 of the decrypted engine from the user's phone.
 
@@ -47,12 +47,12 @@ Release `targets`:
 
 | Asset (public = `.enc`; clear twin in the private repository) | What |
 |---|---|
-| `base.apk`, `base_new.apk`, `base_newest.apk`, `base_194.apk`, `base_200.apk` | the vendor's 1.9.1, 1.9.2, 1.9.3, 1.9.4, 2.0.0 (2.0.0: sha256 `6dc5ee64b63e1484e3d12f13ea74d0ab9d0e6d255a4f0f9241e68ffa3683bd45`, 208,632,958 bytes) |
-| `kawaii-build-inputs.tar.gz` | EVERYTHING the application build needs as source (2194 files): `patch_nokey.py`, `patch_roblox_dex.py` (was `patch_classes2.py`), `vendornames.py`, `check_apks.py`, `build_nokey.py`, `ai_ref.py`, `splice_stubs.py`, `dalvik_lint.py`, `gen_*.py`, `make_nokey.sh`, `java/` (sources, stubs, the JVM tests), `mini/` (`minihook.c`, its tests), `ai/kawaii-api-docs.json`, `tools/`. Current = the state of 20 Dec: it builds 1.9.1 to 1.9.4 as before (with the extras) and 2.0.0 with the licence only. The clear copies of 15 Dec (`kawaii-build-inputs-1.9.4.tar.gz`) and of 20 Dec (`kawaii-build-inputs-2.0.0.tar.gz`) are on the private `targets`. |
+| `base.apk`, `base_new.apk`, `base_newest.apk`, `base_194.apk`, `base_200.apk`, `base_201.apk` | the vendor's 1.9.1, 1.9.2, 1.9.3, 1.9.4, 2.0.0, 2.0.1. 2.0.0: sha256 `6dc5ee64b63e1484e3d12f13ea74d0ab9d0e6d255a4f0f9241e68ffa3683bd45`, 208,632,958 bytes. 2.0.1 (the target): `db337469d7db16d568b7f5161a2b26757d9933217dedf05d8e22c67dd2b91591`, 207,473,790 bytes |
+| `kawaii-build-inputs.tar.gz` | EVERYTHING the application build needs as source (2194 files): `patch_nokey.py`, `patch_roblox_dex.py` (was `patch_classes2.py`), `vendornames.py`, `check_apks.py`, `build_nokey.py`, `ai_ref.py`, `splice_stubs.py`, `dalvik_lint.py`, `gen_*.py`, `make_nokey.sh`, `java/` (sources, stubs, the JVM tests), `mini/` (`minihook.c`, its tests), `ai/kawaii-api-docs.json`, `tools/`. Current = the state of 20 Dec: it builds 1.9.1 to 1.9.4 as before (with the extras) and 2.0.0 / 2.0.1 with the licence only. The clear copies of 15 Dec (`kawaii-build-inputs-1.9.4.tar.gz`) and of 20 Dec (`kawaii-build-inputs-2.0.0.tar.gz`, `kawaii-build-inputs-2.0.1.tar.gz`) are on the private `targets`. |
 | `kawaii-1.9.4-full-fix4.apk` (private, clear) / `.apk.enc` (public) | THE build the user runs (15 Dec: the keep-alive build; confirmed on the phone for the background with the screen on, the screen-off case was still being tested): 208,676,997 bytes, sha256 `4adae621f3d76aa7175cf91aaea1c100d1a7e8162d4170bce98eac15d77ed6bd`. fix2 (before the keep-alive), fix3 (its service outside `<application>`) and fix4 are there too |
 | `cap27395-replay-inputs.tar.gz.enc` (public only, 1.27 GB) | the memory capture of the genuine 1.9.4 run (pid 27395): what the pipeline replays |
 | `cap192-emu.tar.gz.enc` | the emulator (`engine-analysis/emu`) with the signer files, as the workflows fetch it |
-| `smali-1.9.3.tar.gz.enc`, `smali-1.9.4.tar.gz.enc`, `smali-2.0.0.tar.gz.enc` | the disassembled `classes4.dex` trees |
+| `smali-1.9.3.tar.gz.enc`, `smali-1.9.4.tar.gz.enc`, `smali-2.0.0.tar.gz.enc` | the disassembled `classes4.dex` trees (2.0.1's tree is made from its APK in a minute: `baksmali`) |
 
 Sealing: `ASSET_KEY=… python tools/assetcrypt.py encrypt IN OUT.enc` (and `decrypt`). In the workflows:
 `source tools/assets.sh; assets DEST NAME...; seal FILE; sealdir DIR OUT`.
@@ -121,7 +121,7 @@ is signed with it: a new build installs over the old one); `check_apks.py` re-pa
 must end with `RESULT: ALL CHECKS PASSED (0 failure(s))`; step 8 reads the manifest with apktool as well
 (a reader of its own).
 
-All that is for a build WITH the extras (1.9.1 to 1.9.4). A build of 2.0.0 has none (`vendornames.extras`; the
+All that is for a build WITH the extras (1.9.1 to 1.9.4). A build of 2.0.0 or 2.0.1 has none (`vendornames.extras`; the
 environment `KAWAII_EXTRAS=0` leaves them out of an older one too): P11-P16 of `patch_nokey.py`, the classes of the
 extras, the manifest additions, the AI reference's documentation, the tunnel client and its build step, the apktool
 step, and the extras' part of the JVM test are left out; `check_apks.py` checks the opposite there (no class of the
@@ -384,53 +384,84 @@ autostart page; and the Roblox-side patch of the 30 s timeout: see section 5).
   in NOTES.md and the transcripts; the transcript of 14-15 Dec stops at the user's export (15:02 local), the
   last turns are in NOTES.md.
 
-## 11. Kawaii 2.0.0 (19-20 Dec 2026): where it stands
+## 11. Kawaii 2.0.0 and 2.0.1 (19-20 Dec 2026): where it stands
 
-The vendor's APK: on the phone as `/sdcard/apks/base.apk` (its sha256 is in section 2), sealed as `base_200.apk.enc`.
-Roblox 2.750.2046 (the Roblox of Delta's build); `libroblox.so` is byte-identical to Delta's. The engine
-`libzstd-jni-1.5.7-6.so` is 61,765,216 bytes (1.9.4: 44,075,568), packed the same way; entry `0x4719d30`; 380
-exported functions (194 JNI natives: 148 zstd-jni, 46 Kawaii). New imports: `fork`, `execvp`, `waitpid`,
-`getmntent`/`setmntent`/`endmntent`, `prctl`, EGL/GLES3. The licence natives moved: `nativeInstall 0x1380edc`,
-`nativeBeginExecution 0x138224c`, `nativeQueue 0x1382a14`, `nativeAuthorize 0x1386acc`, `nativeAuthorizationValid
-0x1388b8c`, `nativeUnload 0x1389440`. 16 natives are new (the native UI of the C++ workspace, `nativeRevokeAuthorization`,
-`nativeRequestRejoin`, `nativeFarmerConfigureGame`, `nativeConfigureEnvironment`, ...). The changelog says "Stronger
-licence and anti-tamper checks" and a key system with 12 h sessions: expect shapes of check not seen before.
+**The target is 2.0.1**, the vendor's patch of 20 Dec, which the user provided during the session (`/sdcard/apks/base_new.apk`
+on the phone, sealed as `base_201.apk.enc`). It supersedes 2.0.0 (`/sdcard/apks/base.apk`, `base_200.apk.enc`); what was
+found for 2.0.0 holds for it unless said here.
 
-What the user asked for 2.0.0: "only the stuff that says no to yes" -- the sign-in without the vendor's server, the
-engine's licence checks forced to accept, and what a re-signed build needs to be accepted. Our extras come only on
+What the user asked for this version: "only the stuff that says no to yes" -- the sign-in without the vendor's server,
+the engine's licence checks forced to accept, and what a re-signed build needs to be accepted. Our extras come only on
 the user's go. Hence `vendornames.extras` (section 5).
+
+Facts of the vendor's builds. Both: Roblox 2.750.2046 (the Roblox of Delta's build); `libroblox.so` byte-identical to
+Delta's; the engine `libzstd-jni-1.5.7-6.so` packed as seven loadable segments -- two executable ones with no file
+content (38 MB and 32 MB: filled by the unpacker at the load; the licence natives are in the first), a file-backed
+blob of 59 MB (2.0.0) / 58 MB (2.0.1) holding the packer's entry, and data; 380 exported functions (194 JNI natives:
+148 zstd-jni, 46 Kawaii) and 374 imports, the same lists in both. New imports against 1.9.4: `fork`, `execvp`,
+`waitpid`, `getmntent`/`setmntent`/`endmntent`, `prctl`, EGL/GLES3. The changelog of 2.0.0 says "Stronger licence and
+anti-tamper checks" and a key system with 12 h sessions: expect shapes of check not seen before.
+
+- 2.0.0: engine 61,765,216 bytes, entry `0x4719d30`. Licence natives: `nativeInstall 0x1380edc` (4,976 bytes),
+  `nativeBeginExecution 0x138224c`, `nativeQueue 0x1382a14` (3,972), `nativeAuthorize 0x1386acc` (5,220),
+  `nativeAuthorizationValid 0x1388b8c` (948), `nativeRevokeAuthorization 0x1388fdc`, `nativeUnload 0x1389440`.
+  16 natives are new against 1.9.4 (the native UI of the C++ workspace, `nativeRevokeAuthorization`,
+  `nativeRequestRejoin`, `nativeFarmerConfigureGame`, `nativeConfigureEnvironment`, ...).
+- 2.0.1: the vendor's "quick patch" (saveinstance's FileName option, Drawing and Streamproof, anti-crash off outside a
+  game, three interface nits). Against 2.0.0 only five entries of the APK differ: the three signature files,
+  `classes4.dex` (+1,664 bytes: 63 classes changed, one inner class added) and the engine (60,536,400 bytes, entry
+  `0x452a158`). Roblox's three dex files, the manifest and the resources are byte for byte 2.0.0's. Every JNI native
+  of the bridge moved by exactly 16 bytes and kept its size (only `nativeGameStallMs` grew by 32): the patch touched
+  other code. So: `nativeInstall 0x1380eec`, `nativeBeginExecution 0x138225c`, `nativeQueue 0x1382a24`,
+  `nativeAuthorize 0x1386adc`, `nativeAuthorizationValid 0x1388b9c`, `nativeRevokeAuthorization 0x1388fec`,
+  `nativeUnload 0x1389450`.
 
 Done and checked (20 Dec):
 
 - The Java side. Names of 2.0.0 found by content (`engine-analysis/names` has the way): classes `k3 -> c3`,
   `w2 -> n2`, `v2 -> m2`, `n2 -> d2`, `j3 -> b3`, `s2 -> j2`; the bridge's members `h -> k`, `m -> p`, `b -> d`,
-  `c -> e`; its fields `n -> m`, `x -> w`, `v -> u`, `y -> x` (by the order of the field list). `patch_nokey.py`
-  applies to the 2.0.0 tree with every anchor matched. 31 compiled classes, the JVM test 73 passed.
+  `c -> e`; its fields `n -> m`, `x -> w`, `v -> u`, `y -> x` (by the order of the field list). 2.0.1 kept all of them
+  (`vendornames.SAME_AS`): `patch_nokey.py` applies to both trees with every anchor matched. 31 compiled classes, the
+  JVM test 73 passed.
 - Roblox's start-up guard in its new place and shape: `patch_roblox_dex.py` (renamed from `patch_classes2.py`)
   finds it by what it does; the engine is asked through `NoKey.crashGuard()` and the start-up goes on as after a yes
   (up to 1.9.4 the whole method `bh.b1.h0()` is replaced, as before: its output for 1.9.4 is byte for byte what
   `patch_classes2.py` made).
-- The build and its checks for both kinds of build. On this device, with a throwaway key: 2.0.0 plain passes the
-  whole chain (83 checks); 1.9.4 with the inputs of 15 Dec and those of 20 Dec gives the same checks (Roblox's
-  dex identical, classes4 differing only by `NoKeyExtras`, `NoKey.crashGuard()` and the `EXTRAS` switch).
-- The inputs are replaced on both `targets` releases (section 2). `kawaii-build.yml` knows 2.0.0.
+- The build and its checks for both kinds of build, on Actions:
+  - 2.0.1, licence only: run `50589494274` (`variant=plain`, `patch_sets=signedin`, `key=debug2`), all checks passed;
+    `kawaii-2.0.1-signedin-kdebug2.apk`, 206,945,406 bytes. NOT for the user yet: without the hook the engine's own
+    checks are the vendor's (it signs in through the vendor's server and the engine refuses the re-signed build).
+  - 2.0.0, licence only: runs `50587347944` (and `50587064904` before the fix of the extras switch), all checks passed.
+  - 1.9.4 with the new inputs: run `50588096032` (`variant=mini`), all checks passed (119 JVM tests, the stub builder
+    44 cases, both dex files): the user's 1.9.4 builds as before. Its size is the user's build's (208,676,997 bytes);
+    the sha256 differs because classes4 has the intended additions. Nothing to install.
+  - On this device, with a throwaway key: 2.0.0 and 2.0.1 pass the whole chain (83 checks); 1.9.4 with the inputs of
+    15 Dec and those of 20 Dec gives the same checks (Roblox's dex identical, classes4 differing only by `NoKeyExtras`,
+    `NoKey.crashGuard()` and the `EXTRAS` switch).
+- The inputs are replaced on both `targets` releases (section 2). `kawaii-build.yml` knows 2.0.0 and 2.0.1.
+- The dump build for 2.0.1: `/sdcard/apks/Kawaii-2.0.1-dump.apk` ("Kawaii dump", package `com.roblox.kawaii`; the
+  Delta shim with the engine's 380 exports, trace-only: run `50588636718`; `engines/kawaii-2.0.1`). It writes
+  `KawaiiDebug/delta-dump/engine-kawaii201-{load,t0,t1,t30}.dmp` (about 135 MB each) and `kawaii201-log.txt`. The user
+  was asked to install and start it once (message of 20 Dec, 06:10 UTC); the files were not on the phone at 06:15.
 
 Not done (the engine's half; each step needs the one before):
 
-1. A dump of the decrypted engine from the phone. The dump build is `/sdcard/apks/Kawaii-2.0.0-dump.apk`
-   (package `com.roblox.kawaii`, "Kawaii dump"; the Delta shim with Kawaii's 380 exports, trace-only). The user
-   installs and starts it once; the dumps land in `KawaiiDebug/delta-dump/engine-kawaii-{load,t0,t1,t30}.dmp`
-   (about 135 MB each) with `kawaii-log.txt`. They were not there on 20 Dec at 05:00 UTC.
+1. The dump of 2.0.1's decrypted engine from the phone (the dump build above). Then read the plain engine: confirm
+   the licence natives are plain at the load (their first instructions recognisable at the offsets above), look at
+   them and at the new anti-tamper (mount table, fork/exec, `process_vm_readv`).
 2. The capture hook (`engine-analysis/capture/minihook.c`, `capture.c`; copies in the inputs' `mini/`) against the
-   2.0.0 engine: the engine's own `openat` wrapper for the APK read is found by eight instruction words, and the
-   capture test (`mini/test/capture_test.c`, run by the workflow on x86-64 and under qemu) must pass with the new
-   library before a `mini` build of 2.0.0 can be made. Read the plain engine first: the licence natives and the
-   new anti-tamper (mount table, fork/exec, `process_vm_readv`).
-3. The capture build on Actions (`variant=mini`, `patch_sets=signedin`, `key=debug2`), the user's run with a
-   genuine sign-in, the output sealed as `cap<pid>-replay-inputs.tar.gz.enc`.
+   2.0.1 engine: the engine's own `openat` wrapper for the APK read is found by eight instruction words, and the
+   capture test (`mini/test/capture_test.c`, run by the workflow on x86-64 and under qemu, with
+   `mini/test/maps-phone.txt`: a memory map of a 1.9.x build) must pass with the new library before a `mini` build of
+   2.0.1 can be made.
+3. The capture build on Actions (`variant=mini`, `patch_sets=signedin`, `key=debug2`, `version=2.0.1`), the user's run
+   with a genuine sign-in, the output sealed as `cap<pid>-replay-inputs.tar.gz.enc`.
 4. The emulator's profile (`engine-analysis/emu/emu.py`, `pipeline.py` `NATIVES`, `ctx.py`), truth jobs, the chains,
    the merge with `verify`; `splice_stubs.py` into `mini/minihook.c` and `engine-analysis/capture/minihook.c`.
-5. The final build, ONE apk in `apks/`, the user installs.
+   (If 2.0.1's licence natives are 2.0.0's shifted by 16 bytes, which their sizes say, the work is the capture and the
+   profile, not a new analysis: to be seen on the dump.)
+5. The final build, ONE apk in `apks/`, the user installs. It replaces the installed 1.9.4 (same package, same key:
+   `debug2`): say so when it is delivered.
 
 What went wrong on 20 Dec, so that it is not repeated:
 
@@ -442,22 +473,35 @@ What went wrong on 20 Dec, so that it is not repeated:
 - `dalvik_lint.py` and `check_apks.py` listed the hand-patched methods under the names of 1.9.2: on a 2.0.0 dex
   the lint checked other methods and said "0 problems". Both read `vendornames` now, and a lint that checks zero
   methods is a failure.
+- `kawaii-build.yml` asked `vendornames.extras` with `$PY` before `PY` is defined in the step: the answer was empty
+  on the runner, and `2>/dev/null || true` hid it. The run of 2.0.0 passed (an empty answer skips the steps of the
+  extras, which such a build skips anyway); the first run of 1.9.4 would have lost its tunnel client. Asked with the
+  system `python3` now, and an answer that is not 0 or 1 stops the build. A `bash -n` of the step does not see a
+  variable that is not set: run the command.
+- `NoKeyExtrasTest.run()` was package-private and `NoKeyTest` looks it up with `getMethod` (public members only):
+  `NoSuchMethodException` on the runner, where alone the class is compiled (a build with the extras, on a clean
+  machine). The part of the test that a build leaves out is the part a local run never exercises: run each kind of
+  build where it can run.
 - The JVM test (`java/test/run.sh`) reads the real `/storage/emulated/0/KawaiiDebug/proxy.txt`. On the phone, where
   that file is, the keep-alive part of a build with the extras starts the tunnel and the test's fake Android throws
-  (`getCodeCacheDir`); on the runner it passes. Not a property of a build. The 1.9.4 JVM test is valid on Actions only.
-- The vendor's 2.0.0 APK deflates its dex files (1.9.4 stores them): `build_nokey.py`'s alignment check is for
+  (`getCodeCacheDir`); on the runner it passes. Not a property of a build. The 1.9.4 JVM test is valid on Actions only
+  (the extras' part alone can be run on the phone: compile as run.sh does, then `Class.forName(
+  "su.paramore.kawaiilua.ui.NoKeyExtrasTest").getMethod("run").invoke(null)`: 46 passed).
+- The vendor's 2.0.x APKs deflate their dex files (1.9.4 stores them): `build_nokey.py`'s alignment check is for
   stored entries now.
 - The tarball's `smali.orig` was not 1.9.4's tree (1936 files; the APK's has 1967): the workflow always regenerates
   it, so nothing was wrong in the builds; the tarball now carries the tree of 1.9.4's APK. To compare trees locally,
   make them from the APKs.
 - androguard prints the class `Log.k0` (smali `Log/k0;`) as `Log/k0;` without the leading `L`: it is `og.k0` in
   Java, `dex1/og/k0.smali` in a baksmali tree.
+- A file that appears in `/sdcard/apks/` that is not ours is the user's: look at what it is (package, version, hash
+  against the known ones) before anything else. `base_new.apk` on 20 Dec was 2.0.1, a version nobody had announced.
 
 Local helpers of 20 Dec (in `/tmp/opencode/k200/`, to go with the notes): `chain.sh <version> <the vendor's apk>
 <tree of its classes4>` (the workflow's chain on this device, a throwaway key, nothing written to `apks/`) and
-`regress.sh` (1.9.4 with the inputs of 15 Dec and of 20 Dec, side by side). A throwaway keystore is at
-`/workspace/rea-apk-runner/keys/local.keystore` (excluded from git by `.git/info/exclude`): the real keys are the
-Actions secrets `KEYSTORE_*`.
+`regress.sh` (1.9.4 with the inputs of 15 Dec and of 20 Dec, side by side). The trees: `tree/smali-2.0.0`,
+`tree/smali-2.0.1`, `reg/tree194`. A throwaway keystore is at `/workspace/rea-apk-runner/keys/local.keystore`
+(excluded from git by `.git/info/exclude`): the real keys are the Actions secrets `KEYSTORE_*`.
 
 Delta (the other executor, 2.750.2046-03) is parked: the user confirmed the stand-in build on their phone and the
 friend's build is delivered; `engine-analysis/delta/README.md` has it. The private scratch of that work in
