@@ -8,7 +8,8 @@
    can be read and is not code (-heapNNN pieces with heapmaps.txt, the list of the mappings looked at: a page of
    them that was not written was not in memory, which is zero).
    Before any native is touched, the engine's whole memory is written out as the emulator's code image
-   (capture-out/engine/zstd.<offset>.<perms>.<size>.bin).
+   (capture-out/engine-<pid>/zstd.<offset>.<perms>.<size>.bin, with maps.txt beside it: one directory per process,
+   since the image holds absolute addresses of its own and a later process must not write over an earlier one's).
 
    How a native is caught: its first instruction is replaced by a branch to a 128-byte record of its own, in a
    page next to the engine.  The record starts with
@@ -141,6 +142,7 @@ extern const uint32_t minihook_capstub[];
 static uint32_t minihook_capstub[1];               /* another processor (test/capture_test.c on the host): the parsers are tested, nothing is hooked */
 #endif
 static const char *gCapMaps = "/proc/self/maps";   /* what lists the mappings (the tests pass a file instead) */
+static char gCapEngineDir[192];                    /* capture-out/engine-<pid>: the emulator's image of this process */
 
 struct MapLine {
     unsigned long start, end, offset;
@@ -331,9 +333,9 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
         }
     if (!engine[0] || !gCapThunkPage) return -1;
     mkdir(CAPTURE_DIR, 0755);
-    snprintf(path, sizeof path, "%s/engine", CAPTURE_DIR);
-    mkdir(path, 0755);
-    snprintf(path, sizeof path, "%s/maps.txt", CAPTURE_DIR);
+    snprintf(gCapEngineDir, sizeof gCapEngineDir, "%s/engine-%d", CAPTURE_DIR, (int) getpid());
+    mkdir(gCapEngineDir, 0755);
+    snprintf(path, sizeof path, "%s/maps.txt", gCapEngineDir);
     {
         FILE *in = fopen(gCapMaps, "r"), *out = fopen(path, "w");
         int c;
@@ -348,7 +350,7 @@ static int capDumpEngine(struct MapLine *maps, int n, unsigned long base) {
         unsigned long size = m->end - m->start;
         if (m->start < lo || m->start >= hi || m->perms[0] != 'r' || !(mine || anon) || size > (256UL << 20)) continue;
         if ((m->start & ~(uintptr_t) 0xFFF) == (gCapThunkPage & ~(uintptr_t) 0xFFF)) continue;
-        snprintf(path, sizeof path, "%s/engine/zstd.%07lx.%.3s.%lx.bin", CAPTURE_DIR, m->start - lo, m->perms, size);
+        snprintf(path, sizeof path, "%s/zstd.%07lx.%.3s.%lx.bin", gCapEngineDir, m->start - lo, m->perms, size);
         if (capWriteFile(path, (const void *) m->start, size) != 0) { logf("capture: the mapping at 0x%lx could not be written", m->start); continue; }
         if ((gCapHookAddr >= m->start && gCapHookAddr + 16 <= m->end) || capHasNative(m)) {   /* what this library patched: the originals go into the image */
             int fd = open(path, O_WRONLY), j;

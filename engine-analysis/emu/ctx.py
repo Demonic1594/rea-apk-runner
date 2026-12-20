@@ -11,7 +11,7 @@ listed; the blocks that run are written to a trace file.
 A state can also come from the capture build (mini/capture.c): cap-<pid>-<n>-<name>.ctx.json with the
 registers at the entry of a licence native, the thread's whole stack, the engine's writable data, and the Java
 memory in many pieces (-heapNNN), which are mapped a window at a time when first touched. The engine's code
-image then is capture-out/engine (as dump-b4) and --profile 1.9.2 names the constants of that engine.
+image then is capture-out/engine-<pid> (as dump-b4; capture-out/engine in the captures before the per-process directories) and --profile 1.9.2 names the constants of that engine.
 
 Usage: ctx.py STEM [options]      STEM = the prefix of the saved files (lab-<pid>-<n>-install, cap-<pid>-<n>-<name>)
 """
@@ -78,6 +78,7 @@ def main():
     ap.add_argument("--fake-heap", action="store_true", help="map memory that is not in the saved pieces with zeros when it is first touched")
     ap.add_argument("--apk", default="/storage/emulated/0/KawaiiDebug/base-original.apk")
     ap.add_argument("--cert", default="kawaii")
+    ap.add_argument("--cert-file", default=None, help="the DER certificate Android reports for the app, from this file (instead of --cert)")
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
     ap.add_argument("--dump-data", default=None, help="PREFIX: at the end the engine's data pieces of this state (the ranges of the capture's STEM-dataNNN.idx) are written to PREFIX-dataNNN.bin, to compare with what the phone had")
@@ -151,7 +152,7 @@ def main():
     if boot_epoch is None and ctx.get("boottime_ns"):       # the capture builds since the fifth say what the boottime clock read
         boot_epoch = float(ctx["time"]) - int(ctx["boottime_ns"]) / 1e9
     t.boot_epoch = boot_epoch                               # None when nothing says it: the wall clock is answered for every clock
-    t.dumps = o.dumps; t.cert = o.cert; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
+    t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)

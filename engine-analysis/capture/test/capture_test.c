@@ -648,15 +648,15 @@ static int testExecution(void) {
     snprintf(gFile, sizeof gFile, "%s/cap-%d-1-authorizationvalid-heapmaps.txt", gDir, (int) getpid());
     check(textHas(gFile, "dalvik-heap-test"), "with the list of the mappings it looked at");
     check(findFile("cap-", "-authorizationvalid-data000.idx", 0) == 0, "and the engine's writable memory");
-    snprintf(path, sizeof path, "%s/maps.txt", gDir);
+    snprintf(path, sizeof path, "%s/engine-%d/maps.txt", gDir, (int) getpid());
     check(access(path, R_OK) == 0, "and the maps of the process");
-    snprintf(path, sizeof path, "%s/engine", gDir);
+    snprintf(path, sizeof path, "%s/engine-%d", gDir, (int) getpid());
     d = opendir(path);
     while (d && (e = readdir(d)) != NULL) {
         if (strncmp(e->d_name, "zstd.", 5) != 0 || sscanf(e->d_name, "zstd.%lx.%*[^.].%lx.bin", &off, &size) != 2) continue;
         images++;
         if (off <= gCapEntry[2] - BASE && gCapEntry[2] - BASE < off + size) {
-            snprintf(path, sizeof path, "%s/engine/%s", gDir, e->d_name);
+            snprintf(path, sizeof path, "%s/engine-%d/%s", gDir, (int) getpid(), e->d_name);
             f = fopen(path, "rb");
             if (f) {
                 fseek(f, (long) (gCapEntry[2] - BASE - off), SEEK_SET);

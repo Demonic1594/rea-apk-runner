@@ -546,3 +546,57 @@ phone's files), `replay.sh` and `replay2.sh` (one replay of a native, as the pip
 Delta (the other executor, 2.750.2046-03) is parked: the user confirmed the stand-in build on their phone and the
 friend's build is delivered; `engine-analysis/delta/README.md` has it. The private scratch of that work in
 `/tmp/opencode/delta/` (`fixed-id.txt`, the licence backups) is still to delete when the Delta work is truly ended.
+
+## 12. 20 Dec 2026, after section 11: why 2.0.1 refused the genuine sign-in, and 1.9.4 fix6
+
+**The emulator's model of `Settings.Secure.getString` was wrong for the `...V` call form** (`emu/emu.py`): the engine
+hands `(resolver, "android_id")` through a va_list and the model read the first argument, never recognised the
+question and answered null. So every replay of `nativeBeginAuthorization` so far ended in null - on both captures -
+and proved nothing. Fixed (`va_arg(lp, i)`); `--cert-file` added (the DER certificate Android reports, from a file).
+
+**What `nativeBeginAuthorization` does (2.0.1, from its calls in the emulator):** the context must be an
+`Application`; `getPackageName`; `SDK_INT`; `getPackageManager().getPackageInfo(pkg, GET_SIGNING_CERTIFICATES)` ->
+`applicationInfo.uid` against `getuid()`, `signingInfo.hasMultipleSigners()`, `getSigningCertificateHistory()[0]`
+(the certificate, 1359 bytes for the vendor); `dladdr`; its own APK through the openat wrapper (the central
+directory, 8 KB of a stored entry, a memcmp); SHA-256 of the account id (71 bytes) through Java's MessageDigest;
+`getString(resolver, "android_id")`; SHA-256 of `"kawaii-device:" + id` (30 bytes); a `String[2]`: two 64-hex
+values. The first depends on the device id too (the same id gives the phone's first part of 06:49 again).
+
+**The certificate decides.** With the capture of 09:20 (pid 10332) and with that of 06:49 (pid 21383): our key's
+certificate (the `debug` one, and the exact `debug2` certificate of the installed build, read from the APK's v1
+signature) -> **null**; the vendor's -> the challenge. On the phone the vendor's own sign-in (its dialog) reaches
+the native with `getApplicationContext()` of an activity: the real `RobloxApplication` (both captures show that
+object), whose PackageManager reports our key. Our wrapper (`NoKeyPackageManager`) logs every query: it was asked
+during the bootstrap (on main) and never during the challenge. So the fix is **P7b**: in the bridge method that
+calls the native (`a$orig(Context, String)`), `getApplicationContext()` is replaced by `NoKey.wrap(context)` - the
+application context behind the PackageManager that reports the original signer. Not explained: why 06:48 and 06:49
+answered the challenge on the phone with that same real context, and 09:20 and 09:21 did not (between them the app
+was uninstalled and installed again, its uid changed, 1.9.4 fix4/fix5 ran, and `android_id.txt` was absent at 09:20:
+the device id is not it, the emulator answers the challenge for either id). With P7b the question does not matter.
+
+**P10b** (2.0.x): the vendor's Java has a second way to the device id (`w2.h(Context)` in 2.0.x: `Settings.Secure
+android_id` hashed with a prefix): what the vendor's server is told. It now goes through `NoKey.androidId()` where
+there is one (the file), as P10 does for the other function, so server and engine hear of one device.
+
+**1.9.4 fix6 = the release check passes.** The gate (`k3`, `n3` in 1.9.4, `c3` in 2.0.1): `a(Activity, String,
+Runnable)` stores the continuation and asks the vendor's server; the answer ends in `b(int)` (pass: flags true,
+dialogs dismissed, every stored continuation run - `KawaiiLuaBootstrap.attach` again, the executor starts),
+`a(int, String)` (fail: flags false, then the launcher's launch intent + `finishAffinity`, or a dialog) or
+`a(int, Exception)` (the check itself failed: flags false and a dialog Close / Retry / launcher). fix5 kept the
+flags false and cut the rest: the executor never started and the app sat there (08:22 and 08:24: in the background
+for good right after the sign-in). fix6: both failing handlers call `b(int)`; `b(Activity)Z` answers false; the
+dialog's launcher button does nothing; `a()Z` is true (P1). The same class, the same shape, in 2.0.1.
+
+**Build 13** (the log line says so at last: `boot: no-key build 13 starting`). Local chains: 2.0.1 ALL CHECKS
+PASSED (JVM test included); 1.9.4 all but the tunnel client (not built locally).
+
+**The hook writes the engine image per process now** (`capture-out/engine-<pid>/`, with `maps.txt` beside it):
+the image holds absolute addresses of its own, and the capture of 09:20 wrote over the one of 06:49.
+`emu/relocate_engine.py` rebuilt 21383's image from 10332's (every word that is an address inside the newer
+process's engine moved by the difference of the load addresses): the replay of 21383's authorize repeats its
+figures exactly (5,402,617 blocks, 49,766,231 instructions, 633,814 fetches). `emu/edis.py` disassembles the
+engine's plain code at E+offset; `emu/capobj.py` reads a capture's memory without running anything (the class of a
+jobject: `capobj.py STEM jobj ADDR`); `engine-analysis/smalice.py` reads a smali tree (methods, key lines, callers).
+
+Tools on this box: `/tmp/opencode/k200/chain-local.sh` (chain.sh with the JVM test not fatal),
+`/tmp/opencode/k200/smalice.py`, `/tmp/opencode/cap201/{edis.py, capobj.py, relocate_engine.py, replay.sh, replay2.sh}`.

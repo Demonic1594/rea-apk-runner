@@ -278,6 +278,8 @@ class Emu:
         self.kawaii_cert = open(os.path.join(self.work, "kawaii-signer.der"), "rb").read()
         self.debug_cert = bytes.fromhex(open(os.path.join(self.work, "debug-signer.hex")).read().strip())
         self.cert = self.kawaii_cert if o.cert == "kawaii" else self.debug_cert
+        if getattr(o, "cert_file", None):        # another certificate Android may report (e.g. the key a build of ours is signed with)
+            self.cert = open(o.cert_file, "rb").read()
         self.android = {"package": "com.roblox.client", "sdk": int(getattr(o, "sdk", None) or 37), "uid": int(getattr(o, "uid", None) or 10526)}
         self.android_id = getattr(o, "android_id", None) or "0" * 16     # what Settings.Secure.getString(., "android_id") answers
         self.build = dict(getattr(o, "build", {})) or {                 # android.os.Build's fields as the phone has them (the fingerprint
@@ -1022,7 +1024,7 @@ class Emu:
             if meth.startswith("getInstance"):                                # MessageDigest.getInstance(algorithm): the algorithm is the first argument
                 return self.jnew(("obj", {"kind": "MessageDigest", "algorithm": self.jtext(self.va_first(x3) if name.endswith("V") else x3)}))
             if meth.startswith("getString"):                                  # Settings.Secure.getString(resolver, "android_id")
-                second = self.va_first(x3) if name.endswith("V") else x4     # the ...V forms take the arguments in a va_list
+                second = self.va_arg(x3, 1) if name.endswith("V") else x4     # the ...V forms take the arguments in a va_list: (resolver, name)
                 if self.jtext(second) == "android_id":
                     self.calls.append(("android_id asked", self.android_id))
                     return self.jstring(self.android_id)
@@ -1056,14 +1058,17 @@ class Emu:
         w, n = self.u32(o + 8) & 1, self.u32(o + 8) >> 1
         return self.rd(o + 16, n * (2 if w else 1)).decode("utf-16-le" if w else "latin-1", "replace")
 
-    def va_first(self, lp):
-        """the first argument of a va_list of the arm64 procedure call: {stack, gr_top, vr_top, gr_offs, vr_offs}"""
+    def va_arg(self, lp, i=0):
+        """the i-th (from 0) general argument of a va_list of the arm64 procedure call: {stack, gr_top, vr_top, gr_offs, vr_offs}
+        (the ...V forms of the JNI calls take the method's own arguments through such a list)"""
         try:
             top = self.u64(lp + 8)
             offs = struct.unpack("<i", self.rd(lp + 24, 4))[0]
-            return self.u64(top + offs)
+            return self.u64(top + offs + 8 * i)
         except Exception:
             return 0
+
+    va_first = va_arg
 
     def call_method(self, mid, kind, receiver=0, va=0):
         m = self.jobj.get(mid)
@@ -1668,6 +1673,7 @@ def main():
     ap.add_argument("--apk", default="/storage/emulated/0/KawaiiDebug/base-original.apk", help="what a path ending in /base.apk opens as")
     ap.add_argument("--libdir", default="/storage/emulated/0/apks/lib/arm64-v8a", help="the app's native libraries on disk")
     ap.add_argument("--cert", choices=["kawaii", "debug"], default="kawaii", help="the certificate Android reports for the app")
+    ap.add_argument("--cert-file", default=None, help="the DER certificate Android reports for the app, from this file (instead of --cert)")
     ap.add_argument("--trace", default=None, help="write the basic blocks executed by the natives marked with a + to this file")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--debug", action="store_true", help="explain an unmapped access: the instruction and the registers")

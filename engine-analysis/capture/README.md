@@ -15,8 +15,9 @@ so the engine's start-up call reads genuine bytes. The wrapper is found by its e
 `/storage/emulated/0/KawaiiDebug/capture` exists. It saves, for the emulator, the state of the thread that
 enters one of the licence natives of the engine:
 
-- `capture-out/engine/zstd.<offset>.<perms>.<size>.bin` and `maps.txt`: the engine's whole memory as the
-  emulator's code image (written at the first native call, with the patched words restored);
+- `capture-out/engine-<pid>/zstd.<offset>.<perms>.<size>.bin` and `maps.txt` beside them: the engine's whole
+  memory as the emulator's code image (written at the first native call, with the patched words restored; one
+  directory per process: the image holds absolute addresses of its own);
 - `capture-out/cap-<pid>-<n>-<name>.ctx.json`: the registers at the entry (`x0..x30`, `pc`, `sp`, `nzcv`,
   `tpidr_el0`), the thread, the time, the engine's load address;
 - `-stack000`: the thread's whole stack; `-dataNNN`: the engine's writable memory; `-heapNNN`: the rest
@@ -57,7 +58,7 @@ decoded with capstone.
 ## In the emulator
 
 ```
-ctx.py <stem> --profile 1.9.2 --dumps <dir with dump-b4 = capture-out/engine> --maps capture-out/maps.txt \
+ctx.py <stem> --profile 1.9.2 --dumps <dir with dump-b4 = capture-out/engine-<pid>> --maps capture-out/engine-<pid>/maps.txt \
        --call <engine offset of the native> --keep-args ...
 ```
 
