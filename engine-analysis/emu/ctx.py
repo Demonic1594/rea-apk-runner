@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
     ap.add_argument("--real-got", action="store_true", help="leave the engine's table of imported functions as the phone had it (by default every slot is made to point at this emulator's stub: 21 Dec 2026, the authorisation the engine had ACCEPTED still answered false in a replay, as every replay before it had -- the rewritten table is the one change of the engine's memory every replay shares)")
     ap.add_argument("--brief", action="store_true", help="one line at the end: the outcome of the run as key=value pairs")
     ap.add_argument("--no-io", action="store_true", help="no trace, data, imports or reads files")
@@ -408,7 +409,7 @@ def main():
     # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
     # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
     # emulator's own block hook then counts the blocks, unless --no-block-count.
-    if o.trace or o.tail or o.stop_after or o.blockhash or o.writehash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
+    if not o.bare and (o.trace or o.tail or o.stop_after or o.blockhash or o.writehash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light)):
         e.uc.hook_add(UC_HOOK_BLOCK, on_block)
     fetchlog = None
     if o.fetchlog:
