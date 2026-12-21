@@ -912,3 +912,84 @@ smali tree with the literals decoded: `dexann.py` with a regex on the method's h
 `poke.sh NAME OFF=HEX...` (a replay with poked bytes; the first other fetch against `out/genuinev.fetch`). The emulator
 (`engine-analysis/emu/ctx.py`) has `--then CALL:ARG`/`--then pthread:N` (+ `--then-budget`, `--then-live`, `--then-hist`),
 `--writehash`, `--writelog LO:HI:FILE`, `EMU_DEBUG_FILE`, and the lines of `data.txt` say their fetch number.
+
+## 16. 21 Dec 2026, 04:40-07:30 UTC: three tests on the phone with the genuine sign-in -- three doors closed
+
+The user signed in genuinely (their key, the vendor's dialog) three times on build 16, each time after one thing of ours
+was taken away. Every time: `nativeBeginAuthorization -> 2 part(s)`, `authz: lease .. | signature ..` (the vendor's server
+answered), `nativeAuthorize -> false`, "The authorization signature could not be verified." (`nokey.log`, build 14's line).
+
+| test | time (UTC), pid | what was taken away | what else is known of the run |
+|---|---|---|---|
+| 1 | 04:56, 25574 | the JNI-table patch (`android_id.txt` parked in `_during-capture/`: the hook leaves the table alone, the real device id is used); the capture was ON (2 GB in `capture-out`) | the capture image `engine-25574` is complete |
+| 2 | 05:01, 6907 | + the capture OFF: of the hook, only the 16-byte patch of the engine's openat wrapper remains | minihook.log: `init: pid 6907, the engine .. is patched (openat wrapper at engine+0x14cf100, stub at ..)`, no jni line, no capture line |
+| 3 | 07:0x, 20544 | + the staged APK replaced by a HYBRID: the vendor's APK with the two files of the hook library added to its file list, its signing block byte for byte the vendor's (`tools/kawaii_hybrid_apk.py`; 207,522,869 bytes; the emulator's bootstrap says true of it and reads the same 3 chunks) | `staged: copied the original APK to the application's cache in 555 ms (207522869 bytes)` |
+
+So the engine notices none of: the hook's three entries in libart's JNI table; the nine replaced native entries of the
+capture; a library mapped from the app's lib dir that the APK it reads does not list (or it wants more than the listing).
+What is left of ours in test 2's process: the 16 patched bytes of the engine's openat wrapper (`E+0x14cf100`, `ldr x16,
++8; br x16; stub address`), the hook library itself (`librs_utils_jni.so` + `librs_utils_jni.config.so` in `lib/arm64`,
+mapped), NoKey's threads and files, the re-signing (`META-INF/ANDROIDD.*` instead of `KAWAIILU.*`, the v2/v3 block), and the
+two changed dex files (`classes.dex`: Roblox's start-up guard goes through `NoKey.crashGuard()`; `classes4.dex`: NoKey and
+the patches). 2,437 of the APK's 2,442 other entries are byte for byte the vendor's.
+
+**What the emulator settled in the same hours (all on pid 4513/13295's captures):**
+
+- The emulator has always run a PRISTINE engine: `capture.c` writes the original bytes of the hook's patch and of its own
+  native-entry patches into the image it dumps ("the originals go into the image", lines 357-362), and `emu/emu.py` maps
+  any path ending in `/base.apk` to `--apk` itself. So the refusal is reproduced from the phone's DATA and ARGUMENTS with
+  clean code, and the patched bytes cannot be what the VM of `nativeAuthorize` reads (it reads no code as data anyway).
+- The "original wrapper" replays of section 15 were no-ops or worse: the bytes I wrote were the same instructions in
+  another byte order (ctx.py prints the old bytes word by word, the new ones as a byte string). With a real
+  `ldr x16, +8; br x16; <unmapped>` there, `nativeBeginAuthorization` stops at an unmapped fetch with the APK path as its
+  last path: **begin opens the APK through the wrapper too** (the same certificate routine as bootstrap: PM's certificate
+  against the APK Signing Block's), so the redirect must be in place at begin as well.
+- `nativeBeginAuthorization`'s output: `parts[0]` (the device line) changes with the android id; `parts[1]` (the nonce,
+  line 6 of the lease, 64 hex) changes with `E+0x26e7cc8` (K) and with the clock (+37 s), and with nothing else I tried:
+  not with a word of the natives' code changed at `E+0x1800000`, nor with `nativeAuthorize`'s first instruction, nor with the
+  android id. (Its own first instruction -> nop changes it: that is the entry itself.) So the nonce is a per-process,
+  time-bound value `f(K, time, A)`: no code hash goes to the server in it.
+- The engine starts ONE thread at bootstrap (thread 0). In 1.2e9 instructions of thread 0 (30 periods) nothing is written
+  into the engine's code, its read-only data, its data, the VM's region or the 2.4 MB after the image (`--writelog` on each
+  range): thread 0 carries no verdict. `--then pthread:1` says "the engine made 1 pthread_create call(s) only".
+- Bootstrap's and begin's whole interface with Java (emu-debug.log): `FindClass android/app/Application` (+ IsInstanceOf
+  of the Context), `Context.getPackageName`, `getPackageManager`, `Build.VERSION.SDK_INT`, `PackageManager.getPackageInfo`,
+  `PackageInfo.applicationInfo`, `ApplicationInfo.uid` (+ getuid), `PackageInfo.signingInfo`,
+  `SigningInfo.hasMultipleSigners`, `getSigningCertificateHistory`, `Signature.toByteArray`, then `dladdr` of an address
+  in the engine, `openat` of the APK (65,557 + 24 + 8,192 bytes read), `memcmp` of the 1,359 certificate bytes; begin then
+  `Settings$Secure.getString(resolver, "android_id")` and SHA-256. No other file, no other class. The machine's state
+  structure (`E+0x26e4138`, two `$indirect table` strings) keeps the JNIEnv (the table the hook patches) at +0xb8.
+- Strings of the engine's own code, in plain: `/proc/self/maps` x2, `xposed` x9, `ptrace`, `base.apk`; no frida, TracerPid,
+  magisk, substrate. The licence texts are stored obfuscated (the refusal's text at `E+0x54bd7d..`).
+- The vendor's Java (`dexann.py` over `ui/`): the licence flow is two requests to `https://lua.paramore.su`: GET
+  `/api/account/subscription` (the `usage` object) and POST `/api/client/usage` with `{protocol: 2, hwid, nonce, usage}`
+  (or `instanceId` for a farmer account), the key as `Authorization: Bearer`, the current session line as `X-Kawaii-Session`,
+  two constant headers, `User-Agent: Kawaii/V2.0.1`. The answer's `lease` (Base64) and `signature`+`seal` (64+16 bytes) go to
+  `nativeAuthorize`. `n2.c(ctx)` is "authorised now" (the deadline and `nativeAuthorizationValid`), `n2.f` "a saved
+  credential"; `KawaiiLuaBootstrap.initialize` calls `nativeInstall` (through `KawaiiLuaRuntimeBridge.a()`) only when the
+  application is already authorised, and `attach` after a sign-in: the vendor's first sign-in of a process runs without
+  any install, as ours.
+- Our signer wrapper keeps the real `PackageInfo` and replaces `signingInfo` and `signatures` only (uid, flags, paths stay
+  the real ones); `NoKeyApp extends Application`, so the engine's `IsInstanceOf(ctx, Application)` holds.
+
+**Where this stands.** By every measurement the engine's code at authorize is the vendor's, the data it reads is what the
+same code writes from the same answers (PM certificate, APK Signing Block, own path, uid, SDK, android id, clock, random),
+and the lease and the 80-byte answer are the server's for a request that carries nothing of ours but the device id and the
+engine's own nonce. Yet the vendor's application signs in (as the user used it before 2.0.1 with keys) and ours does not.
+One of those equivalences is false, and the emulator cannot tell which: a genuine success is the missing reference.
+
+Next:
+1. The user installs the vendor's own 2.0.1 (`KawaiiDebug/_during-capture/base-original-2.0.1.apk`, the pristine file) and
+   signs in with a key: if THAT is refused too, the account, the key or the server's protocol 2 is the cause and nothing in
+   our build matters; if it signs in, our build is detected and the bisect goes on with builds.
+2. If our build is detected, the candidates in order of how easily they can be removed: (a) the hook library in the
+   process: a build whose hook is not a second library in `lib/arm64` (loaded under another name, or from a memfd);
+   (b) the 16 bytes in the engine's code: redirect the engine's APK reads without touching its code, by hooking `dladdr`
+   through the engine's GOT (data) and answering with a path under which the original is staged, so that the engine derives
+   that path as its APK itself; (c) the two dex files: a build whose only change in `classes4.dex` is the signer wrapper
+   (and Roblox's guard) and nothing else, then NoKey's threads and files renamed.
+3. The capture (with its native-entry patches) is then admissible only once a signing-in build is found without it.
+
+State of `KawaiiDebug` at 07:30 UTC: `capture` absent, `android_id.txt` parked (the real device id is used),
+`base-original.apk` = the pristine vendor 2.0.1 again (the hybrid is gone; `tools/kawaii_hybrid_apk.py` rebuilds it),
+`account.txt`, `offline-auth`, `patch-engine` parked; build 16 installed. `capture-out` holds 12.5 GB (19.3 GB free).
