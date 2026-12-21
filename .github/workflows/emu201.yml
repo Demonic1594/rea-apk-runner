@@ -1,17 +1,20 @@
 name: emu201
 
 # Replays of the licence natives of the Kawaii 2.0.1 engine from captures made on the phone with the capture asked for
-# from Java (HANDOFF.md, section 18): engine-analysis/emu (ctx.py, emu.py) runs a native from the saved state of the
+# from Java (HANDOFF.md, sections 18-19): engine-analysis/emu (ctx.py, emu.py) runs a native from the saved state of the
 # thread that was about to let it run. The heavy work runs here, not on the phone.
 # Inputs: `assets` -- sealed bundles on the release `targets`, each a tar.gz that holds cap192/<pid>/... exactly as
 # engine-analysis/layout.py lays a capture out (cap-<pid>-<call>-<name>-*, engine, maps.txt, dumps/dump-b4), sealed
 # before it left the phone (a capture holds the memory of the application: account, sessions); base_201.apk (the vendor's
 # APK the engine reads) is fetched as well.
-# `commands` -- one shell command per line, run in work/ with python3 (unicorn, capstone): a replay is
+# `commands` -- one shell command per line; EVERY LINE IS ITS OWN JOB (they run in parallel, each with its own copy of
+# the captures, on its own clock: 15 min), run in work/ with python3 (unicorn, capstone). A replay is
 #   python3 ../engine-analysis/emu/replay.py TAG cap192/<pid>/cap-<pid>-<call>-<name> 0x1386adc --quiet --no-io \
 #       --max-instructions 900000000 --fetchlog out/TAG.fetch --fetch-light
-# and anything else that reads the pieces (engine-analysis/capobj.py, windiff2.py, ...) goes the same way.
-# Output: the artifact emu201-results: work/out (every log, fetch log and live window the commands wrote), zipped.
+# and anything else that reads the pieces (engine-analysis/capobj.py, ...) goes the same way. Lines that start with #
+# are skipped. So one command that runs away costs only its own job (the first form ran them one after another: one
+# replay that takes 21 s on the phone ran 21 min here and took the job with it).
+# Output: one artifact per command, emu201-NN: work/out (the command's log, and every file it wrote there), zipped.
 
 on:
   workflow_dispatch:
@@ -21,7 +24,7 @@ on:
         required: true
         default: ''
       commands:
-        description: 'one shell command per line, run in work/ (python3 has unicorn and capstone; out/ is what comes back)'
+        description: 'one shell command per line; each line is one job, run in work/ (python3 has unicorn and capstone; out/ is what comes back)'
         required: true
         default: ''
 
@@ -33,11 +36,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  replay:
+  split:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+      count: ${{ steps.split.outputs.count }}
+    steps:
+      - name: The commands as a list
+        id: split
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$COMMANDS" | tr -d '\r' | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' > commands.txt || true
+          n=$(wc -l < commands.txt | tr -d ' ')
+          [ "$n" -gt 0 ] || { echo "no command"; exit 1; }
+          jq -R -s 'split("\n") | map(select(length > 0)) | tojson' commands.txt > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          cat matrix.json | cut -c1-2000
+
+  run:
+    needs: split
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        command: ${{ fromJson(needs.split.outputs.matrix) }}
     env:
       ASSET_KEY: ${{ secrets.ASSET_KEY }}
-    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
 
@@ -58,7 +88,7 @@ jobs:
           ASSETS: ${{ inputs.assets }}
         run: |
           # no pipefail here: tools/assets.sh lists the release with `gh api | awk ... exit`, and the early exit of awk
-          # ends gh with SIGPIPE (141) when every pipe's status counts (the two first runs died of it)
+          # ends gh with SIGPIPE (141) when every pipe's status counts (two runs died of it)
           set -eu
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
@@ -68,46 +98,28 @@ jobs:
           for a in "${want[@]}"; do a="$(echo "$a" | tr -d '[:space:]')"; [ -n "$a" ] && list="$list $a"; done
           # shellcheck disable=SC2086
           assets work/dl $list
-          for t in work/dl/*.tar.gz; do echo "unpacking $t ($(stat -c %s "$t") bytes)"; tar xzf "$t" -C work && rm -f "$t"; done
-          ls work
-          ls work/cap192
+          for t in work/dl/*.tar.gz; do tar xzf "$t" -C work && rm -f "$t"; done
           du -sh work/cap192/*
-          # sed, not head: under pipefail a `ls | head` of a directory with thousands of files ends with SIGPIPE (exit 141)
-          ls work/cap192/*/ | sed -n '1,12p'
-          mkdir -p work/libdir
-          unzip -q -o work/dl/base_201.apk 'lib/arm64-v8a/*' -d work/libdir
-          ls work/libdir/lib/arm64-v8a | sed -n '1,12p'
 
-      - name: The commands
+      - name: The command
         env:
-          COMMANDS: ${{ inputs.commands }}
+          COMMAND: ${{ matrix.command }}
         run: |
           set -u
           cd work
-          i=0; fail=0
-          while IFS= read -r line || [ -n "$line" ]; do
-            line="${line%$'\r'}"
-            [ -z "$(echo "$line" | tr -d '[:space:]')" ] && continue
-            case "$line" in '#'*) continue;; esac
-            i=$((i + 1))
-            safe="$(echo "$line" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-70)"
-            log="$(printf 'out/%02d-%s.log' "$i" "$safe")"
-            echo "### $i: $line"
-            # every command on its own clock: one that runs away (21 Dec 2026: a replay that took 21 s on the phone ran 21 min
-            # here and the job was terminated with it) must not cost the others their results
-            if timeout --kill-after=60 900 bash -c "$line" > "$log" 2>&1; then
-              echo "    ok: $(tail -n 2 "$log" | tr '\n' ' ' | cut -c1-400)"
-            elif [ $? = 124 ] || [ $? = 137 ]; then
-              echo "    TIMED OUT after 900 s: $(tail -n 3 "$log" | tr '\n' ' ' | cut -c1-400)"
-              echo "TIMED OUT after 900 s" >> "$log"
-            else
-              echo "    FAILED (exit $?): $(tail -n 6 "$log" | tr '\n' ' ' | cut -c1-800)"
-              fail=1
-            fi
-          done <<< "$COMMANDS"
-          echo "$i command(s), fail=$fail"
-          ls -la out | awk '{print $5, $9}' | head -n 80
-          exit $fail
+          safe="$(echo "$COMMAND" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-80)"
+          echo "### $COMMAND"
+          start=$(date +%s)
+          if timeout --kill-after=60 1500 bash -c "$COMMAND" > "out/$safe.log" 2>&1; then
+            echo "ok in $(( $(date +%s) - start )) s: $(tail -n 2 "out/$safe.log" | tr '\n' ' ' | cut -c1-600)"
+          elif [ $? = 124 ] || [ $? = 137 ]; then
+            echo "TIMED OUT after 1500 s: $(tail -n 3 "out/$safe.log" | tr '\n' ' ' | cut -c1-600)"
+            echo "TIMED OUT after 1500 s" >> "out/$safe.log"
+          else
+            echo "FAILED (exit $?): $(tail -n 8 "out/$safe.log" | tr '\n' ' ' | cut -c1-1000)"
+          fi
+          ls -la out | awk '{print $5, $9}' | sed -n '1,60p'
+          exit 0
 
       - name: Package
         if: always()
@@ -115,7 +127,7 @@ jobs:
           set -euo pipefail
           cd work
           rm -f out/*.bin out/*.idx
-          cp cap192/*/*.calls.txt cap192/*/*.jni.txt cap192/*/*.reads.txt cap192/*/*.imports.txt cap192/*/*.data.txt cap192/*/*.tail.txt out/ 2>/dev/null || true
+          cp cap192/*/*.calls.txt cap192/*/*.jni.txt cap192/*/*.reads.txt cap192/*/*.imports.txt cap192/*/*.data.txt cap192/*/*.tail.txt cap192/*/*.live cap192/*/*.wl out/ 2>/dev/null || true
           zip -qr emu201-results.zip out
           cd ..
           ls -la work/emu201-results.zip | awk '{print $5, $9}'
@@ -124,6 +136,6 @@ jobs:
         if: always()
         with:
           retention-days: 3
-          name: emu201-results
+          name: emu201-${{ strategy.job-index }}
           path: work/emu201-results.zip
           if-no-files-found: warn
