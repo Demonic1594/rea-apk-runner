@@ -1121,3 +1121,59 @@ with the key, enter a game and run one script, say when done. Then: `layout.py`,
 The question for them: how the lease and the 80-byte answer are really checked when the engine is not on its guard, and
 what of it can be done without the vendor's server and without changing the engine's code (the watchdog rules out the
 1.9.4 stubs).
+
+**18a. 21 Dec 2026, 17:10-18:25 UTC: build 18's capture was dead on arrival; three faults found by reading; build 19.**
+The user ran build 18 at 16:54 (they had it installed before my message): sign-in true, scripts ran -- and
+`capture: bootstrap cannot be asked for here (no more captures): UnsatisfiedLinkError: No implementation found for
+... NoKey.captureNative`. Nothing was captured. `minihook.log`: "the engine at ..; 9 of 9 natives found by name; nothing is
+hooked, the capture is asked for from Java" -- the thread was fine; the JNI method was not in the library
+(`readelf --dyn-syms` of the shipped `librs_utils_jni.so`: `minihook_open`, `armRedirectNative`, `JNI_OnLoad`). My check
+of build 18 had looked for strings, not symbols. Reading the Java mode once more, three faults, none of which any test
+had ever run (the stub test compiles `minihook.c` with a fake `jni.h`, the capture test never called `captureJava`):
+1. `capture.c`: `#if defined(__JNI_H) || defined(FAKE_JNI_H)` round the JNI method: the NDK's jni.h defines no macro of its
+   own, so the method was compiled out of every real build (it existed only in the fake-jni tests). Now `minihook.c` says
+   `#define MINIHOOK_JNI_H 1` after its `#include <jni.h>` and capture.c tests that.
+2. Where the capture is asked for: the reading takes 10-15 s, and the engine's code must be the vendor's all that time.
+   `captureChallenge` stood AFTER `beforeChallenge()`, which arms the redirect: the 16 bytes would have been in place for
+   the whole reading, and the watchdog passes the natives' segment about once a second -- every capture run would have
+   been refused (and the process poisoned). And `captureBootstrap` ran before the start-up call, while the redirect is in
+   place from the engine's first instruction until that call's read of the APK (and before the engine is even found: -1).
+   Now: challenge = `captureChallenge` -> `beforeChallenge` -> `a$orig`; no capture of the bootstrap in this mode; the
+   authorisation, begin and queue run with the redirect out. `check_apks.py` checks the order and that `initializeStart`
+   holds no capture.
+3. `capDumpEngine` returned -1 without a page of records (`!gCapThunkPage`): in the Java mode the engine's image -- what
+   the emulator runs -- was never written. Now the page is optional.
+Also: `NoKey.logChallenge` wrote the first fourteen characters of the key into `nokey.log` (now `key#xxxxxx (N characters)`:
+six hex of the key's SHA-256); `minihook.c` logged both device ids when it spoofs (now "the same id"/"another id"); a
+short line in `android_id.txt` made the hook read past it (fixed).
+**The tests that were missing** (all in the inputs, fix20): `mini/test/exports.sh LIB NoKey.java` -- every `static native`
+of NoKey.java must have `Java_su_paramore_kawaiilua_ui_NoKey_<name>` in the library's `.dynsym` (python3 reads the ELF:
+the readelf of the box cuts long names): run by `mini/build.sh` right after the link, by `check_apks.py` on the library
+inside the APK, and by `stub_test.sh` with a jni.h that -- like the NDK's -- defines no macro of its own (the fake one with
+its macro renamed; the host's compiler, or CC as a shared library: on the runner zig builds one; where neither can it is
+said and the two other checks stand). Against build 18's library it fails naming `captureNative`; with the old `#if` and
+the silent jni.h it fails the same way. `capture_test.c` got `testJavaMode`: the Java mode's thread against the real maps
+(no page, nothing hooked), then `captureJava` on the calling thread: the context of the call (x0, x2, x3, the rest 0, pc),
+sp below the arguments on this thread's stack, the engine's image (17 mappings + maps.txt), the stack piece holding the
+memory an argument points at, the engine's data, the heap pieces all as long as their `.idx` says. The whole capture test
+now runs on this box too: the engine at 39-bit addresses (`-DBASE=0x7000000000UL -DBASE2=0x5000000000UL`) and the path
+`/proc/self/maps` shows (the host's path, under PRoot) made readable by a link under
+`/data/data/com.amatsuhara.andcode/files/runtime/environment/rootfs/...` (removed after): 53 checks, 0 failed; the kbi
+README has the commands.
+**Build 19 = fix20** (`kawaii-build-inputs-fix20.tar.gz`, 2197 entries, sealed on the public `targets`, clear on the private
+one): run `50867207064`, ALL CHECKS PASSED (the log shows the three export checks and the Java-mode test passing on x86-64
+and under qemu); `Kawaii-2.0.1-javacap-b19.apk`, 206,970,145 bytes, sha256
+`923b3f3c878cc9e66089225a7c05725f529870eb981345a61022f6b0d0446001`, sealed as `Kawaii-2.0.1-javacap-b19.apk.enc`, on the
+phone as `/sdcard/apks/Kawaii-2.0.1-javacap-b19.apk`. Checked here on the published APK: `exports.sh` passes on its library;
+the dex: challenge wrapper `captureChallenge` < `beforeChallenge` < `a$orig`, authorisation wrapper `logAuthz` <
+`captureAuthorize` < `a$orig`, the only other capture calls are `begin`/`queue` in `NoKey.beginExecution`/`queueExecution`,
+`keyTag` there, `captureBootstrap` gone. Two runs failed on the way (`50862614239`: my first export step built the library
+with the host's x86-64 compiler, which cannot compile the arm64-only crash handler; `50863915250`: cancelled when fault 3
+was found).
+Asked of the user (18:25 UTC): install build 19 over 18, sign in, run one script, leave it a minute, say done. Four stalls of
+10-15 s (challenge, authorisation, begin, queue); a refused sign-in once = the watchdog's 1 in 50: start again.
+Then: `layout.py <pid>`; `replay.sh TAG CALL` with `STEM=cap192/<pid>/cap-<pid>-1-<name>` for `beginauthorization` (0x13842a0),
+`authorize` (0x1386adc), `begin` (0x138225c), `queue` (0x1382a24) -- with the app's uid as it is now (`ls -ln
+/sdcard/KawaiiDebug/nokey.log` gives it: the owner of a file the application wrote) and the device's own id
+(`AIDSRC=real` reads it from the old line of `minihook.log`, which no longer gets new ones), not the parked `android_id.txt`.
+After the run: take `capture-java` away (no stalls in normal use).
