@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
     ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
@@ -472,7 +473,7 @@ def main():
             e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff)
             e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)
     # what the engine reads in its own data (outside the code), and every call through its table of imports
-    data = open(os.devnull, "w") if o.no_io else open(o.stem + ".data.txt", "w")
+    data = open(os.devnull, "w") if (o.no_io and not o.io_data) else open(o.stem + ".data.txt", "w")
 
     def on_data_read(uc, access, address, size, value, ud):
         p = uc.reg_read(A.UC_ARM64_REG_PC)
@@ -485,11 +486,11 @@ def main():
         p = uc.reg_read(A.UC_ARM64_REG_PC)
         data.write("E+0x%07x  %-50s  [E+0x%x] %d <= 0x%x (write)   fetch %d\n" % (p - base, text(p), address - base, size, value & 0xffffffffffffffff, state.get("nf", 0)))
 
-    if not o.no_io:                       # with --no-io these hooks have nothing to write, and every one of their calls costs a callback
+    if not o.no_io or o.io_data:          # with --no-io these hooks have nothing to write, and every one of their calls costs a callback
         for lo_, hi_ in P["data"]:
             e.uc.hook_add(UC_HOOK_MEM_READ, on_data_read, begin=base + lo_, end=base + hi_ - 1)
             e.uc.hook_add(UC_HOOK_MEM_WRITE, on_data_write, begin=base + lo_, end=base + hi_ - 1)
-    imports = open(os.devnull, "w") if o.no_io else open(o.stem + ".imports.txt", "w")
+    imports = open(os.devnull, "w") if (o.no_io and not o.io_data) else open(o.stem + ".imports.txt", "w")
 
     def on_import_log(uc, address, size, ud):
         imports.write("%s(%s)\n" % (e.imports.get(address, hex(address)), ", ".join("0x%x" % e.reg(i) for i in range(6))))
@@ -763,7 +764,7 @@ def main():
         log("ctx: memory at x1 (0x%x), 8 words: %s" % (x1, " ".join(e.rd((x1 & 0xffffffffffffffff) + 8 * k, 8).hex() for k in range(8))))
     except Exception as ex:
         log("ctx: x1 not readable: %s" % ex)
-    if not o.no_io:                                    # what the engine asked of the world: every import, Java call and system call, counted
+    if not o.no_io or o.io_data:                                    # what the engine asked of the world: every import, Java call and system call, counted
         import collections
         cnt = collections.Counter(c[0] for c in e.calls)
         with open(o.stem + ".calls.txt", "w") as fh:
