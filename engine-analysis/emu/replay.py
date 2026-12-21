@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""replay.py TAG STEM CALL [ctx.py's arguments...]   -- one replay of a captured native, laid out as layout.py lays a
+capture out (cap192/<pid>/cap-<pid>-<call>-<name>-*, engine, maps.txt, dumps/dump-b4), on the runner or on the box.
+
+Calls ctx.py exactly as /tmp/opencode/cap201/replay.sh does, so that the results compare with the replays made on the box:
+the native is CALLED from the saved state of the thread that was about to let it run (x0 = the emulator's JNIEnv, x2 .. the
+arguments as the phone's handles: --call CALL --keep-args --real-env --real-lr --java-calls), the clock of the capture
+(--boot-epoch from the ctx.json's time and boottime), the certificate "kawaii", the APK, the application's uid and the
+device's own android id.
+
+  TAG    out/TAG.out gets everything ctx.py prints; its RESULT lines are repeated here
+  STEM   the capture without its suffixes (cap192/6814/cap-6814-1-authorize)
+  CALL   the native's address from the engine's load address: 0x1386adc authorize, 0x13842a0 beginauthorization,
+         0x1388b9c authorizationvalid, 0x13896b4 bootstrap, 0x1380eec install, 0x138225c begin, 0x1382a24 queue
+  the rest goes to ctx.py as it is (--quiet --no-io --max-instructions N --fetchlog out/TAG.fetch --fetch-light ...)
+
+Where the rest comes from (nothing secret is printed or put on a command line of a log):
+  the APK       EMU_APK, else work/dl/base_201.apk (the runner), else /sdcard/KawaiiDebug/base-original.apk (the box)
+  the uid       EMU_UID, else <the pid's directory>/uid.txt, else <STEM's directory>/../uid.txt, else read from the
+                ApplicationInfo objects of the capture (engine-analysis/capobj.py: the int in 10000..19999)
+  android id    EMU_ANDROID_ID_FILE, else cap192/android-id.txt beside the pid's directory, else ../android-id.txt;
+                the file holds the device's own id (never the parked android_id.txt of a spoofing session)
+  the emulator  ctx.py and emu.py beside this file
+The working directory stays where it is (paths of STEM and out/ are relative to it).
+"""
+import json
+import os
+import subprocess
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+repo = os.path.dirname(os.path.dirname(here))
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) < 3:
+        sys.exit(__doc__)
+    tag, stem, call, rest = a[0], a[1], a[2], a[3:]
+    ctx = json.load(open(stem + ".ctx.json"))
+    piddir = os.path.dirname(stem)
+    out = os.environ.get("EMU_OUT", "out")
+    os.makedirs(out, exist_ok=True)
+
+    apk = os.environ.get("EMU_APK") or next((p for p in ("work/dl/base_201.apk", "/sdcard/KawaiiDebug/base-original.apk") if os.path.exists(p)), "work/dl/base_201.apk")
+    epoch = ctx["time"] - int(ctx.get("boottime_ns") or 0) / 1e9 if ctx.get("boottime_ns") else None
+
+    uid = os.environ.get("EMU_UID")
+    for p in (os.path.join(piddir, "uid.txt"), os.path.join(piddir, "..", "uid.txt")):
+        if not uid and os.path.exists(p):
+            uid = open(p).read().strip()
+    if not uid:
+        try:
+            r = subprocess.run([sys.executable, os.path.join(repo, "engine-analysis", "capobj.py"), stem, "findclass", "android.app.ApplicationInfo"],
+                               capture_output=True, text=True)
+            cands = [int(w) for w in r.stdout.replace(",", " ").replace(":", " ").split() if w.isdigit() and 10000 <= int(w) < 20000]
+            uid = str(max(set(cands), key=cands.count)) if cands else None
+        except Exception:
+            uid = None
+    if not uid:
+        sys.exit("replay.py: the application's uid is not known (EMU_UID, uid.txt, or the ApplicationInfo objects of the capture)")
+
+    aid_file = os.environ.get("EMU_ANDROID_ID_FILE")
+    if not aid_file:
+        for p in (os.path.join(piddir, "android-id.txt"), os.path.join(piddir, "..", "android-id.txt"), os.path.join(piddir, "..", "..", "android-id.txt")):
+            if os.path.exists(p):
+                aid_file = p
+                break
+    aid = open(aid_file).read().strip() if aid_file else ""
+    if len(aid) != 16:
+        sys.exit("replay.py: the device's android id is not known (16 hex characters in EMU_ANDROID_ID_FILE or cap192/android-id.txt)")
+
+    cmd = [sys.executable, os.path.join(here, "ctx.py"), stem, "--profile", "2.0.1", "--dumps", os.path.join(piddir, "dumps"), "--maps", os.path.join(piddir, "maps.txt"),
+           "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", call, "--brief", "--time-shift", "0", "--cert", "kawaii",
+           "--max-instructions", "40000000", "--no-block-count", "--uid", uid, "--android-id", aid, "--apk", apk]
+    if epoch is not None:
+        cmd += ["--boot-epoch", repr(epoch)]
+    cmd += rest
+    shown = " ".join(("<android id>" if x == aid else x) for x in cmd[2:])
+    with open(os.path.join(out, tag + ".out"), "w") as f:
+        f.write("replay %s: %s at %s (%s)  %s\n" % (tag, stem, call, " ".join(rest), __import__("time").strftime("%H:%M:%S")))
+        f.flush()
+        rc = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT)
+        f.write("exit %d  %s\n" % (rc, __import__("time").strftime("%H:%M:%S")))
+    lines = [l.rstrip("\n") for l in open(os.path.join(out, tag + ".out")) if l.startswith(("RESULT", "exit"))]
+    print("\n".join(lines) if lines else "replay %s: no RESULT line (exit %d; see %s)" % (tag, rc, os.path.join(out, tag + ".out")))
+    return 0 if lines and any(l.startswith("RESULT") for l in lines) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
