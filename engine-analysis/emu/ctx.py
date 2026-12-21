@@ -411,8 +411,8 @@ def main():
     # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
     # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
     # emulator's own block hook then counts the blocks, unless --no-block-count.
-    if not o.bare and (o.trace or o.tail or o.stop_after or o.blockhash or o.writehash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light)):
-        e.uc.hook_add(UC_HOOK_BLOCK, on_block)
+    if (not o.bare or o.tail) and (o.trace or o.tail or o.stop_after or o.blockhash or o.writehash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light)):
+        e.uc.hook_add(UC_HOOK_BLOCK, on_block)          # --bare gives up the block hook, but not for a --tail
     fetchlog = None
     if o.fetchlog:
         import fetchlog as fetchlogmod
@@ -697,6 +697,8 @@ def main():
     log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, e.nblocks, time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if getattr(e, "max_calls", 0) or o.bare:
         log("ctx: the last %d call(s) came from: %s" % (len(e.last_calls), " ".join("E+0x%x" % w for w in e.last_calls[-12:])))
+        for c_ in e.calls[-14:]:
+            log("ctx:   call %-34s %s" % (c_[0], " ".join("0x%x" % x if not isinstance(x, str) else x for x in c_[1]) if isinstance(c_[1], (list, tuple)) else c_[1]))
     if o.taint:
         taint_file.write(tracker.trailer())
         taint_file.close()
