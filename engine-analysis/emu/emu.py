@@ -279,6 +279,7 @@ class Emu:
         self.envtable = 0                     # the JNIEnv's table of this emulator: a captured JNIEnv gets it, so its calls are answered here
         self.realobj = bool(getattr(o, "real_objects", False))   # a capture: the objects are the phone's, in the saved memory
         self.gotstubs = []                   # (offset of an import's slot, the stub put there): to put back over a captured data piece
+        self.got_slots = []                  # (offset of the slot, the name, the stub): with --real-got a slot may hold an address the engine's image did not have yet
         self.import_real = {}                # the address an import had on the phone -> (its name, its stub here)
         self.jnicalls = []
         self.thread_routines = []             # (start routine, argument) of every pthread_create the engine makes
@@ -445,6 +446,7 @@ class Emu:
                 name = self.cstr(BASE + strtab + self.u32(BASE + symtab + (r_info >> 32) * 24)).decode()
                 self.imports[IMPORTS + i * 8] = name
                 self.import_real.setdefault(self.u64(BASE + r_off), (name, IMPORTS + i * 8))
+                self.got_slots.append((r_off, name, IMPORTS + i * 8))
                 if not getattr(self.o, "real_got", False):      # --real-got: the slots keep the addresses the phone's libraries had; a call
                     self.gotstubs.append((r_off, IMPORTS + i * 8))   # through one fetches where the import lives on the phone, and on_unmapped
                     self.w64(BASE + r_off, IMPORTS + i * 8)          # sends it on to the stub (as for an address the engine kept in a cell)
@@ -544,6 +546,15 @@ class Emu:
 
     def on_unmapped(self, uc, access, address, size, value, ud):
         pc = uc.reg_read(PC) - BASE
+        if access == UC_MEM_FETCH_UNMAPPED and address not in self.import_real and getattr(self.o, "real_got", False):
+            # --real-got: a slot that was resolved after the engine's image was taken (the data pieces are a moment newer than
+            # the image: 21 Dec 2026, the slot of memset was filled between the two, and the call landed in a lazily mapped page,
+            # in a one-instruction loop). The slot that holds this address names the import.
+            for r_off_, name_, stub_ in self.got_slots:
+                if self.u64(BASE + r_off_) == address:
+                    self.import_real[address] = (name_, stub_)
+                    log("emu: the slot E+0x%x was resolved after the image: %s lives at 0x%x on the phone" % (r_off_, name_, address))
+                    break
         if access == UC_MEM_FETCH_UNMAPPED and address in self.import_real:
             # a jump straight to where an import of the engine lives on the phone (a cell the engine filled itself):
             # three instructions there that go on to this emulator's stub for it
