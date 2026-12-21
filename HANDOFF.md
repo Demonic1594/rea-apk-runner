@@ -820,3 +820,95 @@ key from the user's backup, never printed), `edis_capture.py`. The venv has `num
 `bhsum.py` need it). The signature bytes and the lease of pid 4513 are in `out/c4513-lease.bin` and
 `out/c4513-sigblob.bin` (the server's answer: to delete with the other capture material). `/sdcard/KawaiiDebug/capture-out`
 holds 10.5 GB tonight (23.6 GB free on the volume).
+
+## 15. 21 Dec 2026, 00:00-04:30 UTC: the whole read map of `nativeAuthorize`, the refusal's text, and how the machine jumps
+
+Everything here is one more replay of pid 4513's `nativeAuthorize` (build 14, the genuine lease and the genuine answer of the
+server: 630,881 fetches, x0 = 0), in `/tmp/opencode/cap201`. The capture flag `KawaiiDebug/capture` is removed (04:20 UTC): a
+start of build 16 no longer writes 2 GB. `/sdcard/apks/` has no 1.9.4 any more (`Kawaii-1.9.4-restore.apk` is gone; the
+1.9.4 builds are on both `targets` releases).
+
+**It reads nothing but itself.** A replay without `--no-io` (`reads.txt`, `readsby.py`): 751,874 reads outside the thread's
+stack. 750,685 in the machine's code and streams; 632 of its two arguments (598 single bytes: the lease's text and the 8
+bytes of the answer); 265 in the read-only data (the vtables at `E+0x254c..254f`, the 530-byte sub-programme at
+`E+0x254cf68` that runs at 505,449); 217 in the data segment (`data.txt`: the words of section 14 and nothing else); 73 in
+the natives' code: `strtoul`'s two tables at `E+0x54d9f8..54da48` (llvm-libc's, `E+0x14f15c0`: the two time lines are parsed
+with it) and the obfuscated text at `E+0x54bd50..`. No Java object, no heap block, no other library. So the verdict is a
+function of the engine's image, the lease, 8 bytes of the answer, the clock and those few data words -- and no changed lease,
+answer, clock or poked word turns it (section 14, and below).
+
+**The two loops at the end are not a hash: they build the refusal's text.** The 54-turn loop (1,259 fetches a turn, from
+555,893 to 623,879) reads one byte a turn at `E+0x54bd7d+i` and writes one character a turn (a multiply on the way) into the
+buffer at the machine's `0x4000000a5c`: `Authorizat` ... `ng request.` (54 characters: the shape of "Authorization error:
+could not verify signing request.", which I did not decode whole). The 23-turn loop before it (629 fetches a turn,
+523,850-537,688) writes to the stack only. **So the verdict is made before fetch 523,850.** The 54 loop is what section 11
+called "the 1,259-fetch loop" and section 14 left open.
+
+**The last use of the challenge's bytes.** Block hashes of the genuine run and of one with `E+0x26e7e00` changed
+(`blockcmp.py out/genuinev.bh out/k7e00xv.bh`): differences from 508,106 to 554,085 and none after. The last ones
+(554,058..554,085) are the handler `E+0x35ed3c8`: it copies the words of a digest from an array into the machine's cells
+(`str x2, [sp+decoded]`), and no register or memory access loads any of them again in this run: the digest is computed,
+stored, and not compared while the path is the refusal's.
+
+**The signature's 8 bytes, followed to the end.** The VM assembles the u64 of bytes 0..7 one byte at a time (the order 0,
+1, 7, 2, 3, 4, 5, 6; `decomp-sig-b1-7.txt`), stores it last at fetch 506,753 in the machine's stack cell `sp+0x690`, and in
+every window recorded to the last fetch (`c4513-onceinit`, `kwin`, `k7derive`, `end`, `post-l7b`) neither the value nor its
+halves appear in any register or memory token again.
+
+**The once-init is `nativeBootstrap`'s.** The emulator's replay of pid 13295's bootstrap with `--writelog 0x2550000:0x27000000`
+(`out/c13295-bootwl-patched.wl`): the once flag 0 -> 1, the 20 words by the same handlers as in the once-cleared authorize
+run, the status byte 1 by `E+0x14f1804`, the flag -1 by `E+0x244f0e0`, then the handler table at `E+0x26e4140`, a word at
+`E+0x26e4200`. In the first 3M instructions of the once-cleared run (`buckets.py out/c4513-onceinit.live`) nothing outside
+the stack is read but two GOT words and the flag: the 160 bytes come from `getrandom` and the stream, so they are random
+per process. The block is the same at `begin`'s entry and `authorize`'s entry (both pids). The stored string
+`E+0x26e70c8` is lines 2, 3, 6 of the lease as they are (`heaprd.py`-style read: group 0 = line 2, 1 = line 3, 2 = line 6);
+line 6 (the challenge, 32 bytes) is neither `E+0x26e7e00` nor `E+0x26e7cc8` in plain.
+
+**More closed doors (each one replay):** the first character of line 2 changed in the lease AND in the stored string: the
+same 630,881 fetches, false (the stored string does not feed the verdict); the openat wrapper's original bytes
+(`--patch 0x14cf100:aa1f03e3d4000001b100101f54ffff40`): the same path, false (and a bootstrap with them does not finish in
+12 minutes in the emulator: stopped); `E+0x26e4060` = 1: ends at 231,436 fetches, false; `E+0x26e9610` = 1,
+`E+0x26e3fc0` = 1, `E+0x26e4040` = 1: the same path, false (`poke.sh NAME OFF=HEX`, five in parallel).
+
+**How the machine jumps (new).** Two windows from fetch 36,500 (`--live-at 36500:900000`), the genuine lease and one with
+the first character of line 7 made non-hex (`--tamper 1:238:5`; `windiff.py`): the values differ from the character's load
+(line 37,610), the paths part at line 66,713, at `add x4, x4, w7, sxtw; br x4` (handler `E+0x3150814`, `E+0x3150820`): the
+offset `w7` is arithmetic over the rolling key (0xd084833e ...), the genuine character goes to `E+0x3c47820`, the refused
+one to `E+0x3ef1c40` (44.7 MB apart). So a conditional jump of this machine has no two visible candidates: the target is
+decoded with a key that carries the data (as in 1.9.4: "the machine hides its one conditional jump in the key"). In one
+trace the deciding jump cannot be told from an unconditional one; what finds it is a run that takes the other way, or the
+programme decoded whole (`vmtrace.py` knows 1.9.1's layout only).
+
+**Java (2.0.1):** `attachIfLoggedIn(Activity, boolean)` is called with Roblox's own logged-in flag (`ki.j.a.b`) from
+`ActivityNativeMain.E()` (`navigateToMainScreen`); it calls `attach(activity)` only for true. `attach`: `j()` must be false,
+the release check `c3.a(..)`, the sign-in gate `m2.a(..)`, `b(activity)`, then `n2.c(ctx)` -> `bridge.k()` = `nativeInstall`
+and the overlay (reason 1); else `n2.e(ctx)` -> reason 2. `nativeInstall` has no other Java caller, so it is not a
+precondition of the first `nativeAuthorize` (the vendor's first sign-in runs before any install too). In our licence-only
+build NoKey's sign-in finds no `account.txt` and never calls `attach`: hence no "attach:" line on 20 Dec.
+
+**The object at `E+0x26e4138`** is the machine's own state (`heaprd.py 4513 authorize`): two `$indirect table` strings, two
+0x64000-byte blocks, a JNIEnv (`0x79e0818e00`, the table our hook patches at `...e40`) at +0xb8, a Java pointer at +0x140,
+and at +0x158 a pointer near libart's table -- not Roblox's.
+
+**Where this stands.** Every check that branches passes; the refusal is decided before 523,850 by a computed jump whose
+key carries a value that no lease byte, no byte of the answer, the clock, K, the challenge, the stored strings or any of the
+poked words changes. What a replay cannot show is what the GENUINE application's engine has and ours has not, since the
+native reads nothing outside its image and its data. Two ways on:
+
+1. **On the phone, a bisect of our build** (the user signs in genuinely each time, as at 16:11 on 20 Dec): (a) re-signed
+   with `debug2`, the signer's context wrapper and the crash guard only; (b) a + the openat redirect (the staged original);
+   (c) b + the JNI-table patch (the device id from `android_id.txt`); (d) c + the capture; (e) all of it (build 16). The
+   first build whose genuine sign-in is refused names the part the engine notices. Without (c) the device id is the real
+   one (the vendor's server may bind the key to a device: ask before).
+2. **The machine's programme decoded** for 2.0.1 (`vmtrace.py`'s `decode`/`instr` need the layout of 2.0.1 and a run with
+   `--regs` and the full `--fetchlog`), then the deciding jump read, then a stub as in 1.9.4.
+
+Local helpers of the night, in `engine-analysis/`: `readsby.py READS.txt CTX.json` (the read map), `windiff.py A.live
+B.live [N]` (two windows of one run with one changed input), `jumps.py LIVE FETCHMAP LO HI` (the changes of piece and
+where the next address comes from), `buckets.py LIVE...` (what a window reads outside the stack, by 64 KiB), `pdis.py LO
+HI [ENGINE-DIR]` (plain AArch64 of the natives' segment, read sequentially from the dump on /sdcard: a `seek` to a large
+offset fails there), `heaprd.py PID NAME` (an object of the capture: words, class, class name), `dexm.py` (a method of a
+smali tree with the literals decoded: `dexann.py` with a regex on the method's header). In `/tmp/opencode/cap201`:
+`poke.sh NAME OFF=HEX...` (a replay with poked bytes; the first other fetch against `out/genuinev.fetch`). The emulator
+(`engine-analysis/emu/ctx.py`) has `--then CALL:ARG`/`--then pthread:N` (+ `--then-budget`, `--then-live`, `--then-hist`),
+`--writehash`, `--writelog LO:HI:FILE`, `EMU_DEBUG_FILE`, and the lines of `data.txt` say their fetch number.

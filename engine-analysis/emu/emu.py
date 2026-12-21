@@ -228,6 +228,13 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+def elog(msg):
+    """a line for the operator that --no-io cannot silence (it sends stderr to /dev/null): EMU_DEBUG_FILE, a file appended to"""
+    if os.environ.get("EMU_DEBUG_FILE"):
+        with open(os.environ["EMU_DEBUG_FILE"], "a") as f_:
+            f_.write(msg + "\n")
+
+
 class Stop(Exception):
     pass
 
@@ -271,6 +278,7 @@ class Emu:
         self.gotstubs = []                   # (offset of an import's slot, the stub put there): to put back over a captured data piece
         self.import_real = {}                # the address an import had on the phone -> (its name, its stub here)
         self.jnicalls = []
+        self.thread_routines = []             # (start routine, argument) of every pthread_create the engine makes
         self.lazyloaded = []
         self.faked = []
         self.lastblocks = []
@@ -945,6 +953,10 @@ class Emu:
     def jni(self, name, idx, a):
         env, x1, x2, x3, x4 = a[0], a[1], a[2], a[3], a[4]
         J = self.jobj
+        if os.environ.get("EMU_DEBUG_FILE") and name in ("FindClass", "GetMethodID", "GetStaticMethodID", "GetFieldID", "GetStaticFieldID"):
+            what = self.cstr(x1).decode("utf-8", "replace") if name == "FindClass" else "%s.%s%s" % (
+                (J.get(x1) or ("", "?"))[1], self.cstr(x2).decode("utf-8", "replace"), self.cstr(x3).decode("utf-8", "replace"))
+            elog("emu: jni %s %s" % (name, what))
         if name == "FindClass":
             return self.jnew(("class", self.cstr(x1).decode()))
         if name in ("GetMethodID", "GetStaticMethodID"):
@@ -1326,7 +1338,11 @@ def c_memset(e, a):
 
 def c_memcmp(e, a):
     x, y = e.rd(a[0], a[2]), e.rd(a[1], a[2])
-    return (x > y) - (x < y)
+    r_ = (x > y) - (x < y)
+    if os.environ.get("EMU_LOG_DLADDR"):                  # what is compared (the certificate of the APK's signing block, on the phone)
+        same = sum(1 for i in range(min(len(x), len(y))) if x[i] == y[i])
+        elog("emu: memcmp(0x%x, 0x%x, %d) -> %d (%d byte(s) equal of %d)" % (a[0], a[1], a[2], r_, same, a[2]))
+    return r_
 
 
 def c_strlen(e, a):
@@ -1334,8 +1350,16 @@ def c_strlen(e, a):
     return len(s) if s is not None else 0
 
 
+_STRCMP_SEEN = set()
+
+
 def c_strcmp(e, a):
     x, y = e.cstr(a[0]) or b"", e.cstr(a[1]) or b""
+    if os.environ.get("EMU_DEBUG_FILE") and len(_STRCMP_SEEN) < 60:     # what the engine compares (the names it looks for)
+        k_ = (x[:80], y[:80])
+        if k_ not in _STRCMP_SEEN:
+            _STRCMP_SEEN.add(k_)
+            elog("emu: strcmp(%r, %r) -> %d" % (x[:100], y[:100], (x > y) - (x < y)))
     return ((x > y) - (x < y)) & 0xFFFFFFFF
 
 
@@ -1552,7 +1576,7 @@ def module_of(e, addr):
 def c_dladdr(e, a):
     info = a[1]
     if os.environ.get("EMU_LOG_DLADDR"):                  # what the engine asks dladdr about (a module's range, its own base)
-        log("emu: dladdr(0x%x): %s load 0x%x" % ((a[0],) + module_of(e, a[0])))
+        elog("emu: dladdr(0x%x = E+0x%x): %s load 0x%x" % ((a[0], a[0] - BASE) + module_of(e, a[0])))
     if IMPORTS <= a[0] < IMPORTS + 0x10000:       # a function this emulator answers for the C library
         libc = getattr(e, "phone_libc", None)
         e.w64(info, e.cstr_ptr(libc[3] if libc else "/apex/com.android.runtime/lib64/bionic/libc.so"))
@@ -1621,7 +1645,15 @@ fn(lambda e, a: 0, "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_
    "pthread_attr_setdetachstate", "pthread_attr_setstacksize", "pthread_cond_broadcast", "pthread_cond_signal", "pthread_cond_wait",
    "pthread_cond_init", "pthread_cond_destroy", "pthread_detach", "pthread_setname_np", "pthread_condattr_init", "pthread_condattr_destroy",
    "pthread_key_delete", "pthread_sigmask", "sigaction", "sigprocmask", "sigemptyset", "sigaddset", "sigaltstack", "pthread_kill")
-fn(lambda e, a: (e.calls.append(("pthread_create", "0x%x" % a[2])), 0)[1], "pthread_create")
+def c_pthread_create(e, a):                            # the thread is not started here; its routine is noted (--then pthread:N runs it later)
+    e.calls.append(("pthread_create", "0x%x" % a[2]))
+    e.thread_routines.append((a[2], a[3]))
+    if os.environ.get("EMU_LOG_DLADDR"):
+        elog("emu: pthread_create(start 0x%x = E+0x%x, arg 0x%x)" % (a[2], a[2] - BASE, a[3]))
+    return 0
+
+
+fn(c_pthread_create, "pthread_create")
 fn(lambda e, a: 4242, "pthread_self", "pthread_gettid_np", "gettid", "getpid")
 fn(lambda e, a: 10526, "getuid", "geteuid")
 fn(c_dl_iterate, "dl_iterate_phdr")

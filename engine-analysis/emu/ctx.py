@@ -11,7 +11,7 @@ listed; the blocks that run are written to a trace file.
 A state can also come from the capture build (mini/capture.c): cap-<pid>-<n>-<name>.ctx.json with the
 registers at the entry of a licence native, the thread's whole stack, the engine's writable data, and the Java
 memory in many pieces (-heapNNN), which are mapped a window at a time when first touched. The engine's code
-image then is capture-out/engine-<pid> (as dump-b4; capture-out/engine in the captures before the per-process directories) and --profile 1.9.2 names the constants of that engine.
+image then is capture-out/engine (as dump-b4) and --profile 1.9.2 names the constants of that engine.
 
 Usage: ctx.py STEM [options]      STEM = the prefix of the saved files (lab-<pid>-<n>-install, cap-<pid>-<n>-<name>)
 """
@@ -23,6 +23,7 @@ import os
 import struct
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu
@@ -100,8 +101,14 @@ def main():
     ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
     ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
     ap.add_argument("--regs", default=None, help="write the registers (x0..x30, sp) as they are at every fetch of the program stream to this file")
+    ap.add_argument("--writelog", action="append", default=[], help="LO:HI:FILE (engine-relative): every write into E+LO..E+HI is written to FILE with the fetch number, the pc, the address, the size and the value (who writes a place of the engine's data, when)")
+    ap.add_argument("--writehash", default=None, help="FROM:EVERY:FILE (needs --fetchlog): from the FROM-th fetch on, every memory write the engine makes (its address, its size, its value) is folded into a crc that is written to FILE at every EVERY-th fetch: two runs whose lines part wrote differently there, where a comparison's outcome lives in memory only (the registers at the blocks' starts can be the same)")
     ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
+    ap.add_argument("--then", action="append", default=[], help="with --call: CALL:ARG, run after the native has returned, in the state it left (x0 = ARG, hex; CALL is engine-relative, or pthread:N for the start routine of the engine's N-th pthread_create): a thread the emulator never starts on its own")
+    ap.add_argument("--then-budget", type=int, default=200000000, help="instructions each --then call may run at most (a thread's endless loop stops there)")
+    ap.add_argument("--then-live", default=0, help="with --then: N instructions of each --then call are recorded like --live (STEM-then<K>.live): the first N, or SKIP:N for those after the first SKIP")
+    ap.add_argument("--then-hist", action="store_true", help="with --then: per 16 KiB of code, the blocks each --then call runs (STEM-then<K>.hist): what a thread does")
     ap.add_argument("--arg", action="append", default=[], help="with --call: REG=VALUE (hex): x1=1234")
     ap.add_argument("--java", action="append", default=[], help="with --call: REG=bytes:FILE or REG=string:FILE or REG=class - a Java object of this emulator in that register")
     ap.add_argument("--entry", action="store_true", help="start at the native's first instruction with the state of STEM.entry.json (x0 = this emulator's JNIEnv)")
@@ -305,7 +312,7 @@ def main():
                 log("ctx:   [sp%+#6x] %016x" % (i, v))
     md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
     state = {"n": 0, "reads": [], "blocks": [], "out": open(o.trace, "w") if o.trace else None, "last": 0}
-    if o.no_io:
+    if o.no_io and not os.environ.get("EMU_KEEP_STDERR"):     # EMU_KEEP_STDERR: the log lines still reach the terminal
         sys.stderr = open(os.devnull, "w")
 
     def text(a, n=4):
@@ -332,12 +339,26 @@ def main():
             pass
         e.uc.hook_add(emu.UC_HOOK_CODE, on_stub, begin=a_, end=a_)
 
+    then_hist = None                                       # --then-hist: {16 KiB of code: blocks}, while a --then call runs
+    wh = None                                              # --writehash: FROM, EVERY, the file, the running crc
+    if o.writehash:
+        if not o.fetchlog:
+            sys.exit("--writehash needs --fetchlog (it counts the fetches)")
+        a_, b_, f_ = o.writehash.split(":")
+        wh = {"from": int(a_), "every": int(b_), "out": open(f_, "w"), "crc": 0, "next": int(a_)}
+        wh["out"].write("# fetch  crc of every write since the line before\n")
+
+    def on_write_hash(uc, access, address, size, value, ud):
+        n_ = fieldlog[0].n if fieldlog[0] is not None else 0
+        if n_ < wh["from"]:
+            return
+        wh["crc"] = zlib.crc32(struct.pack("<QQQ", address, size, value & 0xFFFFFFFFFFFFFFFF), wh["crc"])
     tailblocks, tailreads = (__import__("collections").deque(maxlen=o.tail), __import__("collections").deque(maxlen=600)) if o.tail else (None, None)
     fieldlog = [None]                     # the field log, told of every block
     bhash = open(o.blockhash, "wb") if o.blockhash else None     # --blockhash: one record per block
     bh_buf = []
     if bhash is not None:
-        import ctypes, zlib                                  # the context's bytes x0 .. the flags (x0 at +104, the flags end at +576)
+        import ctypes                                          # the context's bytes x0 .. the flags (x0 at +104, the flags end at +576)
         bh_ctx = e.uc.context_save()
         bh_addr = ctypes.cast(bh_ctx.context, ctypes.c_void_p).value
         bh_regs = (ctypes.c_char * (576 - 104)).from_address(bh_addr + 104)
@@ -346,6 +367,14 @@ def main():
 
     def on_block(uc, address, size, ud):
         state["n"] += 1
+        if wh is not None:                                  # --writehash: a line every EVERY fetches
+            n_ = fieldlog[0].n if fieldlog[0] is not None else 0
+            if n_ >= wh["next"]:
+                wh["out"].write("%d %08x\n" % (n_, wh["crc"] & 0xffffffff))
+                wh["next"] = n_ + wh["every"]
+                wh["crc"] = 0                                  # every line is the crc of the writes of its window only
+        if then_hist is not None:                           # --then-hist: where the code of a --then call runs
+            then_hist[address - base >> 14] = then_hist.get(address - base >> 14, 0) + 1
         if bhash is not None:                               # --blockhash: what two runs are compared by
             uc.context_update(bh_ctx)                      # the registers of this block's start, as Unicorn keeps them
             v_ = bytes(bh_vfp)                                                             # x0 .. the flags, then v0 .. v31 (low words, high words)
@@ -376,7 +405,7 @@ def main():
     # The block hook costs a Python call per block. It is put there when something needs it: the trace, the tail, --stop-after,
     # or a field log whose key is followed (the fetch log walks the blocks after a fetch). A light field log does not: the
     # emulator's own block hook then counts the blocks, unless --no-block-count.
-    if o.trace or o.tail or o.stop_after or o.blockhash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
+    if o.trace or o.tail or o.stop_after or o.blockhash or o.writehash or os.environ.get("CTX_BLOCK_HOOK") or not (o.fetchlog and o.fetch_light):
         e.uc.hook_add(UC_HOOK_BLOCK, on_block)
     fetchlog = None
     if o.fetchlog:
@@ -428,11 +457,11 @@ def main():
         if base <= p < base + emu.ENGINE_SIZE and not (base + P["code"][0] <= p < base + P["code"][1]):
             return
         val = int.from_bytes(e.rd(address, size), "little")
-        data.write("E+0x%07x  %-50s  [E+0x%x] %d = 0x%x\n" % (p - base, text(p), address - base, size, val))
+        data.write("E+0x%07x  %-50s  [E+0x%x] %d = 0x%x   fetch %d\n" % (p - base, text(p), address - base, size, val, state.get("nf", 0)))
 
     def on_data_write(uc, access, address, size, value, ud):
         p = uc.reg_read(A.UC_ARM64_REG_PC)
-        data.write("E+0x%07x  %-50s  [E+0x%x] %d <= 0x%x (write)\n" % (p - base, text(p), address - base, size, value & 0xffffffffffffffff))
+        data.write("E+0x%07x  %-50s  [E+0x%x] %d <= 0x%x (write)   fetch %d\n" % (p - base, text(p), address - base, size, value & 0xffffffffffffffff, state.get("nf", 0)))
 
     if not o.no_io:                       # with --no-io these hooks have nothing to write, and every one of their calls costs a callback
         for lo_, hi_ in P["data"]:
@@ -466,9 +495,10 @@ def main():
         if o.no_io:
             return
         others.write(line_ + "\n")
-        if regs is not None and base + P["vmcode"][0] <= address < base + P["vmcode"][1]:      # a fetch of the program stream
+        if (regs is not None or not o.no_io) and base + P["vmcode"][0] <= address < base + P["vmcode"][1]:      # a fetch of the program stream (counted whenever a file is written: the data lines say their fetch)
             state["nf"] = state.get("nf", 0) + 1
-            regs.write("%d E+0x%x %s\n" % (state["nf"] - 1, p - base, " ".join("%x" % uc.reg_read(r) for r in emu.REGS + [emu.SP])))
+            if regs is not None:
+                regs.write("%d E+0x%x %s\n" % (state["nf"] - 1, p - base, " ".join("%x" % uc.reg_read(r) for r in emu.REGS + [emu.SP])))
 
     if not o.no_io or tailreads is not None:     # every other read: without a file and without a tail to keep, its callback does nothing
         e.uc.hook_add(UC_HOOK_MEM_READ, on_other_read, begin=0, end=0xffffffffffffffff)
@@ -526,6 +556,19 @@ def main():
         return False
 
     e.uc.hook_add(UC_HOOK_MEM_UNMAPPED, on_unmapped, begin=0, end=0xffffffffffffffff)
+    wlogs = []
+    for spec in o.writelog or []:
+        a_, b_, f_ = spec.split(":")
+        wlogs.append((base + int(a_, 16), base + int(b_, 16), open(f_, "w")))
+
+    def on_writelog(uc, access, address, size, value, ud):
+        for lo_, hi_, f_ in wlogs:
+            if lo_ <= address < hi_:
+                f_.write("fetch %d  pc E+0x%x  [E+0x%x] %d <= 0x%x\n" % (fieldlog[0].n if fieldlog[0] is not None else -1, uc.reg_read(A.UC_ARM64_REG_PC) - base, address - base, size, value & 0xFFFFFFFFFFFFFFFF))
+    for lo_, hi_, f_ in wlogs:
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, on_writelog, begin=lo_, end=hi_ - 1)
+    if wh is not None:
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, on_write_hash, begin=0, end=0xffffffffffffffff)
     e.stopped = None
     t0 = time.time()
     e.entry_oops = {}                               # the objects the native was given, as its stack shows them at the entry
@@ -552,6 +595,77 @@ def main():
             e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),
                           count=max(1, o.max_instructions - e.icount))
             print("ctx: window: " + window.describe(), flush=True)
+        for k_, th_ in enumerate(o.then):                 # what runs after the native: the threads it started, with the state it left
+            c_, _, g_ = th_.partition(":")
+            if c_ == "pthread":                            # the start routine of the engine's N-th pthread_create, and its argument
+                n_ = int(g_)
+                if n_ >= len(e.thread_routines):
+                    print("ctx: --then %s: the engine made %d pthread_create call(s) only" % (c_, len(e.thread_routines)), flush=True)
+                    continue
+                pc2, arg_ = e.thread_routines[n_]
+                desc = "the thread routine of pthread_create %d" % n_
+            else:
+                pc2, arg_ = base + int(c_, 16), e.env if g_ == "env" else (int(g_, 16) if g_ else 0)     # x0 = env: this emulator's JNIEnv, as a native gets it
+                desc = "E+0x%s" % c_
+            first_ = e.stopped
+            print("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_), flush=True)
+            log("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_))
+            e.uc.reg_write(emu.SP, sp)
+            e.setreg(30, result_entry_lr)
+            e.setreg(0, arg_)
+            e.setreg(1, 0)
+            e.setreg(2, 0)
+            e.stopped = None
+            e.calls = []
+            e.uc.reg_write(A.UC_ARM64_REG_PC, pc2)
+            then_live = None
+            then_live_skip = 0
+            if isinstance(o.then_live, str):                # SKIP:N: the N instructions after the first SKIP
+                then_live_skip, o.then_live = (int(x) for x in o.then_live.split(":"))
+            if o.then_live > 0:                             # the first instructions of the call, recorded like --live
+                import taint as taintmod
+                import lively
+                taintmod.arm64(A)
+                lively.bind(A)
+                lmd2 = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+                lmd2.detail = True
+                tl = lively.Live(lmd2, base, open("%s-then%d.live" % (o.stem, k_), "w"), base + P["vmcode"][0], base + P["vmcode"][1])
+                then_live = {"n": 0, "hooks": [], "live": tl}
+
+                def then_code(uc, address, size, ud, _tl=tl, _st=then_live):
+                    _st["n"] += 1
+                    if _st["n"] <= then_live_skip:         # --then-live SKIP:N: the recording starts after SKIP instructions
+                        return
+                    if _st["n"] > then_live_skip + o.then_live:
+                        for h_ in _st["hooks"]:
+                            e.uc.hook_del(h_)
+                        _st["hooks"] = []
+                        _tl.finish(uc)
+                        return
+                    _tl.on_code(uc, address, size, ud)
+                then_live["hooks"] = [e.uc.hook_add(emu.UC_HOOK_CODE, then_code, begin=base, end=base + emu.ENGINE_SIZE - 1),
+                                      e.uc.hook_add(UC_HOOK_MEM_READ, tl.on_read, begin=0, end=0xffffffffffffffff),
+                                      e.uc.hook_add(UC_HOOK_MEM_WRITE, tl.on_write, begin=0, end=0xffffffffffffffff)]
+            then_hist = {} if o.then_hist else None
+            try:
+                e.uc.emu_start(pc2, 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)), count=o.then_budget)
+            except UcError as ex2:
+                e.stopped = e.stopped or ("error %s at E+0x%x" % (ex2, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
+            if e.stopped is None:
+                e.stopped = "stopped after the budget of %d instruction(s) (an endless loop, or a wait this emulator does not answer)" % o.then_budget
+            if then_live is not None and then_live["hooks"]:
+                for h_ in then_live["hooks"]:
+                    e.uc.hook_del(h_)
+                then_live["live"].finish(e.uc)
+            if then_hist:
+                with open("%s-then%d.hist" % (o.stem, k_), "w") as hf:
+                    hf.write("\n".join("E+0x%06x %d" % kv for kv in sorted(then_hist.items())))
+                print("ctx: --then: %d block(s) in %d different 16 KiB of code" % (sum(then_hist.values()), len(then_hist)), flush=True)
+            then_hist = None
+            print("ctx: --then: %s: %s" % (desc, e.stopped), flush=True)
+            log("ctx: --then: %s: %s" % (desc, e.stopped))
+        if o.then:
+            e.stopped = first_
     except UcError as ex:
         e.stopped = e.stopped or ("error %s at E+0x%x" % (ex, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if e.stopped is None:
@@ -686,6 +800,11 @@ def main():
     if bhash is not None:
         bhash.write(b"".join(bh_buf))
         bhash.close()
+    if wh is not None:
+        wh["out"].write("%d %08x\n" % (fieldlog[0].n if fieldlog[0] is not None else 0, wh["crc"] & 0xffffffff))
+        wh["out"].close()
+    for lo_, hi_, f_ in wlogs:
+        f_.close()
     log("ctx: %d read(s) above sp; pc E+0x%x; the words above sp now (first 0x200): %s" % (
         len(state["reads"]), e.uc.reg_read(A.UC_ARM64_REG_PC) - base, " ".join("%016x" % e.u64(sp + i) for i in range(0, 0x200, 8))))
 
