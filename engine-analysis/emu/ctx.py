@@ -681,7 +681,9 @@ def main():
     except UcError as ex:
         e.stopped = e.stopped or ("error %s at E+0x%x" % (ex, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if e.stopped is None:
-        if e.icount >= o.max_instructions:
+        if (o.entry or o.call) and e.uc.reg_read(A.UC_ARM64_REG_PC) == result_entry_lr:
+            e.stopped = "returned to the caller: x0 = 0x%x" % e.reg(0)          # emu_start stops at its until address before the hook there fires: lr is 0 in a capture asked for from Java
+        elif e.icount >= o.max_instructions:
             e.stopped = "instruction limit"
         elif time.time() - t0 >= 4 * 3600 - 30:
             e.stopped = "timed out after 4 h at 0x%x" % e.uc.reg_read(A.UC_ARM64_REG_PC)

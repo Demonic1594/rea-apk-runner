@@ -93,8 +93,13 @@ jobs:
             safe="$(echo "$line" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-70)"
             log="$(printf 'out/%02d-%s.log' "$i" "$safe")"
             echo "### $i: $line"
-            if bash -c "$line" > "$log" 2>&1; then
+            # every command on its own clock: one that runs away (21 Dec 2026: a replay that took 21 s on the phone ran 21 min
+            # here and the job was terminated with it) must not cost the others their results
+            if timeout --kill-after=60 900 bash -c "$line" > "$log" 2>&1; then
               echo "    ok: $(tail -n 2 "$log" | tr '\n' ' ' | cut -c1-400)"
+            elif [ $? = 124 ] || [ $? = 137 ]; then
+              echo "    TIMED OUT after 900 s: $(tail -n 3 "$log" | tr '\n' ' ' | cut -c1-400)"
+              echo "TIMED OUT after 900 s" >> "$log"
             else
               echo "    FAILED (exit $?): $(tail -n 6 "$log" | tr '\n' ' ' | cut -c1-800)"
               fail=1
