@@ -74,6 +74,9 @@ jobs:
           du -sh work/cap192/*
           # sed, not head: under pipefail a `ls | head` of a directory with thousands of files ends with SIGPIPE (exit 141)
           ls work/cap192/*/ | sed -n '1,12p'
+          mkdir -p work/libdir
+          unzip -q -o work/dl/base_201.apk 'lib/arm64-v8a/*' -d work/libdir
+          ls work/libdir/lib/arm64-v8a | sed -n '1,12p'
 
       - name: The commands
         env:
