@@ -219,6 +219,8 @@ def main():
     e.lazy.sort()
     for off, stub_ in getattr(e, "gotstubs", []):        # a capture holds the engine's slots as they were on the phone: the imports are answered here again
         e.w64(base + off, stub_)
+    if getattr(o, "real_got", False):                      # ... or (--real-got) the functions are answered where they live on the phone
+        log("ctx: %d imported function(s) answered at their address on the phone (--real-got), now that the pieces lie over the image" % e.resolve_imports_again())
     if os.path.exists(o.stem + "-heapmaps.txt"):          # the mappings the capture looked at: what it did not write was not in memory
         for l in open(o.stem + "-heapmaps.txt"):
             m = re.match(r"([0-9a-f]+)-([0-9a-f]+)\s+\S+\s*(.*)", l)

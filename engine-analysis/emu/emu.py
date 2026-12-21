@@ -446,7 +446,7 @@ class Emu:
                 name = self.cstr(BASE + strtab + self.u32(BASE + symtab + (r_info >> 32) * 24)).decode()
                 self.imports[IMPORTS + i * 8] = name
                 self.import_real.setdefault(self.u64(BASE + r_off), (name, IMPORTS + i * 8))
-                self.got_slots.append((r_off, name, IMPORTS + i * 8))
+                self.got_slots.append((r_off, name, IMPORTS + i * 8, r_info & 0xffffffff))
                 if not getattr(self.o, "real_got", False):      # --real-got: the slots keep the addresses the phone's libraries had; a call
                     self.gotstubs.append((r_off, IMPORTS + i * 8))   # through one fetches where the import lives on the phone, and on_unmapped
                     self.w64(BASE + r_off, IMPORTS + i * 8)          # sends it on to the stub (as for an address the engine kept in a cell)
@@ -550,7 +550,7 @@ class Emu:
             # --real-got: a slot that was resolved after the engine's image was taken (the data pieces are a moment newer than
             # the image: 21 Dec 2026, the slot of memset was filled between the two, and the call landed in a lazily mapped page,
             # in a one-instruction loop). The slot that holds this address names the import.
-            for r_off_, name_, stub_ in self.got_slots:
+            for r_off_, name_, stub_, _t_ in self.got_slots:
                 if self.u64(BASE + r_off_) == address:
                     self.import_real[address] = (name_, stub_)
                     log("emu: the slot E+0x%x was resolved after the image: %s lives at 0x%x on the phone" % (r_off_, name_, address))
@@ -559,14 +559,7 @@ class Emu:
             # a jump straight to where an import of the engine lives on the phone (a cell the engine filled itself):
             # three instructions there that go on to this emulator's stub for it
             name, stub = self.import_real[address]
-            try:
-                uc.mem_map(address & ~(PAGE - 1), PAGE, UC_PROT_ALL)
-            except UcError:
-                pass
-            self.wr(address, struct.pack("<IIQ", 0x58000050, 0xD61F0200, stub))
-            if not hasattr(self, "trampolines"):
-                self.trampolines = []              # (address, the 16 bytes): put back after a lazily mapped window covers them
-            self.trampolines.append((address, struct.pack("<IIQ", 0x58000050, 0xD61F0200, stub)))
+            self.install_trampoline(address, stub)
             self.calls.append((name + " (straight)", (address,)))
             return True
         off = address - BASE
@@ -600,6 +593,39 @@ class Emu:
         self.stopped = "unmapped %s at 0x%x (size %d, value 0x%x) from engine+0x%x" % (
             ACCESS.get(access, str(access)), address, size, value & 0xFFFFFFFFFFFFFFFF, pc)
         return False
+
+    def install_trampoline(self, address, stub):
+        """three instructions at the address an import has on the phone (ldr x16, +8 ; br x16 ; the stub's address): a call
+        through the slot goes on to this emulator's stub for the function. The page is mapped when nothing is there yet; the
+        trampoline is remembered, and put back when a lazily mapped window covers its page"""
+        plain = address & 0x0000FFFFFFFFFFFF
+        try:
+            self.uc.mem_map(plain & ~(PAGE - 1), PAGE, UC_PROT_ALL)
+        except UcError:
+            pass
+        if not hasattr(self, "trampolines"):
+            self.trampolines = []              # (address, the 16 bytes)
+        t = struct.pack("<IIQ", 0x58000050, 0xD61F0200, stub)
+        self.wr(plain, t)
+        if not any(a == plain for a, _ in self.trampolines):
+            self.trampolines.append((plain, t))
+        else:
+            self.trampolines = [(a, t if a == plain else b) for a, b in self.trampolines]
+
+    def resolve_imports_again(self):
+        """after the capture's pieces lie over the engine's image (the slots are then as they were at the call), --real-got:
+        every import's address on the phone gets its trampoline now. (21 Dec 2026: the slot of memset was filled between the
+        engine's image and the pieces, and a zero page the emulator had mapped for a read took the call: the zero word was
+        executed, an exception the hook took for a system call, over and over.) Returns how many"""
+        n = 0
+        for r_off, name, stub, rtype in self.got_slots:
+            real = self.u64(BASE + r_off)
+            if not real or BASE <= (real & 0x0000FFFFFFFFFFFF) < BASE + ENGINE_SIZE:
+                continue                       # nothing yet, or a place inside the engine (its own PLT): not a library's
+            self.import_real.setdefault(real, (name, stub))
+            self.install_trampoline(real, stub)
+            n += 1
+        return n
 
     def lazy_load(self, address, access):
         """a touch of memory that was saved in pieces (the Java heap): the window of 1 MiB around it is filled from its piece.
@@ -783,6 +809,36 @@ class Emu:
             self.stopped = "interrupt %d at engine+0x%x" % (intno, pc - BASE)
             uc.emu_stop()
             return
+        # svc #imm is the word 0xD4000001 | imm << 5. With the hook the counter is past the svc (the next instruction's address);
+        # an exception for an instruction the processor does not have (a zero word where code should be: 21 Dec 2026, a call
+        # into a page the emulator had filled with zeros) comes with the counter ON that word -- and with the same hook
+        # number, so without this test it looked like a system call whose number was whatever x8 held, for ever
+        try:
+            w_before = self.u32(pc - 4) & 0xFFE0001F
+        except Exception:
+            w_before = None
+        try:
+            w_at = self.u32(pc) & 0xFFE0001F
+        except Exception:
+            w_at = None
+        if w_at == 0xD4000001:
+            after = pc + 4                                  # the counter is on the svc: it must move on
+        elif w_before == 0xD4000001:
+            after = pc
+        else:
+            try:
+                w0 = self.u32(pc)
+            except Exception:
+                w0 = 0xFFFFFFFF
+            self.stopped = ("an exception that is not a system call at 0x%x (the word there is 0x%08x): an undefined instruction, "
+                            "zeros where code should be" % (pc, w0))
+            log("emu: %s" % self.stopped)
+            try:
+                self.explain(pc - BASE, 0, pc)
+            except Exception:
+                pass
+            uc.emu_stop()
+            return
         nr = self.reg(8)
         args = [self.reg(i) for i in range(6)]
         self.calls.append(("svc %d %s" % (nr, SYSCALL_NAMES.get(nr, "")), args[:4]))
@@ -796,7 +852,7 @@ class Emu:
             return
         # the program counter is already past the svc when this is called (the exception is raised with the next
         # instruction's address): it must not be moved on again, or the instruction after every system call is skipped
-        uc.reg_write(PC, pc)
+        uc.reg_write(PC, after)
         self.setreg(0, rv)
 
     # ------------------------------------------------------------ the engine asks Java
