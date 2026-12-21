@@ -91,6 +91,7 @@ def main():
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
     ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
+    ap.add_argument("--patch-at", action="append", default=[], help="N:OFF:HEXBYTES (hex): bytes put at E+OFF when the run makes its N-th call (through the table of imports or a system call) -- when is a change of the code first seen?")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
     ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
@@ -173,6 +174,7 @@ def main():
     t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.real_got = o.real_got
+    t.patch_at = sorted([(int(a, 0), int(b, 0), bytes.fromhex(h)) for a, b, h in (x.split(":") for x in o.patch_at)], key=lambda q: q[0])
     t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None

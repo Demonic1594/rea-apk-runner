@@ -796,6 +796,10 @@ class Emu:
         self.last_calls.append(where)
         if len(self.last_calls) > 40:
             del self.last_calls[0]
+        while getattr(self, "patch_at", None) and self.patch_at[0][0] <= len(self.calls):   # --patch-at N:OFF:HEX: bytes put into the engine when the N-th call is made
+            n_, off_, hex_ = self.patch_at.pop(0)
+            self.wr(BASE + off_, bytes.fromhex(hex_))
+            log("emu: patched E+0x%x with %s at call %d (%s)" % (off_, hex_.hex(), len(self.calls), self.calls[-1][0]))
         if self.max_calls and len(self.calls) >= self.max_calls:
             self.stopped = "stopped after %d call(s) (--max-calls); the last: %s" % (len(self.calls), self.calls[-1][0])
             self.uc.emu_stop()
