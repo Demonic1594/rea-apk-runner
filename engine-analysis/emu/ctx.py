@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--real-got", action="store_true", help="leave the engine's table of imported functions as the phone had it (by default every slot is made to point at this emulator's stub: 21 Dec 2026, the authorisation the engine had ACCEPTED still answered false in a replay, as every replay before it had -- the rewritten table is the one change of the engine's memory every replay shares)")
     ap.add_argument("--brief", action="store_true", help="one line at the end: the outcome of the run as key=value pairs")
     ap.add_argument("--no-io", action="store_true", help="no trace, data, imports or reads files")
     ap.add_argument("--no-block-count", action="store_true", help="do not count the blocks and the instructions run (RESULT says blocks=none; a run that reaches the instruction limit is reported as stopped, and says so): the count is a Python call on every block, and nothing reads it in a replay of engine-analysis/pipeline.py. Kept anyway when the instruction limit is 2e9 or more: the engine's wall clock advances with the count")
@@ -165,6 +166,7 @@ def main():
     t.boot_epoch = boot_epoch                               # None when nothing says it: the wall clock is answered for every clock
     t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
+    t.real_got = o.real_got
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
     e = emu.Emu(t)

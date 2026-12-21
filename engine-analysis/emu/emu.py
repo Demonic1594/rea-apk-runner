@@ -443,8 +443,9 @@ class Emu:
                 name = self.cstr(BASE + strtab + self.u32(BASE + symtab + (r_info >> 32) * 24)).decode()
                 self.imports[IMPORTS + i * 8] = name
                 self.import_real.setdefault(self.u64(BASE + r_off), (name, IMPORTS + i * 8))
-                self.gotstubs.append((r_off, IMPORTS + i * 8))
-                self.w64(BASE + r_off, IMPORTS + i * 8)
+                if not getattr(self.o, "real_got", False):      # --real-got: the slots keep the addresses the phone's libraries had; a call
+                    self.gotstubs.append((r_off, IMPORTS + i * 8))   # through one fetches where the import lives on the phone, and on_unmapped
+                    self.w64(BASE + r_off, IMPORTS + i * 8)          # sends it on to the stub (as for an address the engine kept in a cell)
                 i += 1
         uc.hook_add(UC_HOOK_CODE, self.on_import, begin=IMPORTS, end=IMPORTS + 0xFFFF)
         # JNIEnv: a pointer to a table of stub addresses

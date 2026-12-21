@@ -21,7 +21,6 @@ Where the rest comes from (nothing secret is printed or put on a command line of
   android id    EMU_ANDROID_ID_FILE, else cap192/android-id.txt beside the pid's directory, else ../android-id.txt;
                 the file holds the device's own id (never the parked android_id.txt of a spoofing session)
   the emulator  ctx.py and emu.py beside this file
-  the libraries EMU_LIBDIR, else work/libdir/lib/arm64-v8a when it exists (the APK's lib/arm64-v8a, unpacked)
 The working directory stays where it is (paths of STEM and out/ are relative to it).
 """
 import json
@@ -82,9 +81,6 @@ def main():
            "--max-instructions", "40000000", "--no-block-count", "--uid", uid, "--android-id", aid, "--apk", apk]
     if epoch is not None:
         cmd += ["--boot-epoch", repr(epoch)]
-    libdir = os.environ.get("EMU_LIBDIR") or ("work/libdir/lib/arm64-v8a" if os.path.isdir("work/libdir/lib/arm64-v8a") else None)
-    if libdir:                                   # the application's native libraries on disk (unpacked from the APK on the runner)
-        cmd += ["--libdir", libdir]
     cmd += rest
     shown = " ".join(("<android id>" if x == aid else x) for x in cmd[2:])
     with open(os.path.join(out, tag + ".out"), "w") as f:
