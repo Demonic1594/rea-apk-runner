@@ -1188,3 +1188,78 @@ PID [NATIVE ..]` does all of it (layout, uid, a fetch log per native). No captur
 The refused `authorize` of pid 21383 for a comparison, with a fetch log: `out/base-21383-{authorize,beginauthorization}.fetch`
 (633,814 and 5,977,297 fetches; the first returns x0 = 0).
 After the run: take `capture-java` away (no stalls in normal use).
+
+## 19. 21 Dec 2026, 18:40-00:00 UTC: the capture of an ACCEPTED sign-in (build 19); the replays move to GitHub; the emulator made faithful; what the engine really checks
+
+**The capture (pid 6814, 18:44-18:46 UTC, the user's run with build 19).** `capture: beginauthorization -> 1 (1734 ms)`,
+`authorize -> 1 (19553 ms)`, `nativeAuthorize -> true`, `attach OK`; then `begin` 1-6 and `queue` 1-6 (the first `queue` was
+made "expired" by its own 21 s reading: the five after it ran). The heap once per native: 598, 932, 827, 1051 MiB; the engine's
+image (13 mappings) at the challenge. `capture-java` was removed at 18:49: build 19 is build 17 for the user since.
+**Sealed bundles on the public `targets`** (`/tmp/opencode/cap201/mkbundle.py OUT PID ANDROID-ID-FILE NAME:CALL ...`: cap192/<pid>/
+laid out as layout.py does, links dereferenced, gzip 2: the heap gives 4 to 1; the first bundle of a process carries the engine as
+engine/ and as dumps/dump-b4; the device's own android id beside, never printed; sealed with `tools/assetcrypt.py`, uploaded with
+`gh release upload targets ... --clobber` to the PUBLIC targets only -- no clear copy anywhere; the clear tarballs deleted):
+`kawaii-cap-6814-authorize.tar.gz` (433 MB; authorize:1 + engine), `kawaii-cap-6814-rest.tar.gz` (593 MB; beginauthorization 1-3,
+begin 1,3-6, queue 1-6, NOENGINE), `kawaii-cap-21383-authorize.tar.gz` (410 MB; the refused capture, its engine = capture-out/engine),
+`kawaii-cap-ctx.tar.gz` (the .ctx.json files, which the first three bundles lacked: mkbundle's glob wanted a hyphen).
+**emu201.yml** (replaces the one-job form; the first form ran the commands one after another and one runaway took the job): inputs
+`assets` (sealed names, comma separated) and `commands` (one shell command per line; `#` lines skipped): job `split` makes the
+matrix (by python: `jq -R -s` once gave a string of it, and a key of its own with fromJson made no job at all), then one job per
+command, 8 at a time, each: checkout, python 3.12 with unicorn 2.1.4 + capstone 5.0.9, `tools/assets.sh` (no pipefail around it:
+`gh api | awk exit` ends with SIGPIPE) fetching the bundles and base_201.apk into work/, unpack, the command in work/ with
+`timeout --kill-after=60 1500`, artifact `emu201-NN` = work/out zipped (the emulator's own lists beside: calls, jni, reads,
+imports, data, tail, live, wl). No `ls | head` under pipefail (SIGPIPE). ~2 min of overhead per job.
+`engine-analysis/emu/replay.py TAG STEM CALL [ctx.py args]`: replay.sh for the runner and the box (the clock from the ctx.json,
+`--cert kawaii`, `--keep-args --real-lr --real-env --java-calls --call`, the APK found from the working directory (the jobs run in
+work/: with "work/dl/base_201.apk" every open of the APK had failed -- the challenge returned null), the uid: `capobj.py STEM uid
+com.roblox.client` = the int in 10000..19999 beside references to the package's name String (pid 6814: 10683; 21383: 10669, not the
+10665 replay.sh had; `findclass` finds no String named after a class), the android id from <pid>/android-id.txt (never printed);
+EMU_FRAME=1 gives a call from Java a frame (lr in libart.so, a frame record: made no difference), EMU_UID.
+**The emulator's faults, found one by one (each cost a run):** the two signing certificates were only on the phone (now in
+engine-analysis/); a return to lr = 0 (a capture asked for from Java) was reported without x0 (emu_start stops at its until address
+before the hook fires); `--bare` (no hook on the code: Unicorn's speed; the accepted path is long: with a fetch log it did not end in
+25 min), `--max-calls` (the list of calls grew until the runner's memory gave out), `--tail` under --bare, `--io-data` (the lists that
+cost nothing), `--set REG=VALUE`, `--poke-abs ADDR=HEX`, `arrayaddr.py STEM REG OFF [--value|--flip]` (a byte of a Java array a
+register refers to: byte[] data from +12), `flipdata.py` (a bit of a data piece: a --poke argument), `flipcode.py` (a bit of the
+image: OFF:HEXBYTES for --patch), `--patch-at N:OFF:HEX` (bytes put in at the N-th call). The engine's table of imports: the emulator
+rewrote every slot to its stubs; `--real-got` leaves the slots as the phone had them and puts a trampoline (ldr x16,+8; br x16; the
+stub) where each import lives on the phone -- after the pieces lie over the image (a slot can be resolved between the two), put back
+when a lazily mapped window covers the page, a late slot matched at the call. `dup`/`dup3` emulated and an unknown system call answers
+-ENOSYS, once per call site. An exception for an undefined instruction is no longer taken for a system call: a zero word executed
+(a call into a page the emulator had filled with zeros) came to the interrupt hook with the same number as svc, and x8's value
+looked like the system call's number, for ever (the four natives each turned on their own: dup, 65, 6814, a pointer).
+**THE one that mattered: getpid and gettid answered 4242 in every replay until 23:30.** With the capture's pid the authorisation the
+engine had ACCEPTED replays to **x0 = 1** (run 12: `h5-pidreal`; `--self-pid 4242`: 0). So every map of "the refusal's path" in
+sections 14-15 was a map of a refusal for the wrong pid: the 8 bytes of the answer read, the verdict no input turns. The import table
+rewritten (the emulator's default) changes nothing either (`r5-stubgot`: 1): the engine does not look at it.
+**What `nativeAuthorize` does with the genuine lease and answer (pid 6814, faithful):** 42 calls: `malloc`/`memset` 0x12f (303: the
+lease), `pthread_mutex_lock`, `memchr(., '\\n', .)` x14 (the 7 lines: 20, 64, 64, 10, 10, 64, 64 characters: "KAWAII-AUTH-LEASE-V?",
+two 64-hex lines, two decimal times, two 64-hex lines), `GetArrayLength` x2, `GetByteArrayRegion` x2, `clock_gettime` x2,
+`malloc(0x40)`/`memcpy(0x40)` x3 (lines 7, 2, 3 as 64 characters), `getpid`, `free` x6, `memcpy` x2, `memset(0x280)`,
+`ExceptionCheck`, `pthread_mutex_unlock`; the path is long (24 M+ fetches: with a fetch log it did not end in 25 min: a public-key
+verification's size). Read in the engine's own data (`--io-data`, `datasum.py`): the 530-byte sub-programme at E+0x254cf68..0x254d17f
+(byte by byte), the GOT slots, the state words (all 0), the stored string E+0x26e70c8.. (192 bytes = lines 2+3+6 of the lease as they
+are), a flag E+0x26e71a0 = 1, a 160-byte block E+0x26e7c98..0x26e7d37 (random per process: 0 of 20 words equal in four other
+captures), the capability block E+0x26e7d40..df (64 bytes, 0), 16 bytes at E+0x26e7e00. (Lists: `/tmp/opencode/emu15/0/out`.)
+**The experiments (runs 13, 16, 17, 18, 19; all bare, --real-got, the capture's pid, the genuine answer):**
+- the clock: `--time-shift -30`: 0; `+119`: 0; `+130`: 0 (each 20 calls: an early refusal); 0: 1.
+- one bit of the answer: byte 0: 0 (45 calls); byte 40: 0 (45); byte 79: 0 (42, the clean count); of the lease: byte 0: 0 (20);
+  byte 150: 0 (19); byte 302: 0 (20). The 80 bytes are verified, the lease's text too.
+- one bit of each 8-byte word of the 160-byte block: only **E+0x26e7cc8..0x26e7cd7 (16 bytes)** and the word E+0x26e7d38 (= 1) turn
+  it; the 16 bytes at E+0x26e7e00 and the stored string E+0x26e70c8 turn it too. (K is not a part of any line or of the answer; the
+  1728 HMAC/hash combinations of datasum's first test: none match.)
+- one bit of the image, here and there: TRUE at E+0x2540000, 0x254c100, 0x254e000, 0x254f900, 0x24a0000, 0x2600000; false at
+  E+0x1c00000, 0x1600000, 0x1200000, 0x1400000, 0x14cf100, 0x3000000, 0x27a0000; neither (the run broke) at E+0x254cf70 (the
+  sub-programme) and E+0x3c00000. **So `nativeAuthorize` checks the engine's code itself -- the natives' segment and the machine's
+  code, the ranges the watchdog checksums -- and nothing between E+0x249c7e1 and E+0x26fe900 is looked at by either: the read-only
+  data (vtables, the sub-programme, the first GOT), the writable data (keys, stored strings, the second GOT).**
+- `--patch-at N` (the wrapper's word turned when the N-th call is made): N = 1, 3, 6, 9, 15, 22, 30: all TRUE. **The check of the
+  code is at the native's start, before its first call; after that a change of the code is not seen by this native.**
+**What this means for the no-key build:** the vendor's signature is verified (public-key sized), so a lease of ours does not pass as it
+is; the ways in, none needing a change the checks see: (1) the table of imports is not checked: a GOT hook runs our code at the
+engine's first call inside a native, i.e. after the check of the code -- a patch put in then and taken out when the native returns is
+seen by this native never, by the watchdog only if it reads the page inside the window (a 40 ms window every 30 s is a hit about
+once in half an hour: the watchdog would have to be parked for the window, e.g. by a signal to its thread); (2) the 530-byte
+sub-programme in the unchecked range: run 20 turns one bit in every 8 bytes of it to see whether the public key is in it (then a key
+of ours goes in there, for good); (3) the stored challenge values and the 16 bytes are writable and unchecked. Run 20 was going when
+this was written; `replay19.sh` on the box is superseded by emu201.yml.
