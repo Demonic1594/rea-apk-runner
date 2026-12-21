@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
     ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
     ap.add_argument("--real-got", action="store_true", help="leave the engine's table of imported functions as the phone had it (by default every slot is made to point at this emulator's stub: 21 Dec 2026, the authorisation the engine had ACCEPTED still answered false in a replay, as every replay before it had -- the rewritten table is the one change of the engine's memory every replay shares)")
     ap.add_argument("--brief", action="store_true", help="one line at the end: the outcome of the run as key=value pairs")
@@ -168,6 +169,7 @@ def main():
     t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.real_got = o.real_got
+    t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
     e = emu.Emu(t)
@@ -693,6 +695,8 @@ def main():
         else:
             e.stopped = "stopped at 0x%x%s" % (e.uc.reg_read(A.UC_ARM64_REG_PC), " (the instruction limit, as the blocks were not counted)" if not e.o.count_blocks else "")
     log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, e.nblocks, time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
+    if getattr(e, "max_calls", 0) or o.bare:
+        log("ctx: the last %d call(s) came from: %s" % (len(e.last_calls), " ".join("E+0x%x" % w for w in e.last_calls[-12:])))
     if o.taint:
         taint_file.write(tracker.trailer())
         taint_file.close()

@@ -260,6 +260,8 @@ class Emu:
         self.cptr = {}
         self.imports = {}
         self.calls = []
+        self.max_calls = int(getattr(self.o, "max_calls", 0) or 0)   # --max-calls: a run that turns on a call (a loop with an import or a system call in it) ends here
+        self.last_calls = []                                        # the last 40 calls with where they came from (pc relative to the engine)
         self.newstrings = []
         self.lines = []                        # the engine's log lines
         self.fds = {}
@@ -644,6 +646,8 @@ class Emu:
             return
         args = [self.reg(i) for i in range(8)]
         self.calls.append((name, args[:6]))
+        if self.note_call(uc.reg_read(LR) - BASE):
+            return
         try:
             rv = self.libc(name, args)
         except Stop as e:
@@ -733,6 +737,18 @@ class Emu:
             i = j + 1
         return bytes(out)
 
+    def note_call(self, where):
+        """every call through the table of imports and every system call goes through here: the place it came from is kept
+        (the last 40), and with --max-calls the run stops at that many (True when it stopped)"""
+        self.last_calls.append(where)
+        if len(self.last_calls) > 40:
+            del self.last_calls[0]
+        if self.max_calls and len(self.calls) >= self.max_calls:
+            self.stopped = "stopped after %d call(s) (--max-calls); the last: %s" % (len(self.calls), self.calls[-1][0])
+            self.uc.emu_stop()
+            return True
+        return False
+
     # ------------------------------------------------------------ raw system calls
     def on_intr(self, uc, intno, ud):
         pc = uc.reg_read(PC)
@@ -743,6 +759,8 @@ class Emu:
         nr = self.reg(8)
         args = [self.reg(i) for i in range(6)]
         self.calls.append(("svc %d %s" % (nr, SYSCALL_NAMES.get(nr, "")), args[:4]))
+        if self.note_call(pc - BASE):
+            return
         try:
             rv = SYSCALLS.get(nr, sys_unknown)(self, args)
         except Stop as e:
