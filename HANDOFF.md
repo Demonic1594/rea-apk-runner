@@ -1172,7 +1172,14 @@ with the host's x86-64 compiler, which cannot compile the arm64-only crash handl
 was found).
 Asked of the user (18:25 UTC): install build 19 over 18, sign in, run one script, leave it a minute, say done. Four stalls of
 10-15 s (challenge, authorisation, begin, queue); a refused sign-in once = the watchdog's 1 in 50: start again.
-Then: `layout.py <pid>`; `replay.sh TAG CALL` with `STEM=cap192/<pid>/cap-<pid>-1-<name>` for `beginauthorization` (0x13842a0),
+The redirect's windows as `minihook.log` measured them (every arm -> divert pair of every session, 141): mean 43 ms, 115 of
+20-50 ms, 26 of 50-100 ms, none longer (pid 9733: 77, max 64 ms; pid 20070: 60, max 70 ms); no sign-in was refused in
+those sessions, so the watchdog's chance of reading the 16 bytes inside a window is well under 43 ms in a second.
+The first experiment once a capture of an ACCEPTED authorisation replays to x0 = 1: the same replay with the redirect's four
+words in the wrapper from the start (`--patch 0x14cf100:..`, the emulator runs one thread: no watchdog) -- x0 = 1 means the
+natives do not check their own code inline and the watchdog thread alone detects; x0 = 0 means an inline check, whose
+divergence point then says where the expected value lives (data? a data-only lever).
+Then: `layout.py <pid>`; `replay19.sh <pid>` (or `replay.sh TAG CALL` with `STEM=cap192/<pid>/cap-<pid>-1-<name>` for `beginauthorization` (0x13842a0),
 `authorize` (0x1386adc), `begin` (0x138225c), `queue` (0x1382a24) -- with the app's uid as it is in that capture
 (`capobj.py STEM findclass android.app.ApplicationInfo`: the int in 10000..19999; NOT the owner the `ls -l` of the shared
 storage shows, which is the shell's application for every file) and the device's own id (`AIDSRC=real` reads it from the
