@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """flipcode.py STEM OFF [BIT]     the argument ctx.py's --patch takes to turn one bit of a byte of the engine's IMAGE in a
-capture: "offset=hex" (the 4 bytes at E+OFF with bit BIT turned, 0: the lowest bit of the first byte). The image is the
+capture: "offset:hex" (the 4 bytes at E+OFF with bit BIT turned, 0: the lowest bit of the first byte). The image is the
 directory the capture's maps.txt/dumps hold: zstd.<offset>.<perms>.<size>.bin, one file per mapping (layout.py's dumps/dump-b4).
 Reads the files only; nothing runs.
-   flipcode.py cap192/6814/cap-6814-1-authorize 0x254c100
+   flipcode.py cap192/6814/cap-6814-1-authorize 0x254c100   ->   0x254c100:d4...   (ctx.py --patch takes OFF:HEXBYTES)
 """
 import glob
 import os
@@ -23,7 +23,7 @@ for f in sorted(glob.glob(os.path.join(img, "zstd.*.bin"))):
             fh.seek(off - o)
             w = bytearray(fh.read(4))
         w[bit // 8] ^= 1 << (bit % 8)
-        print("0x%x=%s" % (off, w.hex()))
+        print("0x%x:%s" % (off, w.hex()))
         break
 else:
     raise SystemExit("flipcode: E+0x%x is in no mapping of %s" % (off, img))
