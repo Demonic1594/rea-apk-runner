@@ -57,6 +57,7 @@ def main():
                                capture_output=True, text=True)
             # capobj.py prints "uid-candidate N count" lines: the int beside a reference to the package's name String
             votes = sorted(((int(c), int(n)) for n, c in re.findall(r"uid-candidate (1[0-9]{4}) (\d+)", r.stdout)), reverse=True)
+            votes = [v for v in votes if v[1] & (v[1] - 1)]          # not a power of two: those are flag words that sit beside packageName too
             uid = str(votes[0][1]) if votes else None
             if not uid:
                 sys.stderr.write("replay.py: capobj.py said: %s %s\n" % (r.stdout.strip()[:300], r.stderr.strip()[-300:]))
