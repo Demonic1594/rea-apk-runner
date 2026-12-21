@@ -57,7 +57,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASSETS: ${{ inputs.assets }}
         run: |
-          set -euo pipefail
+          # no pipefail here: tools/assets.sh lists the release with `gh api | awk ... exit`, and the early exit of awk
+          # ends gh with SIGPIPE (141) when every pipe's status counts (the two first runs died of it)
+          set -eu
           mkdir -p work/dl work/out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
