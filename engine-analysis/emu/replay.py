@@ -53,11 +53,11 @@ def main():
             uid = open(p).read().strip()
     if not uid:
         try:
-            r = subprocess.run([sys.executable, os.path.join(repo, "engine-analysis", "capobj.py"), stem, "findclass", "android.app.ApplicationInfo"],
+            r = subprocess.run([sys.executable, os.path.join(repo, "engine-analysis", "capobj.py"), stem, "uid", "com.roblox.client"],
                                capture_output=True, text=True)
-            # capobj.py prints "instance 0x..: +16=10676 +20=10676 | strings .." (offset = value): the uid is the value in 10000..19999
-            cands = re.findall(r"\+\d+\s*=\s*(1[0-9]{4})\b", r.stdout)
-            uid = max(set(cands), key=cands.count) if cands else None
+            # capobj.py prints "uid-candidate N count" lines: the int beside a reference to the package's name String
+            votes = sorted(((int(c), int(n)) for n, c in re.findall(r"uid-candidate (1[0-9]{4}) (\d+)", r.stdout)), reverse=True)
+            uid = str(votes[0][1]) if votes else None
             if not uid:
                 sys.stderr.write("replay.py: capobj.py said: %s %s\n" % (r.stdout.strip()[:300], r.stderr.strip()[-300:]))
         except Exception as ex:

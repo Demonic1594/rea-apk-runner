@@ -7,6 +7,7 @@ addresses.
                                     the small integers in its first 0x80 bytes (the fields; an application's uid is one
                                     of them in an ApplicationInfo: 10000..19999)
    capobj.py STEM find HEXBYTES    where these bytes occur (4-byte aligned addresses)
+   capobj.py STEM uid PACKAGENAME  the application's uid: ints in 10000..19999 beside references to the package's name String ("uid-candidate N count" lines)
 The layout seen on this phone (Android 37): object +0 = 32-bit class pointer; a jobject slot holds the object's address
 in its low 32 bits; class +0x1c = pointer to the name String; String: word at +8 = length << 1 | wide, characters from
 +16."""
@@ -102,6 +103,24 @@ elif cmd == "findclass":
                 except Exception:
                     pass
             print("   instance 0x%x: %s | strings %s" % (o, " ".join("+%d=%d" % s for s in small), " ".join(strs)[:200]))
+elif cmd == "uid":
+    # the application's uid: the int in 10000..19999 beside a reference to the String that names its package (an ApplicationInfo
+    # holds packageName and, a few words before it, uid). Printed as votes, one line each: "uid-candidate N count"
+    name = sys.argv[3].encode()
+    strings = [a - 16 for a in find(name) if (u32(a - 8) >> 1) == len(name)]
+    print("%d String object(s) named %r" % (len(strings), name.decode()))
+    votes = {}
+    for s_ in strings[:16]:
+        for h in find(struct.pack("<I", s_ & 0xFFFFFFFF), 4):
+            try:
+                blk = rd(h - 0x60, 0x80)
+            except SystemExit:
+                continue
+            for i, v in enumerate(struct.unpack("<32I", blk)):
+                if 10000 <= v < 20000 and i != 0x18:
+                    votes[v] = votes.get(v, 0) + 1
+    for v, c in sorted(votes.items(), key=lambda kv: -kv[1]):
+        print("uid-candidate %d %d" % (v, c))
 elif cmd == "find":
     pat = bytes.fromhex(sys.argv[3])
     hits = list(find(pat, 4))
