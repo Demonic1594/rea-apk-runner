@@ -1464,8 +1464,8 @@ SYSCALLS = {
     56: sys_openat, 57: lambda e, a: 0 if e.fds.pop(a[0], None) is not None else -9, 62: sys_lseek, 63: sys_read, 67: sys_pread,
     78: sys_readlinkat, 80: sys_fstat, 93: sys_exit, 94: sys_exit, 96: lambda e, a: 4242, 98: lambda e, a: 0, 99: lambda e, a: 0,
     113: sys_clock, 122: lambda e, a: 0, 123: lambda e, a: (e.wr(a[2], b"\xff" * min(a[1], 8)), min(a[1], 8))[1] if a[1] else 0,
-    135: lambda e, a: 0, 160: lambda e, a: (e.wr(a[0], b"Linux\0" + b"\0" * 64), 0)[1], 167: lambda e, a: 0, 172: lambda e, a: 4242,
-    178: lambda e, a: 4242, 214: sys_brk, 215: lambda e, a: 0, 222: sys_mmap, 226: lambda e, a: 0, 233: lambda e, a: 0,
+    135: lambda e, a: 0, 160: lambda e, a: (e.wr(a[0], b"Linux\0" + b"\0" * 64), 0)[1], 167: lambda e, a: 0, 172: lambda e, a: getattr(e.o, "self_pid", None) or 4242,
+    178: lambda e, a: getattr(e.o, "self_pid", None) or 4242, 214: sys_brk, 215: lambda e, a: 0, 222: sys_mmap, 226: lambda e, a: 0, 233: lambda e, a: 0,
     278: sys_getrandom, 293: lambda e, a: 0, 291: lambda e, a: -2, 79: lambda e, a: -2, 48: lambda e, a: -2, 29: lambda e, a: -25,
     25: lambda e, a: 0, 64: lambda e, a: a[2], 23: sys_dup, 24: sys_dup3,
 }

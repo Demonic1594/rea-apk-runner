@@ -89,6 +89,9 @@ def main():
     ap.add_argument("--stop-after", type=int, default=0, help="stop after N instructions (0: until the engine calls into Java or returns)")
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
+    ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
+    ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
+    ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
     ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
     ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
     ap.add_argument("--real-got", action="store_true", help="leave the engine's table of imported functions as the phone had it (by default every slot is made to point at this emulator's stub: 21 Dec 2026, the authorisation the engine had ACCEPTED still answered false in a replay, as every replay before it had -- the rewritten table is the one change of the engine's memory every replay shares)")
@@ -169,6 +172,7 @@ def main():
     t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.real_got = o.real_got
+    t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
@@ -258,6 +262,16 @@ def main():
             e.setreg(k, int(ctx["regs"]["x%d" % k], 16))
     if "x30" in ctx["regs"]:
         e.setreg(30, int(ctx["regs"]["x30"], 16))
+    for st_ in o.set:                                         # --set REG=VALUE: after the state's registers (x30=, x29=, lr=, fp=)
+        r_, v_ = st_.split("=")
+        rn_ = r_.lower()
+        reg_ = {"lr": 30, "fp": 29}.get(rn_, int(rn_[1:]) if rn_.startswith("x") else int(rn_, 0))
+        e.setreg(reg_, int(v_, 16))
+        print("ctx: %s set to 0x%x (--set)" % (r_, int(v_, 16)), flush=True)
+    for pk in o.poke_abs:                                     # --poke-abs ADDR=HEXBYTES
+        k, v = pk.split("=")
+        e.ensure(int(k, 16) & 0x0000FFFFFFFFFFFF)
+        e.wr(int(k, 16), bytes.fromhex(v if len(v) % 2 == 0 else "0" + v))
     if ctx.get("tpidr_el0") and not o.call:            # the thread register of the thread that entered the native
         e.uc.reg_write(A.UC_ARM64_REG_TPIDR_EL0, int(ctx["tpidr_el0"], 16))
     if o.entry or o.call:

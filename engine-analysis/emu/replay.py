@@ -26,6 +26,7 @@ The working directory stays where it is (paths of STEM and out/ are relative to 
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -43,7 +44,11 @@ def main():
     out = os.environ.get("EMU_OUT", "out")
     os.makedirs(out, exist_ok=True)
 
-    apk = os.environ.get("EMU_APK") or next((p for p in ("work/dl/base_201.apk", "/sdcard/KawaiiDebug/base-original.apk") if os.path.exists(p)), "work/dl/base_201.apk")
+    # relative to the working directory first (the runner's jobs run in work/), then from the repository's root
+    apk = os.environ.get("EMU_APK") or next((p for p in ("dl/base_201.apk", "work/dl/base_201.apk", "/storage/emulated/0/apks/base_201.apk",
+                                                         "/sdcard/KawaiiDebug/base-original.apk") if os.path.exists(p)), "work/dl/base_201.apk")
+    if not os.path.exists(apk):
+        sys.exit("replay.py: the APK is not there (%s): every open of the engine's APK would fail (21 Dec 2026, the challenge: null)" % apk)
     epoch = ctx["time"] - int(ctx.get("boottime_ns") or 0) / 1e9 if ctx.get("boottime_ns") else None
 
     uid = os.environ.get("EMU_UID")
@@ -81,6 +86,17 @@ def main():
            "--max-instructions", "40000000", "--no-block-count", "--uid", uid, "--android-id", aid, "--apk", apk]
     if epoch is not None:
         cmd += ["--boot-epoch", repr(epoch)]
+    if os.environ.get("EMU_FRAME"):                         # EMU_FRAME=1: the frame a call from Java has: lr inside libart.so's code, x29 a frame record on the stack
+        art = None
+        for l in open(os.path.join(piddir, "maps.txt")):
+            m = re.match(r"([0-9a-f]+)-([0-9a-f]+) (\S+) .*libart\.so", l)
+            if m and "x" in m.group(3):
+                art = (int(m.group(1), 16), int(m.group(2), 16))
+                break
+        if art:
+            lr_ = art[0] + 0x1000
+            fp_ = (int(ctx["sp"], 16) + 0x2000) & ~0xF
+            cmd += ["--set", "x30=%x" % lr_, "--set", "x29=%x" % fp_, "--poke-abs", "%x=%s%s" % (fp_, "0" * 16, struct.pack("<Q", lr_).hex())]
     cmd += rest
     shown = " ".join(("<android id>" if x == aid else x) for x in cmd[2:])
     with open(os.path.join(out, tag + ".out"), "w") as f:
