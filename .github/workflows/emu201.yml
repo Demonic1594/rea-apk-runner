@@ -52,7 +52,7 @@ jobs:
           printf '%s\n' "$COMMANDS" | tr -d '\r' | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' > commands.txt || true
           n=$(wc -l < commands.txt | tr -d ' ')
           [ "$n" -gt 0 ] || { echo "no command"; exit 1; }
-          jq -R -s 'split("\n") | map(select(length > 0)) | tojson' commands.txt > matrix.json
+          jq -R -s '{command: (split("\n") | map(select(length > 0)))} | tojson' commands.txt > matrix.json
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
           echo "count=$n" >> "$GITHUB_OUTPUT"
           cat matrix.json | cut -c1-2000
@@ -64,8 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 8
-      matrix:
-        command: ${{ fromJson(needs.split.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.split.outputs.matrix) }}       # {"command": [line, ...]}: the documented form (a key of its own with fromJson in it made no job at all)
     env:
       ASSET_KEY: ${{ secrets.ASSET_KEY }}
     steps:
