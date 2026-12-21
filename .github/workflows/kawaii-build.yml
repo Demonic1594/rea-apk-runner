@@ -149,6 +149,9 @@ jobs:
             CAPTEST_UNDER_QEMU=1 qemu-aarch64-static /tmp/captest/captest-arm64 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-arm || { echo "the capture's code fails its test on aarch64"; exit 1; }
             echo "######## 0c. the hook's stub builder against the one tap's: both must write the same words for every row of the table and every kind (the hook carries ARM64 assembly: built for aarch64, run under qemu like the capture test)"
             CC="/tmp/opencode/venv/bin/python -m ziglang cc -target aarch64-linux-musl" RUN="qemu-aarch64-static" /tmp/opencode/venv/bin/python mini/test/stub_words.py mini/minihook.c "$GITHUB_WORKSPACE/engine-analysis/pipeline.py" mini/test || { echo "the hook's stub builder and the one tap's write different words"; exit 1; }
+            echo "######## 0d. the redirect that erases itself: the engine's openat wrapper rebuilt in a page and called through the stub (aarch64 under qemu: the registers kept, the copy opened, the four words out again)"
+            CC="/tmp/opencode/venv/bin/python -m ziglang cc -target aarch64-linux-musl" RUN="qemu-aarch64-static" bash mini/test/stub_test.sh . /tmp/stubtest || { echo "the hook's redirect fails its test on aarch64"; exit 1; }
+            if [ "$(uname -m)" = "aarch64" ]; then CC=cc RUN= bash mini/test/stub_test.sh . /tmp/stubtest-native || { echo "the hook's redirect fails its test on the host"; exit 1; }; fi   # nowhere for now: the runners are x86-64
             du -sh /tmp/captest/out-arm/engine 2>/dev/null || true
             if [ "$EXTRAS" = 1 ]; then    # the tunnel client is one of the extras
             echo "######## 0b. the tunnel client, built FOR ANDROID (wireproxy v1.0.7 from source, GOOS=android)"
