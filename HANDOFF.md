@@ -1173,7 +1173,11 @@ was found).
 Asked of the user (18:25 UTC): install build 19 over 18, sign in, run one script, leave it a minute, say done. Four stalls of
 10-15 s (challenge, authorisation, begin, queue); a refused sign-in once = the watchdog's 1 in 50: start again.
 Then: `layout.py <pid>`; `replay.sh TAG CALL` with `STEM=cap192/<pid>/cap-<pid>-1-<name>` for `beginauthorization` (0x13842a0),
-`authorize` (0x1386adc), `begin` (0x138225c), `queue` (0x1382a24) -- with the app's uid as it is now (`ls -ln
-/sdcard/KawaiiDebug/nokey.log` gives it: the owner of a file the application wrote) and the device's own id
-(`AIDSRC=real` reads it from the old line of `minihook.log`, which no longer gets new ones), not the parked `android_id.txt`.
+`authorize` (0x1386adc), `begin` (0x138225c), `queue` (0x1382a24) -- with the app's uid as it is in that capture
+(`capobj.py STEM findclass android.app.ApplicationInfo`: the int in 10000..19999; NOT the owner the `ls -l` of the shared
+storage shows, which is the shell's application for every file) and the device's own id (`AIDSRC=real` reads it from the
+old line of `minihook.log`, which no longer gets new ones), not the parked `android_id.txt`. `/tmp/opencode/cap201/replay19.sh
+PID [NATIVE ..]` does all of it (layout, uid, a fetch log per native). No capture of `begin` or `queue` existed before build 19.
+The refused `authorize` of pid 21383 for a comparison, with a fetch log: `out/base-21383-{authorize,beginauthorization}.fetch`
+(633,814 and 5,977,297 fetches; the first returns x0 = 0).
 After the run: take `capture-java` away (no stalls in normal use).
