@@ -11,10 +11,14 @@ assets() {
     # the asset's API address by its name (the REST listing, every page), then the bytes: on 21 Dec 2026 `gh release
     # download --pattern` answered "no assets match the file pattern" in the workflow for every asset, a minute after an
     # upload (51 assets on the release by then), while the same command worked from a developer's machine
-    url=$(gh api --paginate "repos/$repo/releases/tags/targets" --jq ".assets[] | select(.name == \"$n.enc\") | .url" 2>/dev/null | head -n 1)
+    url=$(gh api --paginate "repos/$repo/releases/tags/targets" --jq ".assets[] | select(.name == \"$n.enc\") | .url" 2>"$dest/.assets.err" | head -n 1)
     if [ -n "$url" ]; then
       gh api -H "Accept: application/octet-stream" "$url" > "$dest/$n.enc"
     else
+      echo "assets: the listing of $repo/targets did not give the address of $n.enc with this token (gh $(gh --version | head -n 1)); what the API answered, and what gh release sees:"
+      head -c 600 "$dest/.assets.err"; echo
+      gh api "repos/$repo/releases/tags/targets" --jq '.assets | length' 2>&1 | head -n 3
+      gh release view targets -R "$repo" --json assets --jq '.assets | length' 2>&1 | head -n 3
       gh release download targets --pattern "$n.enc" -D "$dest" --clobber
     fi
     python3 tools/assetcrypt.py decrypt "$dest/$n.enc" "$dest/$n" && rm -f "$dest/$n.enc"
