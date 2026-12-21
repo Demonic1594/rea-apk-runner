@@ -16,24 +16,26 @@ assets_by_id() {      # the same through the list of releases: the listing by ta
 
 assets() {
   local dest=$1 n; shift
-  local repo="${GITHUB_REPOSITORY:-Demonic1594/rea-apk-runner}" url try
+  local repo="${GITHUB_REPOSITORY:-Demonic1594/rea-apk-runner}" url try stem
   mkdir -p "$dest"
   for n in "$@"; do
-    # The asset's API address by its name, then the bytes. Two listings and a patience of four minutes: on 21 Dec 2026
+    # The asset's API address by its name, then the bytes. Two listings and a patience of two minutes: on 21 Dec 2026
     # `gh release download --pattern` and the listing by tag did not show an asset for minutes after its upload
     # (53 assets on the release), while the same commands worked from a developer's machine; the listing by the
-    # release's id was current.
+    # release's id was current. (The same day two builds waited four minutes each for a name that was never there:
+    # inputs_asset is the whole file name, kawaii-build-inputs-fixNN.tar.gz - the lookups below say so at once.)
     url=""
-    for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+    for try in 1 2 3 4 5 6 7 8 9; do
       url=$( { assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>"$dest/.assets.err" | awk -v n="$n.enc" '$1 == n { print $2; exit }')
       if [ -n "$url" ]; then break; fi
       if [ "$try" = 1 ]; then
-        echo "assets: the listings of $repo/releases do not give the address of $n.enc yet (gh $(gh --version | head -n 1)); what the API answered, and what gh release sees:"
-        head -c 600 "$dest/.assets.err"; echo
-        gh api "repos/$repo/releases/tags/targets" --jq '.assets | length' 2>&1 | head -n 3
-        gh release view targets -R "$repo" --json assets --jq '.assets | length' 2>&1 | head -n 3
+        stem="${n%%.*}"
+        echo "assets: the listings of $repo/releases do not give the address of $n.enc (gh $(gh --version | head -n 1)); the assets whose name contains \"$stem\":"
+        { assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>/dev/null | awk -v s="$stem" 'index($1, s) { print "        " $1 }' | sort -u | head -n 8
+        echo "        ($({ assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>/dev/null | cut -d" " -f1 | sort -u | wc -l) assets on the release in all; what the API answered when a listing failed, if it did:)"
+        head -c 400 "$dest/.assets.err"; echo
       fi
-      [ "$try" = 17 ] || { echo "assets: $n.enc is not there yet (look $try of 17) - waiting 15 s"; sleep 15; }
+      [ "$try" = 9 ] || { echo "assets: $n.enc is not there yet (look $try of 9) - waiting 15 s"; sleep 15; }
     done
     if [ -z "$url" ]; then
       gh release download targets --pattern "$n.enc" -D "$dest" --clobber
