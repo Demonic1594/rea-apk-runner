@@ -5,9 +5,18 @@
 #   sealdir DIR OUT       make OUT.enc: DIR packed as a tar, sealed
 assets() {
   local dest=$1 n; shift
+  local repo="${GITHUB_REPOSITORY:-Demonic1594/rea-apk-runner}" url
   mkdir -p "$dest"
   for n in "$@"; do
-    gh release download targets --pattern "$n.enc" -D "$dest" --clobber
+    # the asset's API address by its name (the REST listing, every page), then the bytes: on 21 Dec 2026 `gh release
+    # download --pattern` answered "no assets match the file pattern" in the workflow for every asset, a minute after an
+    # upload (51 assets on the release by then), while the same command worked from a developer's machine
+    url=$(gh api --paginate "repos/$repo/releases/tags/targets" --jq ".assets[] | select(.name == \"$n.enc\") | .url" 2>/dev/null | head -n 1)
+    if [ -n "$url" ]; then
+      gh api -H "Accept: application/octet-stream" "$url" > "$dest/$n.enc"
+    else
+      gh release download targets --pattern "$n.enc" -D "$dest" --clobber
+    fi
     python3 tools/assetcrypt.py decrypt "$dest/$n.enc" "$dest/$n" && rm -f "$dest/$n.enc"
   done
 }
