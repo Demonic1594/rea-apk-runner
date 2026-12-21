@@ -1183,12 +1183,47 @@ class Emu:
 SYSCALL_NAMES = {56: "openat", 57: "close", 62: "lseek", 63: "read", 64: "write", 67: "pread64", 78: "readlinkat", 79: "newfstatat",
                  80: "fstat", 93: "exit", 94: "exit_group", 96: "set_tid_address", 98: "futex", 99: "set_robust_list", 113: "clock_gettime",
                  122: "sched_setaffinity", 123: "sched_getaffinity", 135: "sigprocmask", 160: "uname", 167: "prctl", 172: "getpid",
-                 178: "gettid", 214: "brk", 215: "munmap", 222: "mmap", 226: "mprotect", 233: "madvise", 278: "getrandom", 293: "rseq"}
+                 178: "gettid", 214: "brk", 215: "munmap", 222: "mmap", 226: "mprotect", 233: "madvise", 278: "getrandom", 293: "rseq",
+                 23: "dup", 24: "dup3"}
 
 
 def sys_unknown(e, a):
-    log("emu: system call %s is not emulated - returns 0" % (e.calls[-1][0],))
-    return 0
+    """a system call this emulator does not know: what the kernel says of one it does not have (-ENOSYS), and one line per
+    call site (21 Dec 2026: it answered 0, and a loop of the authorisation's real path -- `dup`, reached once the engine's
+    import table was the phone's -- never ended: 6.6 million lines in 26 minutes)"""
+    pc = e.uc.reg_read(PC) - BASE
+    if not hasattr(e, "unknown_svc"):
+        e.unknown_svc = set()
+    if (e.calls[-1][0], pc) not in e.unknown_svc:
+        e.unknown_svc.add((e.calls[-1][0], pc))
+        log("emu: system call %s at E+0x%x is not emulated - returns -ENOSYS (x0..x5 = %s)" % (e.calls[-1][0], pc, " ".join("0x%x" % x for x in a[:6])))
+    return -38
+
+
+def sys_dup(e, a):
+    """dup(fd): the lowest number that is not open -- the application has 0, 1, 2 and what it opened here; above 1024 EMFILE,
+    so that a loop which means to use up the descriptors ends"""
+    if a[0] > 2 and a[0] not in e.fds:
+        return -9                                   # EBADF
+    n = 3
+    while n in e.fds:
+        n += 1
+    if n >= 1024:
+        return -24                                  # EMFILE
+    e.fds[n] = dict(e.fds.get(a[0], {"path": "<%d>" % a[0], "real": None, "pos": 0, "data": b"", "size": -1, "random": False}))
+    return n
+
+
+def sys_dup3(e, a):
+    """dup3(old, new, flags): new is made a copy of old (EINVAL for the same number)"""
+    if a[0] == a[1]:
+        return -22
+    if a[0] > 2 and a[0] not in e.fds:
+        return -9
+    if a[1] > 2:
+        e.fds.pop(a[1], None)
+    e.fds[a[1]] = dict(e.fds.get(a[0], {"path": "<%d>" % a[0], "real": None, "pos": 0, "data": b"", "size": -1, "random": False}))
+    return a[1]
 
 
 def sys_openat(e, a):
@@ -1331,7 +1366,7 @@ SYSCALLS = {
     135: lambda e, a: 0, 160: lambda e, a: (e.wr(a[0], b"Linux\0" + b"\0" * 64), 0)[1], 167: lambda e, a: 0, 172: lambda e, a: 4242,
     178: lambda e, a: 4242, 214: sys_brk, 215: lambda e, a: 0, 222: sys_mmap, 226: lambda e, a: 0, 233: lambda e, a: 0,
     278: sys_getrandom, 293: lambda e, a: 0, 291: lambda e, a: -2, 79: lambda e, a: -2, 48: lambda e, a: -2, 29: lambda e, a: -25,
-    25: lambda e, a: 0, 64: lambda e, a: a[2],
+    25: lambda e, a: 0, 64: lambda e, a: a[2], 23: sys_dup, 24: sys_dup3,
 }
 
 
