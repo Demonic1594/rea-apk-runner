@@ -52,7 +52,8 @@ jobs:
           printf '%s\n' "$COMMANDS" | tr -d '\r' | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' > commands.txt || true
           n=$(wc -l < commands.txt | tr -d ' ')
           [ "$n" -gt 0 ] || { echo "no command"; exit 1; }
-          jq -R -s '{command: (split("\n") | map(select(length > 0)))} | tojson' commands.txt > matrix.json
+          # the matrix as JSON, by python (jq's -R -s gave a string of it once too often: "Unexpected value")
+          python3 -c 'import json, sys; cmds = [l.rstrip("\r\n") for l in open("commands.txt", encoding="utf-8") if l.strip()]; open("matrix.json", "w", encoding="utf-8").write(json.dumps({"command": cmds}))'
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
           echo "count=$n" >> "$GITHUB_OUTPUT"
           cat matrix.json | cut -c1-2000
