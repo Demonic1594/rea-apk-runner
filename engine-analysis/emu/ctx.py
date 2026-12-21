@@ -101,6 +101,7 @@ def main():
     ap.add_argument("--keys", default=None, help="with --taint: write every fetched field's decoded value (the key register before and after its fold) to this file")
     ap.add_argument("--taint", default=None, help="follow what the operand of every instruction of the machine influences, until the next fetch; writes a table to this file (see emu/taint.py)")
     ap.add_argument("--regs", default=None, help="write the registers (x0..x30, sp) as they are at every fetch of the program stream to this file")
+    ap.add_argument("--writelog-elsewhere", default=None, help="FILE: every write outside the thread's own stack (+-1 MiB of sp) and outside the engine's image is written to FILE with its address, value and the instruction count (what a thread of the engine keeps ELSEWHERE: a heap block, a page next to the engine)")
     ap.add_argument("--writelog", action="append", default=[], help="LO:HI:FILE (engine-relative): every write into E+LO..E+HI is written to FILE with the fetch number, the pc, the address, the size and the value (who writes a place of the engine's data, when)")
     ap.add_argument("--writehash", default=None, help="FROM:EVERY:FILE (needs --fetchlog): from the FROM-th fetch on, every memory write the engine makes (its address, its size, its value) is folded into a crc that is written to FILE at every EVERY-th fetch: two runs whose lines part wrote differently there, where a comparison's outcome lives in memory only (the registers at the blocks' starts can be the same)")
     ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
@@ -569,6 +570,17 @@ def main():
         e.uc.hook_add(UC_HOOK_MEM_WRITE, on_writelog, begin=lo_, end=hi_ - 1)
     if wh is not None:
         e.uc.hook_add(UC_HOOK_MEM_WRITE, on_write_hash, begin=0, end=0xffffffffffffffff)
+    if o.writelog_elsewhere:
+        wle = open(o.writelog_elsewhere, "w"); wle_n = [0]
+
+        def on_writelog_elsewhere(uc, access, address, size, value, ud):
+            sp_ = uc.reg_read(A.UC_ARM64_REG_SP)
+            if sp_ - 0x100000 <= address < sp_ + 0x100000 or base <= address < base + emu.ENGINE_SIZE:
+                return
+            wle_n[0] += 1
+            wle.write("icount %d  pc E+0x%x  [0x%x%s] %d <= 0x%x  sp 0x%x\n" % (e.icount, uc.reg_read(A.UC_ARM64_REG_PC) - base, address, (" (E+%#x)" % (address - base)) if address > base else "", size, value & 0xffffffffffffffff, sp_))
+
+        e.uc.hook_add(UC_HOOK_MEM_WRITE, on_writelog_elsewhere, begin=0, end=0xffffffffffffffff)
     e.stopped = None
     t0 = time.time()
     e.entry_oops = {}                               # the objects the native was given, as its stack shows them at the entry

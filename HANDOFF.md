@@ -993,3 +993,69 @@ Next:
 State of `KawaiiDebug` at 07:30 UTC: `capture` absent, `android_id.txt` parked (the real device id is used),
 `base-original.apk` = the pristine vendor 2.0.1 again (the hybrid is gone; `tools/kawaii_hybrid_apk.py` rebuilds it),
 `account.txt`, `offline-auth`, `patch-engine` parked; build 16 installed. `capture-out` holds 12.5 GB (19.3 GB free).
+
+## 17. 21 Dec 2026, 07:30-11:50 UTC: the vendor's app signs in; the engine's watchdog; build 17 (the redirect that erases itself)
+
+**The reference test.** The user installed the vendor's own 2.0.1 (`/sdcard/apks/Kawaii-2.0.1-vendor-original.apk`,
+unmodified) and signed in with their key: **it signs in.** So the key, the account and the vendor's server are fine, and
+2.0.1's engine detects OUR build.
+
+**The watchdog (thread 0), from the emulator** (`--then pthread:0` with `--then-live SKIP:N` windows at 0, 55, 100, 160,
+204, 221, 480, 508 and 511 M instructions; `loopsched.py` places every CRC loop; `skel.py`/`windiff2.py` compare two):
+- thread 0 is a VM program that first reads the state word `E+0x26e9610` and the capability block like `nativeAuthorize`,
+  then **checksums the engine's own code, range by range, in an endless loop**: a table-driven CRC (`E+0x2777700..7771c`:
+  `ldrb; eor; and #0xff; ldr table; eor >>8; eor 0x31e5193`), 7 instructions a byte, with a `nanosleep` yield between
+  chunks (`svc 101` x24 per 1.2e9 instructions). The order seen: the machine's code from `E+0x273bceaf` up (0..54 M
+  instructions), then `E+0x387c15f` .. `E+0x4503000` (54..205 M), then the natives' segment `E+0x1000..0x249c7e1`
+  (205..512 M, one CRC: `ce7415d9 -> fbcf48cf`), then `E+0x26fe900` .. -- and again. So the 16 bytes the hook puts at
+  `E+0x14cf100` lie in a range the watchdog CRCs about once a second on a phone.
+- with one word of that wrapper changed to an equivalent encoding (`--patch 0x14cf100:030080d2`: `movz x3,#0` for
+  `mov x3,xzr`), thread 0's control flow after the natives' pass differs: the next range is split in two (`E+0x26fe900..
+  0x2723c20`, then `E+0x2724018..`) where the clean run has one, and one `nanosleep` more follows. Thread 0 writes
+  nothing anywhere for it (`--writelog-elsewhere`: every write outside its stack and the engine's image: 3 single zero
+  bytes into the emulator's own buffers in 1.2e9 instructions). What the engine does with the watchdog's finding is not
+  read; that it reacts at all is the finding.
+- the nonce `parts[1]` of `nativeBeginAuthorization` is `f(K, time, A)` and nothing else: not the device id, not a code
+  word, not `E+0x26e3ff0`, the state word, `E+0x26e4060`, `E+0x26e3fe8` or the capability (each poked: unchanged).
+- other doors closed: the engine needs a path of Android's shape from `dladdr` (`EMU_LIB_PATH` with a `/data/user/0/..`
+  path: bootstrap says 0 without opening anything), so the APK cannot be redirected through `dladdr`'s answer; with OUR
+  APK as the file (`APK=build 16`): the certificate compare passes (792 bytes both sides) and bootstrap and begin both
+  refuse: the certificate itself is checked against an embedded value. The redirect of the engine's APK reads cannot go
+  without changing the engine's code.
+- `nativeBeginAuthorization` opens the APK through the wrapper too (a real `ldr x16,+8; br x16` there stops it at an
+  unmapped fetch), so the redirect must be in place at the sign-in as well as at the start-up.
+- `KawaiiLuaBootstrap.initialize` calls `nativeInstall` (through `KawaiiLuaRuntimeBridge.a()`) only when the application
+  is already authorised: a first sign-in never runs it.
+
+**Build 17 = fix14 + the redirect that erases itself** (`mini/minihook.c`, `java/src/.../NoKey.java`): the stub now saves
+every caller-saved register (x0..x17, q0..q7, a frame record for x29/x30) and calls `minihook_open`, which opens the copy
+for the engine's own path, then -- right after a diverted open -- writes the four original words back into the wrapper
+(`gArmed = 0`, `minihook.state` = disarmed, a log line). Java asks for the four words again right before every challenge
+(`NoKey.beforeChallenge -> armRedirectNative`, a native method of the hook library: `Java_..._NoKey_armRedirectNative`),
+after the 400 ms settle wait; a build without the hook logs "cannot be asked for here" and goes on. Tested by
+`mini/test/stub_test.sh` (`mini/test/stubtest.c`: the wrapper rebuilt in a page as it stands in 2.0.1 -- `cmp x0,#0` is
+`f100001f`, `csinv w0,w0,wzr,ge` is `5a9fa000`; called through the stub with a pattern in every caller-saved register; 22
+checks: registers kept, the copy opened, the words out again, the engine's path opened again, arming again, another path
+left alone): PASSED natively on this box and under qemu in the workflow (step 0d). The first stub I wrote kept x29
+clobbered: the test found it. Inputs `kawaii-build-inputs-fix15.tar.gz` (fix14 + these; 2196 entries; sealed on the
+public `targets`, clear on the private one). Run `50792305191`, ALL CHECKS PASSED: `kawaii-2.0.1-signedin-mini-kdebug2.apk`,
+206,966,049 bytes, sha256 `62d43f128f14974c28e831b1bce4278c2ce3fd75d9384abf4294ee717ef1de26`; on the phone as
+`/sdcard/apks/Kawaii-2.0.1-erasable-b17.apk`, sealed as `Kawaii-2.0.1-erasable-b17.apk.enc` on the public `targets`.
+
+What build 17 still has: the hook library in `lib/arm64` (mapped), the JNI-table patch only with `android_id.txt`, the
+capture's native-entry patches only with the flag (they stay for the process: NOT with this build), the two changed dex
+files, the re-signing. Its redirect is in place for the few dozen milliseconds before the start-up call's read of the APK
+and for the ten to thirty before each challenge's read (about 1 chance in 50 that the watchdog reads those 16 bytes inside
+such a window: then the sign-in is refused and the application must be started again).
+
+Three runs of the workflow failed first (`50789735298`, `50790204794`, `50791010415`, `50791920257`) on "no assets match
+the file pattern": `inputs_asset` goes WITHOUT `.enc` (I passed the sealed name). `tools/assets.sh` now fetches through
+the REST API by preference and, when the listing gives no address, says what it was looking for and what the API
+answered -- which is what showed the `.enc.enc`.
+
+State of `KawaiiDebug` at 11:50 UTC: `capture` absent, `android_id.txt` parked (the real device id), `base-original.apk`
+= the pristine vendor 2.0.1, `account.txt`/`offline-auth`/`patch-engine` parked; the VENDOR's 2.0.1 is installed (the
+user's test), build 17 is ready in `/sdcard/apks/`. Next: the user uninstalls the vendor's app, installs build 17, logs into
+Roblox, signs in with the key once; then `nokey.log` ("hook: the engine's open of its APK went to the copy", "authz:
+nativeAuthorize -> ..") and `minihook.log` ("the four words are out again", "in place again") say whether the watchdog
+was the detector.

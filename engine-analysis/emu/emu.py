@@ -56,6 +56,7 @@ TLS, TLS_SIZE = 0x6000000000, 0x10000
 VM = 0x3000400000                                    # JavaVM* (its one pointer: the function table at VMF)
 APK_PATH = "/data/app/~~m6GEpMC6zn5nd0Mq7vn3Zg==/com.roblox.client-vE7q8R65dpjUwK_9zopppA==/base.apk"
 LIB_PATH = "/data/app/~~m6GEpMC6zn5nd0Mq7vn3Zg==/com.roblox.client-vE7q8R65dpjUwK_9zopppA==/lib/arm64/libzstd-jni-1.5.7-6.so"
+LIB_PATH = os.environ.get("EMU_LIB_PATH", LIB_PATH)        # what dladdr answers for the engine (its own path): with another path, the emulator shows which APK path the engine derives from it
 
 REGS = [getattr(A, "UC_ARM64_REG_X%d" % i) for i in range(31)]
 SP, LR, PC = A.UC_ARM64_REG_SP, A.UC_ARM64_REG_LR, A.UC_ARM64_REG_PC
@@ -1126,6 +1127,8 @@ class Emu:
     # ------------------------------------------------------------ the virtual file system
     def vfs_open(self, path, flags):
         path = self.cstr(path).decode()
+        if os.environ.get("EMU_LOG_DLADDR"):
+            elog("emu: openat(\"%s\", 0x%x) from x30 E+0x%x (icount %d)" % (path, flags, self.reg(30) - BASE, self.icount))
         real = None
         if path in ("/dev/urandom", "/dev/random", "/dev/arandom"):   # the engine draws its nonces from here: an endless
             fd = self.next_fd                                 # stream (seeded, so that a replay repeats itself)
@@ -1194,11 +1197,18 @@ def sys_openat(e, a):
     return rv
 
 
+def _elog_read(kind, e, a, n):
+    if os.environ.get("EMU_LOG_COPIES"):
+        f = e.fds.get(a[0]) or {}
+        elog("emu: %s fd %d (%s) %d byte(s) at +%#x into 0x%x (icount %d)" % (kind, a[0], f.get("path"), n, f.get("pos", 0) - n, a[1], e.icount))
+
+
 def sys_read(e, a):
     d = e.vfs_read(a[0], a[2])
     if d is None:
         return -9
     e.wr(a[1], d)
+    _elog_read("read", e, a, len(d))
     return len(d)
 
 
@@ -1207,6 +1217,7 @@ def sys_pread(e, a):
     if d is None:
         return -9
     e.wr(a[1], d)
+    _elog_read("pread", e, a, len(d))
     return len(d)
 
 
@@ -1326,6 +1337,8 @@ SYSCALLS = {
 # ---------------------------------------------------------------- the C library
 def c_memcpy(e, a):
     if a[2]:
+        if a[2] >= 4096 and os.environ.get("EMU_LOG_COPIES"):
+            elog("emu: copy 0x%x -> 0x%x, %d byte(s) (icount %d)" % (a[1], a[0], a[2], e.icount))
         e.wr(a[0], e.rd(a[1], a[2]))
     return a[0]
 
@@ -1576,7 +1589,7 @@ def module_of(e, addr):
 def c_dladdr(e, a):
     info = a[1]
     if os.environ.get("EMU_LOG_DLADDR"):                  # what the engine asks dladdr about (a module's range, its own base)
-        elog("emu: dladdr(0x%x = E+0x%x): %s load 0x%x" % ((a[0], a[0] - BASE) + module_of(e, a[0])))
+        elog("emu: dladdr(0x%x = E+0x%x) from x30 0x%x (E+0x%x), info 0x%x: %s load 0x%x" % ((a[0], a[0] - BASE, e.reg(30), e.reg(30) - BASE, info) + module_of(e, a[0])))
     if IMPORTS <= a[0] < IMPORTS + 0x10000:       # a function this emulator answers for the C library
         libc = getattr(e, "phone_libc", None)
         e.w64(info, e.cstr_ptr(libc[3] if libc else "/apex/com.android.runtime/lib64/bionic/libc.so"))
