@@ -26,6 +26,7 @@ The working directory stays where it is (paths of STEM and out/ are relative to 
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -54,9 +55,13 @@ def main():
         try:
             r = subprocess.run([sys.executable, os.path.join(repo, "engine-analysis", "capobj.py"), stem, "findclass", "android.app.ApplicationInfo"],
                                capture_output=True, text=True)
-            cands = [int(w) for w in r.stdout.replace(",", " ").replace(":", " ").split() if w.isdigit() and 10000 <= int(w) < 20000]
-            uid = str(max(set(cands), key=cands.count)) if cands else None
-        except Exception:
+            # capobj.py prints "instance 0x..: +16=10676 +20=10676 | strings .." (offset = value): the uid is the value in 10000..19999
+            cands = re.findall(r"\+\d+\s*=\s*(1[0-9]{4})\b", r.stdout)
+            uid = max(set(cands), key=cands.count) if cands else None
+            if not uid:
+                sys.stderr.write("replay.py: capobj.py said: %s %s\n" % (r.stdout.strip()[:300], r.stderr.strip()[-300:]))
+        except Exception as ex:
+            sys.stderr.write("replay.py: capobj.py could not run: %s\n" % ex)
             uid = None
     if not uid:
         sys.exit("replay.py: the application's uid is not known (EMU_UID, uid.txt, or the ApplicationInfo objects of the capture)")
@@ -82,7 +87,7 @@ def main():
     cmd += rest
     shown = " ".join(("<android id>" if x == aid else x) for x in cmd[2:])
     with open(os.path.join(out, tag + ".out"), "w") as f:
-        f.write("replay %s: %s at %s (%s)  %s\n" % (tag, stem, call, " ".join(rest), __import__("time").strftime("%H:%M:%S")))
+        f.write("replay %s: %s at %s (%s)  %s  [uid %s, apk %s]\n" % (tag, stem, call, " ".join(rest), __import__("time").strftime("%H:%M:%S"), uid, apk))
         f.flush()
         rc = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT)
         f.write("exit %d  %s\n" % (rc, __import__("time").strftime("%H:%M:%S")))
