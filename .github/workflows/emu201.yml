@@ -70,7 +70,8 @@ jobs:
           ls work
           ls work/cap192
           du -sh work/cap192/*
-          ls work/cap192/*/ | head -n 12
+          # sed, not head: under pipefail a `ls | head` of a directory with thousands of files ends with SIGPIPE (exit 141)
+          ls work/cap192/*/ | sed -n '1,12p'
 
       - name: The commands
         env:
