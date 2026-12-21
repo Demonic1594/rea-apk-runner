@@ -564,6 +564,9 @@ class Emu:
             except UcError:
                 pass
             self.wr(address, struct.pack("<IIQ", 0x58000050, 0xD61F0200, stub))
+            if not hasattr(self, "trampolines"):
+                self.trampolines = []              # (address, the 16 bytes): put back after a lazily mapped window covers them
+            self.trampolines.append((address, struct.pack("<IIQ", 0x58000050, 0xD61F0200, stub)))
             self.calls.append((name + " (straight)", (address,)))
             return True
         off = address - BASE
@@ -619,9 +622,22 @@ class Emu:
                 buf[:len(data)] = data
                 self.lazybuf[a] = (buf, ctypes.addressof(ctypes.c_char.from_buffer(buf)), b - a)
             buf, ptr, n = self.lazybuf[a]
+            tramps = [t for t in getattr(self, "trampolines", []) if a <= t[0] < b]     # the window covers pages this emulator gave an import's trampoline
+            pages = sorted(set(t[0] & ~0xFFF for t in tramps))
+            for pg in pages:                          # a window cannot be mapped over a mapped page: the page goes, the window comes, the trampolines return
+                try:
+                    self.uc.mem_unmap(pg, 0x1000)
+                except UcError as ex:
+                    log("emu: the trampoline page 0x%x could not be unmapped for the window 0x%x: %s" % (pg, a, ex))
             for base in ((a,) if not tag else (a, tag | a)):    # under its plain address, and under the tag the access carried
                 if not any(r[0] <= base < r[1] for r in self.uc.mem_regions()):
-                    self.uc.mem_map_ptr(base, n, UC_PROT_ALL, ptr)
+                    try:
+                        self.uc.mem_map_ptr(base, n, UC_PROT_ALL, ptr)
+                    except UcError as ex:
+                        log("emu: the window 0x%x +0x%x of %s could not be mapped: %s" % (base, n, os.path.basename(path), ex))
+                        return False
+            for t_address, t_bytes in tramps:
+                self.wr(t_address, t_bytes)
             self.lazyloaded.append((a, n, os.path.basename(path)))
             return True
         return False

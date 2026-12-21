@@ -697,6 +697,11 @@ def main():
     log("ctx: %s; %d block(s), %.1f s; pc E+0x%x" % (e.stopped, e.nblocks, time.time() - t0, e.uc.reg_read(A.UC_ARM64_REG_PC) - base))
     if getattr(e, "max_calls", 0) or o.bare:
         log("ctx: the last %d call(s) came from: %s" % (len(e.last_calls), " ".join("E+0x%x" % w for w in e.last_calls[-12:])))
+        try:                                         # what stands at the last place execution was (a block of one instruction that repeats is a loop)
+            lastpc = tailblocks[-1][0] if tailblocks else e.uc.reg_read(A.UC_ARM64_REG_PC)
+            log("ctx: memory at the last block (0x%x): %s" % (lastpc, bytes(e.uc.mem_read(lastpc, 32)).hex()))
+        except Exception as ex:
+            log("ctx: the memory at the last block cannot be read: %s" % ex)
         for c_ in e.calls[-14:]:
             log("ctx:   call %-34s %s" % (c_[0], " ".join("0x%x" % x if not isinstance(x, str) else x for x in c_[1]) if isinstance(c_[1], (list, tuple)) else c_[1]))
     if o.taint:
