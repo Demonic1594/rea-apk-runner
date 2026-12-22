@@ -1740,6 +1740,15 @@ at call 38 (the 2nd memset after the window), out when its acted cell is written
 stubs now (`wStub` = dispatch_stub; the watcher takes stub 1 out when it acted or its ordinal passed, stub 2 only when
 it acted; `window_expected.txt` is stub2.py's output: the test passes on the box), and the README of the build inputs
 says the window is not shipped.
+**Run 104 (both stubs, stub 2 with x30 taken back down):** the genuine answer with both stubs in: x0 = 1 after
+1,390,969,856 instructions, 82 calls -- the clean run's outcome (neither stub acts; stub 1 comes out at its ordinal):
+the stubs do not disturb a genuine sign-in. The zero signature with the genuine seal: stub 2 acts at the verdict
+(1,378,021,331), and the run dies 306 instructions later (an unmapped read at 0xff81fe0101908ebc from E+0x34c89d8;
+without the x30 fix it died 20,000 instructions later): at the verdict dispatch x30, the machine's frame pointer, is
+0xe8 higher on the refused path than on the genuine one (the failed verifier popped its frame), and taking only x30
+back is not enough -- the real sp, or the popped frame's contents, differ too. Two ways on: also take sp back
+(`sub sp, sp, #0xe8`), or not force the branch at all but the flag it reads (the verifier's result in a VM slot,
+between the dispatch #422 that both runs share and the verdict): run 106 records both runs over the verdict.
 **The emulator runs on the box now too:** `/tmp/opencode/venv/bin/pip install unicorn` (2.1.4, aarch64): bare replays
 at 6 M instructions a second (beginauthorization 466 M in 75 s; authorize 1.39 G in 4-5 min), `EMU_UID=10683`, the
 outputs under `out/` of the working directory; the captures' pieces are read without running anything
