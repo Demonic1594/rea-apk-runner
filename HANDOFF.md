@@ -1507,3 +1507,40 @@ The first part of the chat, as the user gave it: `/workspace/rea-apk-runner-priv
 **Next:** the user installs build 21 and starts it (the probe: 12 lines; the log mode: the engine's threads; the park test:
 what the renewals after it say). Then run 56: the verdict's site and the counts; the stubs written and tried in the emulator
 (`--patch-at 3:OFF:HEX`: in at the third call, as the window would); then the build with the GOT hook for the window.
+
+**19f. 22 Dec 2026, 10:15-10:40 UTC: build 21 broke the sign-in (a filter without a listener); build 22 = the gate, the kernel's
+answers in the log, a snoop without any filter; the verdict of authorize is a `ret`.**
+Build 21 (pid 16070, 10:18:58): GET_NOTIF_SIZES 80/24/64; `SECCOMP_SET_MODE_FILTER with NEW_LISTENER gives a listener` (the
+call returned >= 0) -- and every RECV failed at once with **ENOTTY** ("Inappropriate ioctl for device"): the descriptor is
+not a listener (a listener answers EINVAL to a command it does not know; ENOTTY is what a file that is not a listener says,
+/ dev/null being fd 0 would). The filters stayed on the main thread and on the pool thread: the engine's raw calls failed
+(ENOSYS: the probe's raw clock_gettime did not return 0), `nativeBeginAuthorization -> null`, "the bridge says:
+UnsatisfiedLinkError: Kawaii ...", "bootstrap REFUSED ... Kawaii native bridge initialization failed", and the application
+said **"Native authorization is unavailable. Try again."** The three files were taken out of KawaiiDebug at 10:24; build 21
+without them is build 19.
+Not known yet, and what build 22 logs: whether the call's return was a real descriptor (what `/proc/self/fd/N` says), whether
+the thread's count of filters grew (`/proc/thread-self/status`: if not, another filter of the process -- the application's
+own, or the engine's -- answers the call with 0 and does nothing), and whether RECV wants another command (tried: the one
+the sizes give, then 80, 144, 152 bytes).
+**Fix23 = build 22** (run `51035417129`, success): `Kawaii-2.0.1-notif-b22.apk`, 206,982,433 bytes, sha256
+`b896b4943148e013e0e907e19cdc454f3f8e1063bccd35aaac682c9c062581c6`. In notif.c: **the gate** (`notifProbed`: the self-test
+on a thread of its own that ends with it, once a process; the filter goes on a thread the engine uses only when it passed;
+otherwise the mode is 0 for the process); the supervisor is made before the filter (it inherits none) and never writes a
+file (a queue; `nTicker` writes its lines and samples the threads); `nInstall` logs the call's return, the thread's filters
+before and after, and what the descriptor is, and refuses a return that is not `anon_inode:[seccomp notify]`; RECV's
+command is tried in the four forms; `notif-snoop` (the ticker reads `/proc/self/task/N/syscall` of every thread every
+15 ms for 45 s: per thread its name, its blocked and caught signals, how often it was in nanosleep, clock_gettime, getpid,
+gettid, getrandom, futex...: the engine's threads without any filter); `notif-park-test` (once a process, ten seconds
+after the first accepted authorisation: the engine's sleeping threads held for 1.5 s). Java: `NoKey.notifStart` hands
+over to the gate (the self-test alone, without `notif-log`, still runs for the log). The four files are in KawaiiDebug:
+notif-probe, notif-log, notif-snoop, notif-park-test.
+**Run 56 read.** The verdict's path (byte 0 of the answer turned): the same at 1,331 M; it parts at 1,332,000,147: both
+runs reach `ldr x27, [sp], #0x50 ; ret` (E+0x1554bd0 / E+0x1554bd4, the epilogue of a plain-code subroutine of limb
+arithmetic at E+0x1554bb8..) and return to different continuations: **E+0x2554c9c genuine, E+0x2554ed4 turned** -- the
+caller pushed the chosen one as the return address (a decode again: the compare's result picks the continuation). So the
+two stubs of design B are of one shape: "where a chosen value is used, turn the refused one into the genuine one":
+the byte-79 check: at the VM's dispatch E+0x3904210, x23 `ffa9b488` -> `ffe90fe0`; the verdict: at E+0x1554bd0 (before the
+`ret`), x30 = base+0x2554ed4 -> base+0x2554c9c. Whether a stub keyed on the refused value alone could hit a legitimate
+use (the clean run's counts of those values at those instructions) is what `--count-at` measures; its first three runs
+died silently (`--quiet` hides a Python error): **run 57 (`emu201-run57.txt`) has them again without --quiet, and the
+verdict's window recorded (v-c-win / v-s-win: 1,331,999,000 for 60,000).**
