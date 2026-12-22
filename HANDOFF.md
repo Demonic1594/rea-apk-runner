@@ -1607,3 +1607,42 @@ the limb-arithmetic subroutine, all data different. **Run 62 (`emu201-run62.txt`
 0x3904210:out/dispatch.{c,0}.regs` and `0x1554bd0:out/ret.{c,0,s}.regs`: every register at every execution of the two
 sites (481 and 5098 in the clean run) -- to find a register that tells the conditional's execution (143rd) and the
 verdict's (17th) from all the others, for the stubs' keys.
+
+**19i. 22 Dec 2026, 11:45-12:30 UTC: build 24 on the phone: the whole way works; the stubs keyed on ordinals; the window written.**
+Build 24 (pid 16502, 11:45-12:10+): `notif-probe: PASSED: 0 of 13 check(s) failed`; the gate opened; the filter on the
+main thread and, through it, on the engine's threads (10 answered by the handler: 16669, 16966, 16720, 17040, 16723,
+17453, 16718, 16727 ...); "pc at the call+0" in every "call:" line (the kernel steps the pc: the handler was right not to);
+**the sign-in accepted with the filter on, 17 renewals in a row accepted -- the first of them right after the park test
+("the park was tried for 1500 ms: 1 thread(s) held") -- and every script run (`nativeQueue -> null` in 120-160 ms)**:
+the engine sees nothing of the filter, the handler, or a watchdog held for a second and a half. By 11:57: clock_gettime
+3520, getpid 303, getrandom 40, nanosleep 138 answered. The snoop (190 threads): `/proc/self/task/N/syscall` is not
+readable for the application (names and masks only). Since 11:56:20 (the app in the background) the vendor's sign-in
+thread gets challenges but no lease from its server: Android holding the app's network with the screen off, probably.
+**The stubs (runs 59-62, 65):** at the two sites every register but the decided value is a constant of the handler (x0 is
+0 at the dispatch: the stream pointer is gone by then), and the refused values come legitimately 105 (the opcode) and 8
+(the continuation) times in a genuine run: a stub there can only key on the ORDINAL of the site's execution in the native.
+`--pairs-at` (run 61): the first dispatch that differs between the genuine answer and a zero one is the 143rd (instruction
+47,725,168); the data-dependent `ret` is the 17th arrival (byte 0 turned). So: stub 1 at E+0x3904210 (two words
+displaced) turns x23 `ffa9b488` into `ffe90fe0` when its count is 143; stub 2 at the `ret` E+0x1554bd4 turns x30
+base+0x2554ed4 into base+0x2554c9c when its count is 17; the counts in cells of the caves (E+0x249c800+0x60,
+E+0x249c8c0+0x60), zero at the window's start. `engine-analysis/emu/stub2.py BASE [--stub1 N] [--stub2 N] [--neutral]`
+makes them as `--patch-at 3:OFF:HEX` arguments; `mini/window.c` (the hook's) makes the same bytes
+(`mini/test/window_test.c`: identical). Three faults found on the way: `--patch-at` read an attribute nothing set (dead
+since the refactor of the options: run 63 patched nothing); the bytes were handed over as bytes and read as hex (run
+64); the stubs' `b.ne` skipped one word too few (run 65: the second half of an address went into the opcode at every
+dispatch: an unmapped fetch at 0x1b75bbfd9). All three fixed; **run 66 (`emu201-run63.txt`, renamed): s-neutral (both
+stubs with ordinal 0: must be the clean run), s-zero and s-79 (stub 1 only, the answer all zero / byte 79 turned; the
+ret's and the dispatch's registers at every execution: `out/ret.z1.regs`, `out/dispatch.z1.regs`)** -- what the run
+does once the byte-79 check passes, and at which arrival of the ret the verdict for a zero answer falls.
+**The window (`mini/window.c`, in the inputs as fix26-to-be; not built yet):** `windowReady` (the engine's words at the
+two places are 2.0.1's, the caves are zero: looked at once), `windowHook` (the engine's slot for malloc, found by the
+relocations of its own dynamic table read from memory and checked to hold libc's malloc, made to call `wMalloc`: called
+when the hook finds the engine and again at every `notifEnter` until it holds), `windowArm` (Java, right before the
+native), `windowIn` (at the native's first malloc: `notifPark(1, 1500)` -- at least one thread held, or the window is
+not opened -- then the caves written (their pages left writable for the counts), then the sites: stub 2 first, stub 1),
+`windowOut` (Java, as soon as the native answered: the sites back, the caves zeroed, the park off, the counts logged),
+`windowWait` (every `notifEnter`: no other native starts while the window is open), `windowOrdinals` (the file
+KawaiiDebug/window-ordinals). Java: `offlineAuthorize` gives 80 zero bytes and arms/closes the window;
+`logAuthzResult` closes it; `setJavaDeadline` finds the session's volatile static long by the stub class (2.0.1's
+session class n2 has `n : J volatile` too: read from the vendor's dex with `/tmp/opencode/cap201/dexcls.py`); the
+file patch-engine means the window on 2.0.1 (the patches of 1.9.4 are not looked for).
