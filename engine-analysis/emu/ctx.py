@@ -770,13 +770,17 @@ def main():
             if o.unpatch_when:
                 def mk_unp(u_):
                     def on_cell(uc, access, address, size, value, ud):
+                        u_[6] += 1
+                        if u_[6] <= 2:
+                            print("ctx: --unpatch-when: a write of %d byte(s) at 0x%x (the cell is 0x%x) at instruction %d" % (size, address, u_[0], e.icount), flush=True)
                         if u_[3] is None and any(uc.mem_read(u_[0], 8)):
                             u_[3] = e.icount + u_[1]
                     return on_cell
                 for spec_ in o.unpatch_when:
                     a_, d_, off_, len_ = (int(x_, 0) for x_ in spec_.split(":"))
-                    unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_])
+                    unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_, 0])
                     e.uc.hook_add(UC_HOOK_MEM_WRITE, mk_unp(unp[-1]), begin=a_, end=a_ + 7)
+                print("ctx: --unpatch-when: watching 0x%x (the stub's acted cell) for the bytes E+0x%x..+0x%x" % (unp[0][0], unp[0][2], unp[0][2] + unp[0][6]), flush=True)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
