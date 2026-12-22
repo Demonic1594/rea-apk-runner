@@ -669,8 +669,9 @@ def main():
                     budget[0] = min(slice_, lim)
                 elif o.trace_from is not None and done + slice_ > n0:
                     budget[0] = n0 - done                         # the last bare slice ends exactly where the recording is to begin
+                b0 = budget[0]
                 e.uc.emu_start(pc if k == 0 else e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
-                n = slice_ - max(0, budget[0])
+                n = b0 - max(0, budget[0])                   # what this slice ran: its budget less what is left of it
                 done += n
                 k += 1
                 budget[0] = slice_
