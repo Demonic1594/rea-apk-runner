@@ -385,6 +385,10 @@ class Emu:
         self.uc.reg_write(PC, self.uc.reg_read(LR) if lr is None else lr)
 
     def time(self):
+        """the wall clock in seconds; with --wall-ns the exact nanoseconds (the engine's own stored reading of a capture),
+        the clocks moving on at the same rate as before: half a nanosecond an instruction"""
+        if getattr(self.o, "wall_ns", None) is not None:
+            return (self.o.wall_ns + self.icount // 2) // 1000000000
         return int(self.o.clock) + self.icount // 2000000000
 
     # ------------------------------------------------------------ images
@@ -1449,6 +1453,14 @@ def sys_clock(e, a):
     """clock_gettime: clock 0 is the wall clock, clocks 1 and 7 (monotonic, boottime) count from the phone's boot"""
     sec = e.time()
     boot = getattr(e.o, "boot_epoch", None)
+    if getattr(e.o, "boot_ns", None) is not None and a[0] in (1, 7):     # --boot-ns: the exact nanoseconds of the boottime clock
+        t = e.o.boot_ns + e.icount // 2
+        e.wr(a[1], struct.pack("<qq", t // 1000000000, t % 1000000000))
+        return 0
+    if getattr(e.o, "wall_ns", None) is not None and a[0] not in (1, 7):
+        t = e.o.wall_ns + e.icount // 2
+        e.wr(a[1], struct.pack("<qq", t // 1000000000, t % 1000000000))
+        return 0
     if a[0] in (1, 7) and boot is not None:
         t = int(e.o.clock_f * 1000000000) - int(boot * 1000000000)
         if t < 0:
