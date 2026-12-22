@@ -127,7 +127,7 @@ jobs:
           set -euo pipefail
           cd work
           rm -f out/*.bin out/*.idx
-          cp cap192/*/*.calls.txt cap192/*/*.jni.txt cap192/*/*.reads.txt cap192/*/*.imports.txt cap192/*/*.data.txt cap192/*/*.tail.txt cap192/*/*.live cap192/*/*.wl out/ 2>/dev/null || true
+          cp cap192/*/*.calls.txt cap192/*/*.callsat.txt cap192/*/*.jni.txt cap192/*/*.reads.txt cap192/*/*.imports.txt cap192/*/*.data.txt cap192/*/*.tail.txt cap192/*/*.live cap192/*/*.wl out/ 2>/dev/null || true
           zip -qr emu201-results.zip out
           cd ..
           ls -la work/emu201-results.zip | awk '{print $5, $9}'
