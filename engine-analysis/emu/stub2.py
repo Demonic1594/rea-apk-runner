@@ -92,7 +92,8 @@ def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix
     (the engine CRCs its code inside the native: E+0x3904210 is read 103.7 M instructions after the 143rd dispatch)"""
     body = list(prefix) + mov3(16, count) + [LDR_W17_X16, ADD_W17, STR_W17]
     body += mov3(16, refused)
-    body += [cmp_rr(value_reg, 16), b_ne(9)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(4)] + mov3(16, count + 8) + [STR_W17] + mov3(genuine_reg, genuine)
+    body += [cmp_rr(value_reg, 16), b_ne(12)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(7)] + mov3(16, count + 8) + [STR_W17] + mov3(genuine_reg, genuine)
+    # the first b.ne skips the 12 words up to the suffix; the second the 7 words it has not skipped: the acted store too
     return body + list(suffix)
 
 
