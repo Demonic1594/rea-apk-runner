@@ -1309,3 +1309,31 @@ What they touch in the engine's data (`/tmp/opencode/emu21/*/out`, `datasum.py`)
       have to be parked for the window (its thread found by a GOT hook on pthread_create; a signal whose handler sleeps).
    The shortcuts that need less knowledge: the capability block of a genuine sign-in saved and written back with a fresh issue
    time (if word0 does not depend on the time or on K) -- for the friend's phone only if nothing in it is bound to the device.
+
+**19b. 22 Dec 2026, 00:25-01:30 UTC: the long path made traceable (--watch, --trace-from); where the writes fall.**
+`nativeAuthorize` accepted is 1.39 MILLIARD instructions in the emulator (1,390,970,420; 155 M blocks): too long for the fetch hook
+(a fetch log did not end in 25 min), and "bare" is bare only since the code hook from 0 to 0 for a return to lr = 0 was taken
+out (it was a hook on every instruction: begin=0, end=0 is the whole memory in Unicorn). Two options now (ctx.py):
+- `--watch LO:HI[:SLICE]`: the run goes in slices that end where a block begins (a block hook with a budget of instructions
+  calls emu_stop before the block that would cross it: after a count-stop the PC register reads 0, so emu_start's count cannot
+  be used to resume); after each slice the bytes E+LO..E+HI are compared with those of the start, and the first slice in which
+  they differ is reported: "changed in slice K, between instruction A and B (--trace-from A)". One Python call a block: the
+  whole native in 2 to 5 min.
+- `--trace-from N[:LIMIT]` with `--live FILE`: the last bare slice is cut to end exactly at N; there the recording of --live
+  (lively.py: one line an instruction, with the registers and the accesses, with the writers of what is read) is put on, and
+  the translated code is flushed (without that, code translated earlier ran without the hooks: 2,745 lines of 400,000).
+  `engine-analysis/livesum.py LIVE` says what a recording contains.
+- Pitfalls met on the way (each a run): a block's size is in bytes (the counts were 4x too many); the first slice must start
+  at the native's entry (the PC register is not set before emu_start); a cut slice's count is its own budget, not the slice's;
+  the block that stops a slice is not run, so it is not counted (the counts of --watch and --trace-from differed by up to a
+  few hundred thousand).
+With the count right (run 33, slices of 20,000): the capability block's word 0 (E+0x26e7d40) is written between instruction
+1,388,938,720 and 1,388,958,715; its secret (E+0x26e7d60..da0) in the next slice; the 16 bytes at E+0x26e7e00 are zeroed
+between 1,389,298,387 and 1,389,318,354; the flag E+0x26e3fe8 is set between 1,390,577,099 and 1,390,597,093. What stands
+after E+0x26e7da0 is a pthread mutex (40 bytes, zeroed: its init), and the table memset(0x1800) after it.
+The writes of the block as `--io-data` saw them (guest stores): [E+0x26e7d40] = 0x3277bfc2000 (pc E+29ef80c), [d48] = the lease's
+time 0x6b29737a, [d50] = 0x08f3a523056c13a07, [d58] = 1, then 64 bytes d60..d9f (pcs E+412d8c0, E+3ca3ba8, E+422e0d4, E+287ae68,
+E+42bc5cc, E+42f5b30); at the renewal the same places held 0x335b3c362dd, 1797878711, 0xdca944f030126333, 2, and 64 other
+bytes. (The sign-in's block carries the number 1, the renewal's 2: a count of authorisations.)
+Run 34 was recording 120,000 instructions from 1,388,900,000 (`cap-6814-1-authorize.block.live`) when this was written: the
+slice.py/lively.py tools read such a file (a backward slice from the store of a word of the block says what it is made of).
