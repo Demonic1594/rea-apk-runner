@@ -91,6 +91,8 @@ def main():
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
     ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
+    ap.add_argument("--watch", default=None, help="LO:HI[:SLICE] (hex, engine-relative): run bare in slices of SLICE instructions (default 2,000,000) and stop after the first slice in which the bytes E+LO..E+HI changed: says after how many instructions (the path is too long for a fetch log: 21 Dec 2026, the accepted authorisation is 24 M+ fetches)")
+    ap.add_argument("--trace-from", default=None, help="N[:LIMIT]: run bare for N instructions, then record every instruction from there (--live's recording: to the file --live names) until the native returns or LIMIT more instructions (default 6,000,000): the second run, after --watch said where")
     ap.add_argument("--patch-at", action="append", default=[], help="N:OFF:HEXBYTES (hex): bytes put at E+OFF when the run makes its N-th call (through the table of imports or a system call) -- when is a change of the code first seen?")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
@@ -454,7 +456,24 @@ def main():
         e.uc.hook_add(UC_HOOK_MEM_READ, tracker.on_read, begin=0, end=0xffffffffffffffff)
         e.uc.hook_add(UC_HOOK_MEM_WRITE, tracker.on_write, begin=0, end=0xffffffffffffffff)
     live = None
+    live_hooks = []
     window = None                                           # a window (--live-at): emu/window.py
+
+    def start_live():
+        """the recording of --live, put on in the middle of a run (--trace-from): every instruction with its registers and accesses"""
+        nonlocal live
+        if live is not None or not o.live:
+            return
+        import taint as taintmod
+        import lively
+        taintmod.arm64(A)
+        lively.bind(A)
+        lmd_ = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+        lmd_.detail = True
+        live = lively.Live(lmd_, base, open(o.live, "w"), base + P["vmcode"][0], base + P["vmcode"][1])
+        live_hooks.extend([e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1),
+                           e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff),
+                           e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)])
     if o.live:
         import taint as taintmod
         import lively
@@ -625,7 +644,44 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
+        if o.watch is None and o.trace_from is None:
+            e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
+        else:                                               # in slices, bare: nothing in Python between them but a look
+            wparts = o.watch.split(":") if o.watch else None
+            slice_ = int(wparts[2], 0) if wparts and len(wparts) > 2 else 2000000
+            watched = (int(wparts[0], 0), int(wparts[1], 0)) if wparts else None
+            before = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0])) if watched else b""
+            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
+            done, k = 0, 0
+            t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
+            while e.stopped is None:
+                if o.trace_from is not None and done >= n0 and live is None:
+                    start_live()
+                    print("ctx: recording from instruction %d on (slice %d)" % (done, k), flush=True)
+                n = slice_ if live is None else min(slice_, lim)
+                e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=n)
+                done += n
+                k += 1
+                if live is not None:
+                    lim -= n
+                    if lim <= 0:
+                        e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (int(o.trace_from.split(":")[1], 0) if ":" in o.trace_from else 6000000, n0)
+                        break
+                    continue
+                if watched and e.stopped is None:
+                    now = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0]))
+                    if now != before:
+                        e.stopped = "watch: E+0x%x..0x%x changed in slice %d, that is between instruction %d and %d (--trace-from %d)" % (
+                            watched[0], watched[1], k, done - n, done, done - n)
+                        for i_ in range(0, len(now), 8):
+                            if now[i_:i_ + 8] != before[i_:i_ + 8]:
+                                log("ctx:   E+0x%x: %s -> %s" % (watched[0] + i_, before[i_:i_ + 8].hex(), now[i_:i_ + 8].hex()))
+                        break
+                if done >= o.max_instructions:
+                    e.stopped = "instruction limit (in slices)"
+                    break
+            if live is not None and live_hooks:              # the recording stays to the end: it is finished where --live's is
+                pass
         if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
             window.open()                                                  # ... from where its pc points: at the fetch's load, or at the entry of the block after it
             e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),
