@@ -83,6 +83,7 @@ def main():
     ap.add_argument("--clock", type=int, default=1796704000)
     ap.add_argument("--time-shift", type=float, default=0.0, help="seconds added to every clock the engine reads (for a decision that depends on the time)")
     ap.add_argument("--dump-data", default=None, help="PREFIX: at the end the engine's data pieces of this state (the ranges of the capture's STEM-dataNNN.idx) are written to PREFIX-dataNNN.bin, to compare with what the phone had")
+    ap.add_argument("--peek-abs", action="append", default=[], help="ADDR:LEN (hex): at the end the LEN bytes at the absolute address ADDR are printed (our cells: what a stub copied out)")
     ap.add_argument("--peek", action="append", default=[], help="LO:HI (from the engine's load address): at the end the bytes in that range are printed in the log, as hex (what a native left in the engine's data)")
     ap.add_argument("--patch", default="", help="OFF:HEXBYTES,...: bytes written into the engine's code before the run, at OFF from its load address (an experiment on one instruction; HEXBYTES little-endian)")
     ap.add_argument("--tamper", default="", help="N:OFFSET:BIT,...: in the N-th byte-array region Java hands the native, flip that bit of that byte; N:fill:BYTE: the whole region made of that byte (experiments on decisions that depend on the lease, its signature or a permit)")
@@ -1049,6 +1050,9 @@ def main():
         lo_, hi_ = (int(x, 0) for x in part.split(":"))
         hi_ = min(hi_, lo_ + 1024)
         print("ctx: peek E+0x%x..0x%x: %s" % (lo_, hi_, bytes(e.uc.mem_read(base + lo_, hi_ - lo_)).hex()), flush=True)
+    for pk_ in o.peek_abs:
+        a_, l_ = (int(x_, 0) for x_ in pk_.split(":"))
+        print("ctx: peek-abs 0x%x..0x%x: %s" % (a_, a_ + l_, bytes(e.uc.mem_read(a_, l_)).hex()), flush=True)
     if e.jnicalls:
         with open(o.stem + ".jni.txt", "w") as jf:
             for nm, ar, lrr in e.jnicalls:
