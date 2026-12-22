@@ -667,7 +667,7 @@ def main():
                     print("ctx: recording from instruction %d on (slice %d)" % (done, k), flush=True)
                 if live is not None:
                     budget[0] = min(slice_, lim)
-                e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
+                e.uc.emu_start(pc if k == 0 else e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
                 n = slice_ - max(0, budget[0])
                 done += n
                 k += 1
