@@ -1699,3 +1699,57 @@ function of x22, and the genuine continuation of the byte-79 branch is a constan
 x22 and x24 (`--set1 x22=+0x3114a00,x24=0xfc94bd6f`, stub2.py's default; `W_CONT1_X22`, `W_CONT1_X24` in window.c).
 **Run 85:** the first offset was misread (0x211ea00 for 0x3114a00): the machine read on at base+0x211ea00 and died 3,500
 instructions later. Run 86: the corrected stub, the whole native.
+
+**19k. 22 Dec 2026, 15:30-18:10 UTC: stub 1 confirmed (taken out at once, the checksums pass); the signature's verdict is a
+dispatch; and the third lock: the answer's last 16 bytes (the seal) are a key of the session.**
+**`--unpatch-when` (runs 87-94):** a write hook on the acted cell does not see the stub's store (a second write to a page
+whose first one went through the slow path: runs 90-93), so the cell is read every 256 instructions at a block's start,
+and the stop is asked for at every block's start until the main loop has done it (a first ask is lost while the stub's
+blocks are new to the translator). Run 94: the stub acting at the 36th dispatch is out 700 instructions later.
+**Run 95 (the zero answer, stub 1 with the whole continuation, taken out D instructions after it acted):** D = 0, 100 M,
+103 M: the run passes every checksum of the code (the dispatch's site is read 103.71 M instructions after the stub acted)
+and dies at 1,188,383,692; D = 104 M: refused at 258,506,005 (the checksum). So a stub that is out of the code within
+100 M instructions of acting is invisible to the engine: the build's watching thread has microseconds against 50 ms.
+**Runs 96-100 (what the machine needs after the byte-79 branch):** at 1,183,561,615 (the 157th dispatch) the machine
+reads the answer's qwords into a SHA-512 (its constants 6a09e667f3bcc908, 3c6ef372fe94f82b are in the VM's slots) and
+at 1,188,383,692 it dereferences a pointer that came out of it (`ldr x7,[x8]` at E+0x43ab700 then `ldrb [x7]`): with the
+genuine last 16 bytes of the answer it is a pointer into the VM's frame (0x76f0a1db40); with zeros, random bytes, or
+the seal of another capture, garbage (0x8f2041e98b5f67be). The 80 bytes = signature (64) + seal (16), as the Java hands
+them (`n2.a`: Base64(signature) then Base64(seal), HANDOFF 14). The signature's bytes do not matter there: zeros or
+random with the genuine seal go on. The value read at the 157th dispatch is the seal's first qword.
+**The seal is the session's:** in the heap pieces of the two captures (the 80-byte array 868 bytes after the lease's,
+`/tmp/opencode/cap201/sealhunt.py`: only SHA-256 prefixes are ever printed) the seal of pid 6814 hashes to
+64d557de19c9aa72.., that of pid 21383 (the refused genuine sign-in of 06:49) to 85bbfd5e99c804d2..: different. And
+pid 21383's seal in pid 6814's replay (the genuine signature kept): the same unmapped read at 1,188,383,692. The seal's
+bytes are nowhere in the engine's data or on the thread's stack at the entry of begin, beginauthorization or authorize
+(every piece searched, six byte orders), nor on the stack at any moment of beginauthorization (466 M instructions,
+slices of 20,000: `--watch-stack` on each of its qwords) or of begin. No simple relation with the challenge's parts,
+the lease's lines or the engine's 96-byte challenge string (all tested). So the server computes it, and the engine's
+machine needs it as a key for data of the session: a third lock, and one that cannot be replayed.
+**The signature's verdict (runs 100, k-seal: zeros then the genuine seal):** the dispatches are the clean run's up to
+#422; then k-seal's #424 (instruction 1,378,018,194) has x22 = base+0x3dd16ab, x23 `ffa9b488`, x24 fc3458a9, where
+the clean run's #423 (1,378,840,380) has x22 = base+0x372664d, x23 `ffe90fe0`, x24 fcf792a4. The place base+0x3dd16ab
+is visited by no genuine dispatch (481) and by the refused one only (also in the random-signature run, at its own
+refusal): the verdict's refused continuation is unique, so a stub keyed on it needs no ordinal. The `ret` at
+E+0x1554bd4 is NOT the verdict: its 6 "turned" continuations (x30 = E+0x15527a0) are the genuine run's own (arrivals
+#1, 254, 1789, 2042, 3577, 4846); a refused run simply has them at other arrivals (#4838 with byte 0 turned, #4822
+with the zero signature). stub2.py rewritten: both stubs at the dispatch E+0x3904210; stub 2 keyed on x22 =
+base+0x3dd16ab and x23 refused, setting base+0x372664d, ffe90fe0, fcf792a4; in at call 38 (the 2nd memset after the
+window). `mini/window.c` still has the ret-site stub 2 and the old constants: to be redone from stub2.py.
+**The emulator runs on the box now too:** `/tmp/opencode/venv/bin/pip install unicorn` (2.1.4, aarch64): bare replays
+at 6 M instructions a second (beginauthorization 466 M in 75 s; authorize 1.39 G in 4-5 min), `EMU_UID=10683`, the
+outputs under `out/` of the working directory; the captures' pieces are read without running anything
+(`sealhunt.py`, `capobj.py`). The 21383 bundle on `targets` has no `.ctx.json`: its natives cannot be replayed from
+it (the relocated image of 21 Dec is not in it either).
+**Where this leaves the bypass of 2.0.1:** the byte-79 branch and the signature's verdict are forced (two stubs, each
+out of the code the moment it is done); what remains is the seal: 16 bytes per session that only the vendor's server
+produces, without which the machine dereferences garbage (on the phone: a SIGSEGV in the engine's thread at sign-in).
+Ways forward, none started: (1) what the machine does with the seal's SHA-512 -- which data it decodes and where that
+data was encoded (the encoding must have happened in this process, under a key it could compute: begin's "160 bytes ...
+functions of the clock at under a microsecond and of the pid"); a trace of beginauthorization around the making of the
+challenge's part 2 (`--watch-stack` on part 2's qwords) is the next reading; (2) capture the seal live: in a genuine
+sign-in (a free window) the answer's 16 bytes are in the Java heap for a moment -- the hook (or NoKey) can keep them,
+but they are the session's: the next session's data would be encoded under another one, unless the engine's data of a
+session can be made to last (the lease lasts two minutes; a renewal makes a new session); (3) a build that never
+crashes: a stub at E+0x43ab700 (the dereference) is not enough -- the garbage flows on; the honest answer is that the
+window's stubs are not shipped until the seal is understood.
