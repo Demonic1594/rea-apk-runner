@@ -1734,8 +1734,12 @@ refusal): the verdict's refused continuation is unique, so a stub keyed on it ne
 E+0x1554bd4 is NOT the verdict: its 6 "turned" continuations (x30 = E+0x15527a0) are the genuine run's own (arrivals
 #1, 254, 1789, 2042, 3577, 4846); a refused run simply has them at other arrivals (#4838 with byte 0 turned, #4822
 with the zero signature). stub2.py rewritten: both stubs at the dispatch E+0x3904210; stub 2 keyed on x22 =
-base+0x3dd16ab and x23 refused, setting base+0x372664d, ffe90fe0, fcf792a4; in at call 38 (the 2nd memset after the
-window). `mini/window.c` still has the ret-site stub 2 and the old constants: to be redone from stub2.py.
+base+0x3dd16ab and x23 refused, no ordinal (its key is unique: a first form with ordinal 1 never fired, since the
+dispatch runs a hundred times between the 38th call and the verdict), setting base+0x372664d, ffe90fe0, fcf792a4; in
+at call 38 (the 2nd memset after the window), out when its acted cell is written. `mini/window.c` has the same two
+stubs now (`wStub` = dispatch_stub; the watcher takes stub 1 out when it acted or its ordinal passed, stub 2 only when
+it acted; `window_expected.txt` is stub2.py's output: the test passes on the box), and the README of the build inputs
+says the window is not shipped.
 **The emulator runs on the box now too:** `/tmp/opencode/venv/bin/pip install unicorn` (2.1.4, aarch64): bare replays
 at 6 M instructions a second (beginauthorization 466 M in 75 s; authorize 1.39 G in 4-5 min), `EMU_UID=10683`, the
 outputs under `out/` of the working directory; the captures' pieces are read without running anything
