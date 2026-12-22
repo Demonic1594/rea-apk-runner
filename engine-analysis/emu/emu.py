@@ -150,12 +150,14 @@ class Tamper:
     the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
 
     def __init__(self, spec):
-        self.spec, self.fill, self.show, self.n, self.done = {}, {}, {}, 0, []
+        self.spec, self.fill, self.show, self.hexy, self.n, self.done = {}, {}, {}, {}, 0, []
         for part in spec.split(","):
             if part.strip():
                 a, b, c = part.split(":")
                 if b == "fill":                               # N:fill:BYTE - the whole region made of that byte
                     self.fill[int(a)] = int(c, 0)
+                elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
+                    self.hexy[int(a)] = bytes.fromhex(c)
                 elif b == "show":                              # N:show:0 - the region as text in the log
                     self.show[int(a)] = int(c, 0)
                 else:
@@ -171,6 +173,10 @@ class Tamper:
         if self.n in self.fill:
             data[:] = bytes([self.fill[self.n]]) * len(data)
             self.done.append("tamper: byte-array region %d (%d byte(s)) filled with 0x%02x" % (self.n, len(data), self.fill[self.n]))
+            return
+        if self.n in self.hexy:
+            data[:] = self.hexy[self.n][:len(data)].ljust(len(data), b"\x00")
+            self.done.append("tamper: byte-array region %d (%d byte(s)) made the %d byte(s) given" % (self.n, len(data), min(len(data), len(self.hexy[self.n]))))
             return
         for off, bit in self.spec.get(self.n, []):
             data[off % len(data)] ^= 1 << bit
