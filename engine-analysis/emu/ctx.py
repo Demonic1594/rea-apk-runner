@@ -650,9 +650,15 @@ def main():
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
-            slice_ = int(wparts[2], 0) if wparts and len(wparts) > 2 else 2000000
+            slice_ = int(wparts[2], 0) if wparts and len(wparts) > 2 and wparts[2] else 2000000
+            # LO:HI[:SLICE][:VALUE]: engine-relative, or absolute when LO is 32 bits or more (the thread's stack is at 0x76f0...);
+            # with VALUE (hex): the run stops when the bytes LO..HI ARE that value (right-aligned), not when they differ from the start's
             watched = (int(wparts[0], 0), int(wparts[1], 0)) if wparts else None
-            before = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0])) if watched else b""
+            wabs = bool(watched and watched[0] >= 0x100000000)
+            wval = int(wparts[3], 0) if wparts and len(wparts) > 3 and wparts[3] else None
+            waddr = (lambda a: a if wabs else base + a)
+            before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
+            wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
             done, k = 0, 0
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
@@ -694,10 +700,10 @@ def main():
                         break
                     continue
                 if watched:
-                    now = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0]))
-                    if now != before:
-                        e.stopped = "watch: E+0x%x..0x%x changed in slice %d, that is between instruction %d and %d (--trace-from %d)" % (
-                            watched[0], watched[1], k, done - n, done, done - n)
+                    now = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0]))
+                    if now == wbytes if wbytes is not None else now != before:
+                        e.stopped = "watch: %s0x%x..0x%x %s in slice %d, that is between instruction %d and %d (--trace-from %d)" % (
+                            "E+" if not wabs else "", watched[0], watched[1], "took the value asked for" if wbytes is not None else "changed", k, done - n, done, done - n)
                         for i_ in range(0, len(now), 8):
                             if now[i_:i_ + 8] != before[i_:i_ + 8]:
                                 log("ctx:   E+0x%x: %s -> %s" % (watched[0] + i_, before[i_:i_ + 8].hex(), now[i_:i_ + 8].hex()))
