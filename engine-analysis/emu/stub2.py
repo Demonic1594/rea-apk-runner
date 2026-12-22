@@ -82,26 +82,30 @@ LDR_W17_X16, ADD_W17, STR_W17 = 0xb9400211, 0x11000631, 0xb9000211   # ldr w17, 
 STP_16_17, LDP_16_17 = 0xa9be47f0, 0xa8c247f0     # stp x16, x17, [sp, #-32]! ; ldp x16, x17, [sp], #32
 
 
-CELLS_OFF = 0x249c880                          # the stubs' cells: in the tail of the natives' segment, past stub 1 (0x7c bytes): stub 1's count at
-                                                # +0, the count again once it has acted at +4; stub 2's at +8 and +12. The engine never reads or writes
+CELLS_OFF = 0x249c9c0                          # the stubs' cells: in the tail of the natives' segment, past both caves (stub 1 may be 40 words
+                                                # = 0xa0 bytes): stub 1's count at +0, the count again once it has acted at +4; stub 2's at +8 and +12. The engine never reads or writes
                                                 # the tail (run 79: --reads-at and --writelog on E+0x249c800..0x249d000, clean: nothing); the build keeps
                                                 # its cells in a variable of the hook (window.c): the stubs' words differ only in the address
 
 
-def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix, count, acted):
+def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix, count, acted, extra=()):
     """the stub's body: prefix (the frame made, the flags saved), the count kept, `if <value_reg> == refused and the
     count == ordinal: the count into the acted cell, <genuine_reg> = genuine`, the flags and the registers back, suffix.
     The acted cell is what the build's watching thread waits for: the stub is taken out of the engine's code at once
     (the engine CRCs its code inside the native: E+0x3904210 is read 103.7 M instructions after the 143rd dispatch)"""
     body = list(prefix) + mov3(16, count) + [LDR_W17_X16, ADD_W17, STR_W17]
     body += mov3(16, refused)
-    body += [cmp_rr(value_reg, 16), b_ne(12)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(7)] + mov3(16, acted) + [STR_W17] + mov3(genuine_reg, genuine)
-    # the first b.ne skips the 12 words up to the suffix; the second the 7 words it has not skipped: the acted store too
+    # the first b.ne skips the 12 words and the extras up to the suffix; the second the 7 words and the extras it has not
+    # skipped: the acted store too
+    tail = mov3(16, acted) + [STR_W17] + mov3(genuine_reg, genuine) + [w for r_, v_ in extra for w in mov3(r_, v_)]
+    body += [cmp_rr(value_reg, 16), b_ne(12 + 3 * len(extra))] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(7 + 3 * len(extra))] + tail
     return body + list(suffix)
 
 
-def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells):
-    body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17], cells, cells + 4)
+def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells, extra=()):
+    """--set1 REG=VALUE,...: on the match these registers are set too (the genuine continuation of the branch: at the 143rd
+    dispatch x22, the place the machine goes on reading at, and x24, the state of its decoding, differ with the opcode)"""
+    body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17], cells, cells + 4, extra)
     body.append(0)
     body[-1] = b_to(cave + 4 * (len(body) - 1), site + 8)
     place = [STP_16_17, b_to(site + 4, cave)]
@@ -176,13 +180,18 @@ def main():
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF   # --cells ADDR: where the stubs' cells are (absolute)
     site1, site2 = 0x3904210, 0x1554bd4
+    extra = []
+    if "--set1" in args:                                  # REG=VALUE (hex; +OFF: the engine's load address plus OFF),...
+        for part_ in args[args.index("--set1") + 1].split(","):
+            r_, v_ = part_.split("=")
+            extra.append((int(r_[1:], 0), base + int(v_[1:], 0) if v_.startswith("+") else int(v_, 0)))
     w0, w1 = words(engine_dir, site1, site1 + 4)   # add x14, x14, w23, sxtw ; add x1, x15, x2
     if (w0, w1) != (0x8b37c1ce, 0x8b0201e1) or tuple(words(engine_dir, site2, site2 - 4)) != (0xd65f03c0, 0xf84507fb):
         sys.exit("stub2.py: the words at the sites are not those of 22 Dec 2026 (pid 6814's engine): another build")
     cave1, cave2 = 0x249c800, 0x249c8c0
     out = []
     if only in (None, 1):
-        body, place = stub1(site1, cave1, w0, w1, 0xffa9b488, 0xffe90fe0, ord1, base, cells)
+        body, place = stub1(site1, cave1, w0, w1, 0xffa9b488, 0xffe90fe0, ord1, base, cells, extra)
         out += ["--patch-at", "%d:0x%x:%s" % (at, cave1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site1, pack(place))]
     if only in (None, 2):
         body, place = stub2(site2, cave2, base + 0x2554ed4, base + 0x2554c9c, ord2, base, cells)
