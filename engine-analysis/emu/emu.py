@@ -30,6 +30,7 @@ import bisect
 import ctypes
 import mmap
 import os
+import random
 import re
 import struct
 import sys
@@ -150,7 +151,7 @@ class Tamper:
     the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
 
     def __init__(self, spec):
-        self.spec, self.fill, self.show, self.hexy, self.n, self.done = {}, {}, {}, {}, 0, []
+        self.spec, self.fill, self.show, self.hexy, self.but, self.n, self.done = {}, {}, {}, {}, {}, 0, []
         for part in spec.split(","):
             if part.strip():
                 a, b, c = part.split(":")
@@ -158,6 +159,8 @@ class Tamper:
                     self.fill[int(a)] = int(c, 0)
                 elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
                     self.hexy[int(a)] = bytes.fromhex(c)
+                elif b in ("zerobut", "randbut"):              # N:zerobut:LO:HI - all bytes zero but LO..HI (kept); N:randbut:LO:HI:SEED - all bytes
+                    self.but[int(a)] = (b, int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0) if b == "randbut" else 0)   # others' (a
                 elif b == "show":                              # N:show:0 - the region as text in the log
                     self.show[int(a)] = int(c, 0)
                 else:
@@ -173,6 +176,16 @@ class Tamper:
         if self.n in self.fill:
             data[:] = bytes([self.fill[self.n]]) * len(data)
             self.done.append("tamper: byte-array region %d (%d byte(s)) filled with 0x%02x" % (self.n, len(data), self.fill[self.n]))
+            return
+        if self.n in self.but:
+            kind, lo, hi, seed = self.but[self.n]
+            new = bytearray(len(data))
+            if kind == "randbut":
+                random_ = random.Random(seed)
+                new[:] = random_.randbytes(len(data))
+            new[lo:hi] = data[lo:hi]
+            data[:] = bytes(new)
+            self.done.append("tamper: byte-array region %d (%d byte(s)): %s outside the bytes %d..%d, which are kept" % (self.n, len(data), "zeros" if kind == "zerobut" else "random bytes", lo, hi))
             return
         if self.n in self.hexy:
             data[:] = self.hexy[self.n][:len(data)].ljust(len(data), b"\x00")
