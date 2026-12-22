@@ -15,13 +15,19 @@ start: the cave is zero in the image, and the build zeroes it when the window op
 
   1. the early check of the answer's byte 79: the machine's dispatch E+0x3904210 `add x14, x14, w23, sxtw` ... `br x14`
      (E+0x3904224): the decoded opcode in x23 is ffe90fe0 genuine and ffa9b488 turned, on the 143rd execution (the first
-     that differs between a genuine answer and a zero one; the default of --stub1). Two words displaced.
+     that differs between a genuine answer and a zero one; the default of --stub1, 140 since the window). Two words displaced.
   2. the verdict on the signature: `ldr x27, [sp], #0x50 ; ret` (E+0x1554bd0 / E+0x1554bd4), the epilogue of a subroutine
      of plain code: the continuation in x30 is base+0x2554c9c genuine and base+0x2554ed4 turned (17th arrival in a run with
      byte 0 of the answer turned: the default of --stub2; 0 = no stub 2). One word displaced.
 An ordinal of 0 makes a stub that never fires (neutral: a run with it must be the clean run).
-The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0, their counts at +0x70: past the
+The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0, their cells at +0xb0 and +0xb8: past the
 checksummed E+0x249c7e1). x16 and x17 are the scratch (the IP registers: dead across any call); the flags are kept.
+The ordinals count from the window's opening (the 3rd call): the native's 143rd dispatch is the stub's 140th.
+
+The engine CRCs its code inside the native (22 Dec 2026, HANDOFF 19j): the dispatch's site is read 103.7 M instructions
+after the stub acted, the ret's site at 431 M (before its 17th arrival at 1331 M). So a stub is taken out of the code as
+soon as it has acted (the build's watching thread; the emulator's --unpatch-when on the acted cell), and stub 2 is put in
+only after the checksum of the natives' segment (--patch-at a call past 559 M).
 """
 import os
 import re
@@ -76,19 +82,23 @@ LDR_W17_X16, ADD_W17, STR_W17 = 0xb9400211, 0x11000631, 0xb9000211   # ldr w17, 
 STP_16_17, LDP_16_17 = 0xa9be47f0, 0xa8c247f0     # stp x16, x17, [sp, #-32]! ; ldp x16, x17, [sp], #32
 
 
-def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix):
+CELL_COUNT, CELL_ACTED = 0xb0, 0xb8               # the stub's two cells, at the end of its cave: the count, and the count again once it has acted
+
+
+def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix, count):
     """the stub's body: prefix (the frame made, the flags saved), the count kept, `if <value_reg> == refused and the
-    count == ordinal: <genuine_reg> = genuine`, the flags and the registers back, suffix"""
-    body = list(prefix) + mov3(16, 0) + [LDR_W17_X16, ADD_W17, STR_W17]
+    count == ordinal: the count into the acted cell, <genuine_reg> = genuine`, the flags and the registers back, suffix.
+    The acted cell is what the build's watching thread waits for: the stub is taken out of the engine's code at once
+    (the engine CRCs its code inside the native: E+0x3904210 is read 103.7 M instructions after the 143rd dispatch)"""
+    body = list(prefix) + mov3(16, count) + [LDR_W17_X16, ADD_W17, STR_W17]
     body += mov3(16, refused)
-    body += [cmp_rr(value_reg, 16), b_ne(3)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(3)] + mov3(genuine_reg, genuine)
+    body += [cmp_rr(value_reg, 16), b_ne(9)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(4)] + mov3(16, count + 8) + [STR_W17] + mov3(genuine_reg, genuine)
     return body + list(suffix)
 
 
 def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
-    count = base + cave + 0x70
-    body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17])
-    body[2:5] = mov3(16, count)                     # the count's cell (count_then wrote a zero address there)
+    count = base + cave + CELL_COUNT
+    body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17], count)
     body.append(0)
     body[-1] = b_to(cave + 4 * (len(body) - 1), site + 8)
     place = [STP_16_17, b_to(site + 4, cave)]
@@ -96,9 +106,8 @@ def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
 
 
 def stub2(site, cave, refused, genuine, ordinal, base):
-    count = base + cave + 0x70
-    body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0])
-    body[3:6] = mov3(16, count)
+    count = base + cave + CELL_COUNT
+    body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0], count)
     place = [b_to(site, cave)]
     return body, place
 
@@ -160,7 +169,7 @@ def main():
     if engine_dir is None:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
-    ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 143
+    ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 17
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     site1, site2 = 0x3904210, 0x1554bd4

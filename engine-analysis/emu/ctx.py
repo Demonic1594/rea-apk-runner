@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
+    ap.add_argument("--unpatch-when", action="append", default=[], help="ADDR:DELAY:OFF:LEN (hex): in a sliced run, when the 8 bytes at the absolute address ADDR stop being zero (a stub's cell: it has acted), DELAY instructions later the bytes E+OFF..E+OFF+LEN are what they were at the start again (what the build's watching thread does: 22 Dec 2026, the engine CRCs its code inside the native, and reads the dispatch's site 103.7 M instructions after the stub acted)")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
     ap.add_argument("--boot-ns", type=lambda v: int(v, 0), default=None, help="what the monotonic and the boottime clocks answer, to the nanosecond")
@@ -662,7 +663,7 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each and not o.reads_at:
+        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each and not o.reads_at and not o.unpatch_when:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
@@ -677,7 +678,7 @@ def main():
             waddr = (lambda a: a if wabs else base + a)
             before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
-            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at) else (0, 0)
+            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at or o.unpatch_when) else (0, 0)
             lim0 = lim
             done, k = 0, 0
             wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
@@ -697,7 +698,7 @@ def main():
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
-                if o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
+                if o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at or o.unpatch_when:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
                     e.icount = done + b0 - max(0, budget[0])
                     if regs_at[0] is not None and e.icount >= regs_at[0]:
                         regs_at[0] = None
@@ -706,6 +707,10 @@ def main():
                 if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
                     budget[1] = size // 4
                     uc.emu_stop()
+                for u_ in unp:                            # --unpatch-when: the time to put the vendor's bytes back is come: the slice ends here
+                    if u_[3] is not None and not u_[5] and e.icount >= u_[3] and not unp_apply[0]:
+                        unp_apply[0] = True
+                        uc.emu_stop()
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
             cats = []
             if o.count_at:                                            # --count-at ADDR:REG:V1,V2: how often a register has these values at an instruction
@@ -760,6 +765,18 @@ def main():
                     a_, l_, file_ = spec_.split(":")
                     rds.append(open(file_, "w"))
                     e.uc.hook_add(UC_HOOK_MEM_READ, mk_reads(rds[-1]), begin=base + int(a_, 0), end=base + int(a_, 0) + int(l_, 0) - 1)
+            unp = []                                         # --unpatch-when ADDR:DELAY:OFF:LEN: [cell, delay, off, due, original, done]
+            unp_apply = [False]
+            if o.unpatch_when:
+                def mk_unp(u_):
+                    def on_cell(uc, access, address, size, value, ud):
+                        if u_[3] is None and any(uc.mem_read(u_[0], 8)):
+                            u_[3] = e.icount + u_[1]
+                    return on_cell
+                for spec_ in o.unpatch_when:
+                    a_, d_, off_, len_ = (int(x_, 0) for x_ in spec_.split(":"))
+                    unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_])
+                    e.uc.hook_add(UC_HOOK_MEM_WRITE, mk_unp(unp[-1]), begin=a_, end=a_ + 7)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
@@ -779,6 +796,15 @@ def main():
                 k += 1
                 budget[0] = slice_
                 budget[1] = 0
+                if unp_apply[0]:                           # --unpatch-when: between two slices the vendor's bytes go back where the stub was
+                    unp_apply[0] = False
+                    for u_ in unp:
+                        if u_[3] is not None and not u_[5] and done >= u_[3]:
+                            u_[5] = True
+                            e.wr(base + u_[2], u_[4])
+                            e.uc.ctl_flush_tb()
+                            print("ctx: unpatched E+0x%x..+0x%x with %s at instruction %d (the cell 0x%x was written %d instructions before)" % (
+                                u_[2], u_[2] + u_[6], u_[4].hex(), done, u_[0], u_[1]), flush=True)
                 if e.stopped is not None:
                     break
                 pc_now = e.uc.reg_read(A.UC_ARM64_REG_PC)
