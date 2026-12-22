@@ -97,8 +97,8 @@ def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix
     return body + list(suffix)
 
 
-def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
-    count = base + cave + CELL_COUNT
+def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells=CELL_COUNT):
+    count = base + cave + cells
     body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17], count)
     body.append(0)
     body[-1] = b_to(cave + 4 * (len(body) - 1), site + 8)
@@ -106,8 +106,8 @@ def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
     return body, place
 
 
-def stub2(site, cave, refused, genuine, ordinal, base):
-    count = base + cave + CELL_COUNT
+def stub2(site, cave, refused, genuine, ordinal, base, cells=CELL_COUNT):
+    count = base + cave + cells
     body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0], count)
     place = [b_to(site, cave)]
     return body, place
@@ -173,6 +173,7 @@ def main():
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 17
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
+    cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else CELL_COUNT      # --cells OFF: where the two cells are, in each cave
     site1, site2 = 0x3904210, 0x1554bd4
     w0, w1 = words(engine_dir, site1, site1 + 4)   # add x14, x14, w23, sxtw ; add x1, x15, x2
     if (w0, w1) != (0x8b37c1ce, 0x8b0201e1) or tuple(words(engine_dir, site2, site2 - 4)) != (0xd65f03c0, 0xf84507fb):
@@ -180,10 +181,10 @@ def main():
     cave1, cave2 = 0x249c800, 0x249c8c0
     out = []
     if only in (None, 1):
-        body, place = stub1(site1, cave1, w0, w1, 0xffa9b488, 0xffe90fe0, ord1, base)
+        body, place = stub1(site1, cave1, w0, w1, 0xffa9b488, 0xffe90fe0, ord1, base, cells)
         out += ["--patch-at", "%d:0x%x:%s" % (at, cave1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site1, pack(place))]
     if only in (None, 2):
-        body, place = stub2(site2, cave2, base + 0x2554ed4, base + 0x2554c9c, ord2, base)
+        body, place = stub2(site2, cave2, base + 0x2554ed4, base + 0x2554c9c, ord2, base, cells)
         out += ["--patch-at", "%d:0x%x:%s" % (at, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site2, pack(place))]
     print(" ".join(out))
 
