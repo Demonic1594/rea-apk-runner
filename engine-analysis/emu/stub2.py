@@ -13,10 +13,12 @@ of the place alone: 22 Dec 2026, HANDOFF 19j).
 
   1. the early check of the answer (the byte-79 branch): on the 143rd execution of the dispatch in the native -- the
      140th since the 3rd call -- when the opcode is ffa9b488: x23 := ffe90fe0, x22 := base+0x3114a00, x24 := fc94bd6f.
-  2. the verdict on the signature (instruction 1,378 M): the refused continuation of that branch is the place
-     base+0x3dd16ab, which a genuine run never visits: whenever x22 is there with the refused opcode: x22 :=
-     base+0x372664d, x23 := ffe90fe0, x24 := fcf792a4 (the genuine continuation, instruction 1,378,840,380 of the clean
-     run), and x30 (the machine's frame pointer, 0xe8 higher after the refused exit) taken back down. No ordinal (the key is unique); in at the 38th call.
+  2. the verdict on the signature (instruction 1,378 M): the handler of the machine instruction at the stream place
+     base+0x382c570 (opcode 136980) loads the verifier's result with `ldr x11, [x30]` at E+0x3b36c08 (x30 = sp+0x348):
+     0 when the signature is valid, a difference otherwise; the next conditional jumps to the refused place
+     base+0x3dd16ab or goes on to base+0x372664d. When x22 is base+0x382c570 the stub makes x11 0 (two words
+     displaced; no ordinal: the stream place is unique). In at the 38th call (past the checksums of that page? -- see
+     HANDOFF), out when its acted cell is written.
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site
 is read 103.7 M instructions after the stub acted: HANDOFF 19j) -- in the emulator --unpatch-when on the count cells
 (CELLS_OFF: stub 1's count at +0, its acted cell at +4; stub 2's at +8 and +12); in the build a watching thread.
@@ -39,8 +41,13 @@ GEN1 = 0xffe90fe0
 CONT1_PLACE, CONT1_STATE = 0x3114a00, 0xfc94bd6f   # the byte-79 branch's genuine continuation: the place (engine-relative) and the state
 VERDICT_REFUSED_PLACE = 0x3dd16ab                # the signature's verdict (1,378 M): a dispatch whose refused continuation is this place
 VERDICT_PLACE, VERDICT_STATE = 0x372664d, 0xfcf792a4     # ... and its genuine continuation: the place (engine-relative), the opcode, the state
-VERDICT_FRAME = 0xe8                                  # the refused exit has popped the verifier's frame (x30, the machine's frame pointer, is 0xe8 higher
-                                                      # there than on the genuine path: the stub takes it back down)
+# ... but that dispatch is too late to force (the refused exit has already popped the verifier's frame: run 104). The
+# verdict is READ one instruction earlier: the handler of the machine instruction at the stream place base+0x382c570
+# (its opcode 136980) loads the verifier's result with `ldr x11, [x30]` (E+0x3b36c08, x30 = sp+0x348): 0 when the
+# signature is valid, a difference otherwise. Stub 2 is at that load: when x22 (the stream pointer, the same for both
+# runs) is base+0x382c570, x11 is made 0.
+SITE2, SITE2_W0, SITE2_W1 = 0x3b36c08, 0xf94003cb, 0x0a0600c6   # ldr x11, [x30] ; and w6, w6, w6
+VERDICT_STREAM = 0x382c570
 
 
 def movz(r, imm, shift=0):
@@ -113,6 +120,16 @@ def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
     return body, place
 
 
+def load_stub(cave, site, w0, w1, stream, cells):
+    """stub 2: at the `ldr x11, [x30]` of a handler (two words displaced): when the machine's stream pointer x22 is
+    `stream`, the loaded value is made 0 (the verifier's "valid"); the acted cell gets 1"""
+    body = [MRS16, STR_NZCV, w0, movz(16, stream & 0xffff), movz(16, (stream >> 16) & 0xffff, 16), movz(16, (stream >> 32) & 0xffff, 32),
+            cmp_rr(22, 16), b_ne(6)] + mov3(16, cells + 12) + [movz(17, 1, 0), STR_W17, movz(11, 0, 0),
+            LDR_NZCV, MSR16, w1, LDP_16_17]
+    body.append(b_to(cave + 4 * len(body), site + 8))
+    return body, [STP_16_17, b_to(site + 4, cave)]
+
+
 def main():
     args = sys.argv[1:]
     base = int(args[0], 0)
@@ -130,14 +147,16 @@ def main():
     w0, w1 = words(engine_dir, SITE1, SITE1 + 4)   # add x14, x14, w23, sxtw ; add x1, x15, x2
     if (w0, w1) != (0x8b37c1ce, 0x8b0201e1):
         sys.exit("stub2.py: the words at the dispatch are not those of 22 Dec 2026 (pid 6814's engine): another build")
+    v0, v1 = words(engine_dir, SITE2, SITE2 + 4)
+    if (v0, v1) != (SITE2_W0, SITE2_W1):
+        sys.exit("stub2.py: the words at the verdict's load are not those of 22 Dec 2026 (pid 6814's engine): another build")
     out = []
     if only in (None, 1):
         body, place = dispatch_stub(CAVE1, w0, w1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
         out += ["--patch-at", "%d:0x%x:%s" % (at, CAVE1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, SITE1, pack(place))]
     if only in (None, 2):
-        body, place = dispatch_stub(CAVE2, w0, w1, (22, base + VERDICT_REFUSED_PLACE), (23, REFUSED), [(22, base + VERDICT_PLACE), (23, GEN1), (24, VERDICT_STATE)], ord2, cells + 8, cells + 12,
-                                   [0xd1000000 | (VERDICT_FRAME << 10) | (30 << 5) | 30])       # sub x30, x30, #0xe8
-        out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE1, pack(place))]
+        body, place = load_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, base + VERDICT_STREAM, cells)
+        out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
     print(" ".join(out))
 
 
