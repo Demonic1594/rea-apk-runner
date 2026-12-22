@@ -1749,6 +1749,31 @@ without the x30 fix it died 20,000 instructions later): at the verdict dispatch 
 back is not enough -- the real sp, or the popped frame's contents, differ too. Two ways on: also take sp back
 (`sub sp, sp, #0xe8`), or not force the branch at all but the flag it reads (the verifier's result in a VM slot,
 between the dispatch #422 that both runs share and the verdict): run 106 records both runs over the verdict.
+**Runs 105-109, 111 (the seal's use):** run 107: the lease's line 7 must be hex characters (other bytes there:
+refused at 7,281,176, a format check; a lease of zeros: "Authorization_lease_does..." at 5,432,550). Run 109: the
+GENUINE answer (the genuine seal) with line 7 made of other hex characters: the same dereference at E+0x43ab72c, with
+another garbage pointer (0x69857c12966df5db, at 1,188,520,633): so the lease's line 7 is an input of what the seal
+decodes. Run 105 (`--watch-stack`): the value the zero run dereferences, 0x8f2041e98b5f67be, is on the stack of BOTH
+runs from about 47.6 M on (zero: 0x76f0a1ce10 = sp+0x660; genuine: 0x76f0a1d0d8 = sp+0x728): it is not garbage made
+of a wrong seal, it is an engine value the genuine run never dereferences. In the first 30,000 instructions after the
+157th dispatch both runs read the same 93 slots of the frame; eleven values differ: the seal's first qword (in three
+slots: 0 against fe776cd384e9c4de) and, in four slots, 0x8f2041e98b5f67be against 0x76f0a1db40 (a structure {x, 303}:
+the length of the lease). So by 1,183 M the frame holds, where the genuine run has a pointer into the frame, the value
+0x8f2041e98b5f67be -- the same for a zero, a random and another session's seal: whatever the machine does with the
+seal, a wrong one leaves that value as it is, a right one turns it into the pointer. 2,475 candidate relations of the
+value, of its difference with the pointer, of the seal and of the lease's lines (SHA-1/256/384/512/3, BLAKE2b, MD5,
+FNV-1a, LE and BE words): none. The engine's image: SHA-512's constants (E+0x54c200), CRC-32 tables, P-256's order
+(E+0x527890, E+0x100e790: the signature is ECDSA on P-256); no AES S-box and no AES or SHA instruction above noise:
+no AES anywhere. Run 111's recordings were lost twice (the `--live` path is expanded when the commands file is
+WRITTEN: `\$A` in it reaches the runner unexpanded): run 113 has them.
+**The vendor's Java (1.9.4's tree, `/tmp/opencode/dexpriv/lits.py`: every decoded literal into a private file):** `y2`
+does the two requests: GET `/api/account/subscription`, POST `/api/client/usage` `{hwid, usage}` with `Authorization:
+Bearer`, `X-Kawaii-Session` (the session line the app keeps in its preferences, `kawaii.key.session`), `X-Kawaii-
+Auth-Key` (a constant of 64 hex); the answer's fields `lease`, `signature`, `serverTime`, `leaseExpiresAt`,
+`subscriptionUntil`, `refreshAt`, `session`; 1.9.4 has no seal. The two genuine leases (pids 6814 and 21383) have the
+same seven lines (20, 64, 64, 10, 10, 64, 64), and differ in all of them but the header; 390 constructions of each
+seal from the nonce, the device line, the session line, the account line, the times, the key-less hashes and HMACs
+of those: none. So the server makes the seal with a secret of its own.
 **The emulator runs on the box now too:** `/tmp/opencode/venv/bin/pip install unicorn` (2.1.4, aarch64): bare replays
 at 6 M instructions a second (beginauthorization 466 M in 75 s; authorize 1.39 G in 4-5 min), `EMU_UID=10683`, the
 outputs under `out/` of the working directory; the captures' pieces are read without running anything
