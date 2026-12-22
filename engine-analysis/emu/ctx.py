@@ -96,7 +96,7 @@ def main():
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
-    ap.add_argument("--unpatch-when", action="append", default=[], help="ADDR:DELAY:OFF:LEN (hex): in a sliced run, when the 8 bytes at the absolute address ADDR stop being zero (a stub's cell: it has acted), DELAY instructions later the bytes E+OFF..E+OFF+LEN are what they were at the start again (what the build's watching thread does: 22 Dec 2026, the engine CRCs its code inside the native, and reads the dispatch's site 103.7 M instructions after the stub acted)")
+    ap.add_argument("--unpatch-when", action="append", default=[], help="ADDR:DELAY:OFF:LEN (hex): in a sliced run, the 8 bytes at the absolute address ADDR are read every 256 instructions (a stub's cell); when they stop being zero (the stub has acted), DELAY instructions later the bytes E+OFF..E+OFF+LEN are what they were at the start again (what the build's watching thread does: 22 Dec 2026, the engine CRCs its code inside the native, and reads the dispatch's site 103.7 M instructions after the stub acted)")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
     ap.add_argument("--boot-ns", type=lambda v: int(v, 0), default=None, help="what the monotonic and the boottime clocks answer, to the nanosecond")
@@ -707,7 +707,12 @@ def main():
                 if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
                     budget[1] = size // 4
                     uc.emu_stop()
-                for u_ in unp:                            # --unpatch-when: the time to put the vendor's bytes back is come: the slice ends here
+                for u_ in unp:                            # --unpatch-when: the cell is read every 256 instructions (a write hook does not see a
+                    if u_[3] is None and not u_[5] and e.icount >= u_[7]:   # second write to a page: runs 90-92), the slice ends when the stub acted
+                        u_[7] = e.icount + 256
+                        if any(uc.mem_read(u_[0], 8)):
+                            u_[3] = e.icount + u_[1]
+                            print("ctx: --unpatch-when: the cell 0x%x is written (read at instruction %d)" % (u_[0], e.icount), flush=True)
                     if u_[3] is not None and not u_[5] and e.icount >= u_[3]:
                         unp_apply[0] = True                 # asked for at every block's start until the main loop has done it (a first ask may be
                         uc.emu_stop()                       # lost while the stub's blocks are still new to the translator: run 87)
@@ -767,20 +772,11 @@ def main():
                     e.uc.hook_add(UC_HOOK_MEM_READ, mk_reads(rds[-1]), begin=base + int(a_, 0), end=base + int(a_, 0) + int(l_, 0) - 1)
             unp = []                                         # --unpatch-when ADDR:DELAY:OFF:LEN: [cell, delay, off, due, original, done]
             unp_apply = [False]
-            if o.unpatch_when:
-                def mk_unp(u_):
-                    def on_cell(uc, access, address, size, value, ud):
-                        u_[6] += 1
-                        if u_[6] <= 2:
-                            print("ctx: --unpatch-when: a write of %d byte(s) at 0x%x (the cell is 0x%x) at instruction %d" % (size, address, u_[0], e.icount), flush=True)
-                        if u_[3] is None and any(uc.mem_read(u_[0], 8)):
-                            u_[3] = e.icount + u_[1]
-                    return on_cell
+            if o.unpatch_when:                             # [cell, delay, off, due, original, done, len, next reading]
                 for spec_ in o.unpatch_when:
                     a_, d_, off_, len_ = (int(x_, 0) for x_ in spec_.split(":"))
                     unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_, 0])
-                    e.uc.hook_add(UC_HOOK_MEM_WRITE, mk_unp(unp[-1]), begin=a_, end=a_ + 7)
-                print("ctx: --unpatch-when: watching 0x%x (the stub's acted cell) for the bytes E+0x%x..+0x%x" % (unp[0][0], unp[0][2], unp[0][2] + unp[0][6]), flush=True)
+                print("ctx: --unpatch-when: the cell 0x%x read for the bytes E+0x%x..+0x%x" % (unp[0][0], unp[0][2], unp[0][2] + unp[0][6]), flush=True)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
