@@ -1544,3 +1544,38 @@ the byte-79 check: at the VM's dispatch E+0x3904210, x23 `ffa9b488` -> `ffe90fe0
 use (the clean run's counts of those values at those instructions) is what `--count-at` measures; its first three runs
 died silently (`--quiet` hides a Python error): **run 57 (`emu201-run57.txt`) has them again without --quiet, and the
 verdict's window recorded (v-c-win / v-s-win: 1,331,999,000 for 60,000).**
+
+**19g. 22 Dec 2026, 10:50-11:20 UTC: the kernel gives no listener; the filter traps instead (SECCOMP_RET_TRAP + SIGSYS): build 23; the
+stub sites are not keyed on their values alone.**
+Build 22 (pid 13809, 10:50:03): the gate worked ("the self-test on a thread of its own FAILED: nothing is put on them") and the
+session was build 19's. What the kernel said: **`seccomp(SET_MODE_FILTER, NEW_LISTENER) returned 0; the thread's filters: 1
+before, 2 after; the descriptor: 0 -> /dev/null`** -- the filter is put on, the listener is not made (on the Samsung kernel
+6.6 of the phone); the snoop: 96 threads seen (the cap; the engine's threads are made later), `/proc/self/task/N/syscall` is
+not readable for the application (no counts), names and signal masks are (Main: blocked 0x80001204, caught 0x6e400084f8:
+SIGSYS (31) is neither blocked nor caught there).
+**So notif.c now uses SECCOMP_RET_TRAP** (the action of Android's own application filter for the calls it forbids): the
+thread gets SIGSYS at the call; `nSigsys` (a process-wide handler, the handler that was there kept for SIGSYS that are not
+ours; the ticker puts ours back if anything replaces it) checks `si_call_addr` against the ranges filters of ours were
+made for and `si_syscall` against the set, does the call for the thread with its own `svc` (in the handler's own code,
+which no filter of ours matches: a filter without a range is NOT made any more -- the handler's calls would be trapped
+again, for ever) or answers as the world says, holds a nanosleep while the park is on, puts the result in x0 and steps the
+thread's pc past the `svc` (`call == pc -> pc + 4`). No supervisor, no listener. The handler writes nothing and takes no
+lock: counts, a ring of the last 256 calls, the threads; the ticker writes them. The self-test (the gate) checks: the
+frozen answers, the real ones, getrandom, a nanosleep of 20 ms, the counts. **Fix24 = build 23** (run `51042313590`,
+success): `Kawaii-2.0.1-notif-b23.apk`, 206,982,433 bytes, sha256 `4afac379d80118276d6b18290b938efbc75ced48d25e66a3ba83bb3380d6fe1d`;
+the four files of KawaiiDebug are there. `engine-analysis/emu/stub2.py BASE [--neutral] [--only N]`: the two stubs of
+authorize as `--patch-at 3:OFF:HEX` arguments for the emulator (the words at the sites read from the image and checked).
+**Run 59 read (--count-at, the clean run):** at the VM's dispatch E+0x3904210 (x23) 481 executions: **the "turned" opcode
+`ffa9b488` comes 105 times in the GENUINE run** (the first at instruction 42,217) and `ffe90fe0` 293 times: a stub that
+turned one into the other on the value alone would break 105 legitimate instructions. At the verdict's `ret` (E+0x1554bd0,
+x30): 5098 executions; **both continuations come 8 times each before the decision that depends on the answer** (the first
+at 1,331,006,005 and 1,331,013,325; the data-dependent one is the 17th, at 1,332,000,147): there too the value alone is no
+key. Run 60: at the start of the verdict's window (1,331,968,781, inside a subroutine of 32-bit-limb arithmetic at
+E+0x155498c) the registers already differ (x21: 9 against 0; the operands) while the addresses stay the same for 31,000
+instructions: the verification's control flow is data-independent except at that `ret`.
+So each stub needs a key that is unique to its moment: for the byte-79 check the stream position the dispatch reads
+(`ldrb w12, [x0]` at E+0x39041f0: x0 is the stream pointer) with the opcode; for the verdict something of the state at
+the 17th arrival (a counter, a frame). **Run 61 (`emu201-run61.txt`), to be read next:** `--pairs-at
+0x3904210:x0:x23:FILE` in the clean run and with the answer all zero (`out/dispatch.{c,0}.pairs`: the position whose
+opcode differs is the conditional; whether that position is unique in the genuine run says if the stub can key on it),
+and `--regs-at 1332000146` clean and with byte 0 turned (`ctx: regs at instruction ...`: the state at the verdict's ret).
