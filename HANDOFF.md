@@ -1377,3 +1377,71 @@ wait for (LO:HI:SLICE:VALUE: the thread's stack is at 0x76f0...).
    Java builds around the challenge); nothing in the engine's code changes, the import table is not touched. To test in the
    emulator first: a queue replay with a block written by the algorithm must answer null.
 3. The friend's phone: the same build; K is per process, read at run time.
+
+**19d. 22 Dec 2026, 05:20-08:15 UTC: what the challenge and K are made of (the world replay is out); queue's gate is branchless; seccomp USER_NOTIF
+is the way into the engine's raw calls; build 20 carries the probe.**
+Runs 43-51 (`emu201-run43.txt` .. `emu201-run51.txt` in `/tmp/opencode/cap201/`; emulator additions: `--random HEXBYTES`, `--self-tid`,
+`--wall-ns`/`--boot-ns` (the clocks to the nanosecond), `--call-pos` (every call with its instruction count: `STEM.callsat.txt`),
+`livediff.py`'s fifth argument `a` (the addresses alone: where the PATHS part), `ksum.py`/`csum.py` (tags of K, of the block, of the
+challenge's parts, so that runs compare without a value printed)).
+- **The makers of the block's 64 bytes (run 43):** the first word `7e3752c7439f2457` is `eor x13, x13, x17` of two words of the
+  machine's stack cells; the second `bcddab3bf3796d21` is `orr x20, x20, x0` of `0x0432250c0008400c8` and `~(0xfffffbfbf3fd6de9)`, each
+  made by `orr`/`mvn`/`orn` of masked parts loaded from cells written thousands of instructions earlier: a boolean circuit
+  (`follow.py`: 3000 steps without reaching a leaf). The other six: first written within 1-3 steps of a load. Not read further: see
+  the next two points.
+- **K is a function of the pid and of the clock at under a microsecond.** The init can be run again inside a replay (the once flag
+  E+0x26e9618 cleared at the challenge's entry: getrandom x1, pthread_create x2, 267 calls). With the random bytes changed (`--random`
+  00, ff, 00..0f, and the emulator's own pattern): the SAME K every time (k0-k3); with the android id changed: the same K (k12); with
+  `--self-pid 4242`: another K (k6); with the clock moved +3600 s, +1 s, +0.5 s, +1 ms, +1 us (k5, k8, k7, k9, k10) and with the
+  boottime alone -1 s (k11): five other K's. So K is not drawn from the random bytes: it is computed from the pid and a clock reading
+  nobody stores (the engine's data holds one plain timestamp: the challenge's reading of the boottime at E+0x26e7188, 3347081124815 ns
+  in the capture, with the challenge's 192 characters (lines 2, 3, 6) at E+0x26e70c8).
+- **The challenge's two parts (the String[] of nativeBeginAuthorization):** part 1 changes with the android id (c5) and with nothing
+  else tried (the time, the pid, the random bytes, the uid: c1-c4, c6-c10); part 2 changes with the time at under a microsecond (+1 ms,
+  +1 us: c9, c10) and with the pid/tid (c3), not with the random bytes (c1), not with the uid (c4). With the boottime one hour behind
+  the capture's the challenge itself refuses (c8: x0 = 0). The emulator's challenge at the capture's clock does not give the lease's
+  lines 3 and 6 (the engine on the phone read its clocks some seconds after the capture's reading, to the nanosecond).
+- **So the replay of the captured lease and answer in another process ("the world as captured": pid, K, clocks answered by seccomp)
+  is out:** K and the parts are functions of readings of the clock that were never stored. What remains: A (the block written by us:
+  the machine's algorithm), B (stubs in the engine's code for the duration of a native, the watchdog parked: the method of 1.9.4,
+  which needs a way to park the watchdog), and for both **seccomp USER_NOTIF**: the engine's raw calls answered by a supervisor thread
+  of ours, the one place to be that neither check can see.
+- **Queue's gate is branchless (runs 42, 43, 47):** with one bit of the block's first secret word or of K turned, the paths are
+  identical to the clean run's from instruction 768,921 to 2,853,133 (addresses) and part at 2,975,691 at the dispatch
+  `br x14` (E+0x34c8ad4; `add x14, x14, w9, sxtw` at E+0x34c8ad0): the chosen offset is 0x16af90 clean and 0x560ae8 turned, and it was
+  computed before 2,816,969 by the same instructions from the different data (a constant-time compare, then the offset selected by
+  arithmetic). With the flag E+0x26e3fe8 turned the paths differ from the first recorded instruction.
+- **Authorize with one bit of the 80-byte answer turned (byte 0, 40 or 79; runs 48, 50):** x0 = 0 after 20 calls; the first 16 calls are
+  the clean run's (GetArrayLength x2, malloc, memset, GetByteArrayRegion x2, ExceptionCheck, pthread_mutex_lock, clock_gettime,
+  memchr x7), then malloc, pthread_mutex_unlock, free x3: the refusal comes right after the lease's first parse and before its second
+  (the clean run has 14 memchr): every byte of the 80 fails the same early test (a keyed check of the answer as a whole, before the
+  public-key verification). Run 51 has the instruction counts of these calls (`--call-pos`); the recordings around the parting give
+  the stub site(s) of the signature's check, as queue's above.
+- **The lease's line 2 is sha256 of the account id** (checked offline against the captured lease): the formula of 1.9.4's
+  `offlineAuthorize` holds, and lines 3 and 6 are the echo of the engine's own challenge: only the 80 bytes fail for a lease of ours.
+- **seccomp USER_NOTIF (`mini/notif.c`, `mini/test/notif_test.c`, kbi README):** a classic-BPF filter on the calling thread:
+  USER_NOTIF for clock_gettime, getpid, gettid, getrandom, nanosleep, clock_nanosleep when the `svc` lies in the engine's mappings,
+  ALLOW for everything else; a supervisor thread answers (CONTINUE in the log mode; the world file's values in the world mode; a
+  nanosleep held while the park is on). Threads the filtered thread makes inherit it: the start-up thread gets it without a range
+  just before the engine is loaded (NoKey.notifStart at the end of startup). The supervisor writes into the held thread's memory
+  itself (process_vm_writev is in an application's blocklist: never). The kernel's structures by offset, the sizes from
+  SECCOMP_GET_NOTIF_SIZES (the data is the last 64 bytes). `notif_test.c`: the program read back by an interpreter of the five
+  instructions it uses (36 checks: inside, past, across a 4 GiB boundary, the whole space, another architecture) and the reading
+  of a notification and the writing of an answer on the layouts of 144, 152 and 160 bytes. **This box cannot run it:** under PRoot
+  the seccomp call is not the kernel's (the "listener" was fd 0 and RECV said ENOTTY). Only the phone says whether it works.
+- **Build 20 = fix21** (`kawaii-build-inputs-fix21.tar.gz`: fix20 + notif.c, notif_test.c, the README section; 2199 entries; sealed on
+  the public `targets`, clear on the private one; run `51005843027`, success: stub test + notif test + the exports on the runner):
+  `Kawaii-2.0.1-notif-b20.apk`, 206,978,337 bytes, sha256 `b73fcbd2b6f974d732c1f6739cb6beca027919c454a7bf89a6a34fc0a6899e9d`; on the phone as
+  `/sdcard/apks/Kawaii-2.0.1-notif-b20.apk`, sealed as `.enc` on the public `targets`. Build 19 without the capture, plus notif: NoKey
+  calls `notifEnter` before every native it reaches (the challenge, the authorisation, a script execution, the guard, the recovery,
+  authorizationValid, the revoke). The files of KawaiiDebug: **`notif-probe` and `notif-log` are both there now** (the self-test at
+  the start on a thread of its own; the filter on every thread that enters the engine, everything passed on and counted, a line every
+  30 s, each thread's blocked and caught signals at its first sight); `notif-world` (with `notif-world.txt`) not.
+State of the phone at 08:10 UTC: build 19 installed and running (pid 8210 ran from 18:34 to 23:21 UTC with 284 redirect windows
+and no refusal; pids 5716, 30583 and 31343 since; the user's key renews with the vendor's server every 25-35 s).
+**Next:** the user installs build 20 over 19 and starts it (sign in with the key, run one script, leave it a minute). `minihook.log`
+then has `notif-probe: PASSED` or `FAILED` with its 12 lines, `notif: first sight of thread N: ... from engine+0x..` for every thread
+of the engine that makes a raw call, and `notif: so far: clock_gettime N, ...`. If the probe passes and the sign-in is accepted with the
+filter on: run 51's counts -> the recordings around the parting of authorize -> the stub site(s) -> the GOT hook for the window (the
+first call of the native: patch in; the wrapper after the native: patch out) + `notifPark` -> a no-key build (offlineAuthorize of 1.9.4's
+flow with a zero signature) -> the emulator validates the stub (`--patch`) -> the phone -> the friend's.
