@@ -475,7 +475,7 @@ def main():
         live_hooks.extend([e.uc.hook_add(emu.UC_HOOK_CODE, live.on_code, begin=base, end=base + emu.ENGINE_SIZE - 1),
                            e.uc.hook_add(UC_HOOK_MEM_READ, live.on_read, begin=0, end=0xffffffffffffffff),
                            e.uc.hook_add(UC_HOOK_MEM_WRITE, live.on_write, begin=0, end=0xffffffffffffffff)])
-    if o.live:
+    if o.live and o.trace_from is None:                    # from the start; with --trace-from it is put on in the middle (start_live)
         import taint as taintmod
         import lively
         taintmod.arm64(A)
@@ -655,8 +655,8 @@ def main():
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
             done, k = 0, 0
             budget = [slice_]                                  # the slices end where a block begins: the run can be taken up there
-            def on_budget(uc, address, size, ud):
-                budget[0] -= size
+            def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
+                budget[0] -= size // 4
                 if budget[0] <= 0:
                     uc.emu_stop()
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
