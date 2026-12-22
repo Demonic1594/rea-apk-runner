@@ -1471,3 +1471,39 @@ of the engine that makes a raw call, and `notif: so far: clock_gettime N, ...`. 
 filter on: run 51's counts -> the recordings around the parting of authorize -> the stub site(s) -> the GOT hook for the window (the
 first call of the native: patch in; the wrapper after the native: patch out) + `notifPark` -> a no-key build (offlineAuthorize of 1.9.4's
 flow with a zero signature) -> the emulator validates the stub (`--patch`) -> the phone -> the friend's.
+
+**19e. 22 Dec 2026, 09:55-10:15 UTC: build 20 on the phone: the seccomp call works; the kernel's layout is the other one; build 21.**
+Build 20 (pid 25022, 09:50 UTC): `notif-probe: SECCOMP_GET_NOTIF_SIZES says 80 and 24 bytes: not a layout read here - nothing is
+installed` -- **the seccomp call is answered in an application's process on this device (no SIGSYS, no block)**, and the
+kernel's notification is the OTHER layout: 80 bytes of structure (id, pid, flags, the 64-byte siginfo) and the seccomp_data
+right after it (its size is said apart: 64). Build 20 read only 144 and more, so nothing was installed (every `notifEnter`
+said -1) and the session was build 19's: sign-ins true, a script ran in 122 ms, no refusal.
+**Fix22 = build 21** (run `51029632118`, success): `nCommands` reads both layouts (the data after the structure when its
+size is said apart); every wait in notif.c goes through `poll` (a thread that carries the filter, its own or one it
+inherited, would be held by a park it asks for itself with nanosleep); `notif-park-test` (once a process, ten seconds after
+the first authorisation the engine accepted: every thread of the engine that asks for a nanosleep is held for 1.5 s, with
+nothing patched: whether the engine notices a stalled watchdog is what the renewals after it say).
+`Kawaii-2.0.1-notif-b21.apk`, 206,978,337 bytes, sha256 `c6d2a188ea9e8281a3e1c4f5305e2d3358238eb3065b9dd0de7a6fe1d2130dca`, on the
+phone as `/sdcard/apks/Kawaii-2.0.1-notif-b21.apk`; the three files of KawaiiDebug are there: notif-probe, notif-log,
+notif-park-test.
+**Run 55 read.** The answer's byte 79: the runs are identical, registers too, until 47,820,063 (`ldr x15, [x21, x9]`: a VM
+value made of that byte, `ba62e67b347a632` against `aa62e67b347a632`), and the paths part at 47,856,268, right after the
+VM's dispatch `add x14, x14, w23, sxtw` (E+0x3904210) / `br x14` (E+0x3904224): the decoded opcode in x23 is `ffe90fe0`
+genuine (the handler at E+0x3a29488) and `ffa9b488` turned (E+0x3633930) -- the same two handlers as queue's gate, there the
+other way round. So a conditional of this VM is a decode: the compare's result chooses what the next instruction decodes
+to; there is no second stream address to swap, only the opcode at the dispatch. The verdict (byte 0 turned): the paths are
+the same at 1,310, 1,320 and 1,330 M and differ from 1,340 M on. **Run 56 (`emu201-run56.txt`), to be read next:** windows
+of 1 M between 1,330 and 1,340 M (u-c-N / u-s-N: byte 0 turned), and `--count-at 0x3904210:x23:ffa9b488,ffe90fe0` in the
+clean run, with byte 79 turned and with the answer all zero (n-c, n-79, n-0): how often the dispatch decodes to those two
+opcodes -- whether a stub that turns the one into the other at that dispatch could hit a legitimate instruction of the
+window (the handler E+0x3633930 is queue's clean branch).
+**The shape of design B now:** stubs at the dispatch E+0x3904210 (one word: `str x16, [sp, #-16]! ; b stub`; the stub
+compares x23 with the turned opcode, puts the genuine one, runs the displaced `add`, comes back to E+0x3904214), for the
+byte-79 check and for the verdict; in place from the native's first call through the table (malloc at 336,667) until the
+Java wrapper has the native's answer; the watchdog held from before the first stub until after the last is out; the caves
+in the zeroed tail of the natives' segment (E+0x249c800: 2,080 zero bytes past the checksummed E+0x249c7e1).
+The first part of the chat, as the user gave it: `/workspace/rea-apk-runner-private/.andcode-attachments/andcode-kawaii-1.md`
+(26.8 MB): to be searched with grep for a detail, never read whole.
+**Next:** the user installs build 21 and starts it (the probe: 12 lines; the log mode: the engine's threads; the park test:
+what the renewals after it say). Then run 56: the verdict's site and the counts; the stubs written and tried in the emulator
+(`--patch-at 3:OFF:HEX`: in at the third call, as the window would); then the build with the GOT hook for the window.
