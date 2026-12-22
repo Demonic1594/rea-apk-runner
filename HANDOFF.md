@@ -1263,3 +1263,49 @@ once in half an hour: the watchdog would have to be parked for the window, e.g. 
 sub-programme in the unchecked range: run 20 turns one bit in every 8 bytes of it to see whether the public key is in it (then a key
 of ours goes in there, for good); (3) the stored challenge values and the 16 bytes are writable and unchecked. Run 20 was going when
 this was written; `replay19.sh` on the box is superseded by emu201.yml.
+
+**19a. 22 Dec 2026, 00:00-00:25 UTC: the sub-programme cannot be poked; the natives all replay faithfully; the capability block.**
+Run 20 (one bit turned in the first byte of every 8 of the 530-byte sub-programme at E+0x254cf68..0x254d17f, 66 jobs): every one
+TIMED OUT at 1500 s (the clean run: 45 s). The sub-programme is a stream the machine decodes with a rolling key: one changed byte
+derails everything after it (as section 15 saw the conditional jumps decoded with a key that carries the data). So "a key of ours
+in the sub-programme" is not a byte change: it would take the machine's encoding whole. (The first one-job form would have
+lost all 66 to one job; the per-command clock saved them -- but the combined log of 67 jobs came back empty from `gh run view
+--log`: read them with `gh run view --job ID --log` per job.)
+Run 21 (`--io-data` on the four natives, the capture's pid, --real-got): **all four answer as the phone did**: authorize 1;
+challenge a String[] (0x110310); begin call 1 null (the phone: null, not in a game yet); queue call 1 null (the phone said
+"expired" only because of the 21 s reading before it). So the emulator is faithful to the four natives of pid 6814 now.
+What they touch in the engine's data (`/tmp/opencode/emu21/*/out`, `datasum.py`):
+- the challenge: reads K (E+0x26e7cc8..d7) twice and the word E+0x26e7d38 (= 1), E+0x26e7188/198 (0), E+0x26e9600+0x18 (-1);
+  61 writes (the stored string E+0x26e70c8.. and more). The 160-byte block is the same at the challenge's, authorize's, begin's
+  and queue's time: K is made once, at the start-up.
+- authorize (accepted): 72 writes: E+0x26e7198 = 0, E+0x26e71a0 = 0, the stored string cleared (E+0x26e70c8.. zeroed), ... and
+  **the capability block E+0x26e7d40..df filled** (it is all zero at authorize's entry; at begin's and queue's entry, 18:45:43
+  and 18:45:57, it holds what the authorisation of 18:45:12 left): u32 `b3c362dd`, u32 `00000335` (821), u32 `6b2973b7` =
+  1797878711 = the issue time in the renewal lease's line 4 (18:45:11), u32 0, u64 `dca944f030126333`, u32 2, u32 0, then 32
+  bytes that look random (a secret). None of these is a plain part of the lease's lines 2, 3, 6, 7 (decoded), of the answer, of K
+  or of the 16 bytes at E+0x26e7e00; not SHA-256/512 or HMAC-SHA-256/512 of the natural combinations (two searches, 1728 + ~700
+  combinations); word0 is no CRC32/Adler32 of the block's parts or of the lines. So the block is built by the machine's
+  arithmetic from the lease, the answer and K: its construction is to be read in a trace of authorize's end-game.
+- begin (call 1): reads E+0x26e3fe8 = 1 (0 at authorize's entry: set by the authorisation or by nativeInstall), E+0x26e9620+0x10 =
+  0x51, +0x18 = 0x40; writes 8 words at E+0x26e96d8..0x26e9708 (0).
+- queue (call 1, accepted): reads the capability block (all four 16-byte words, twice each), K, the block's words E+0x26e7ca0..
+  d20, E+0x26e3fe8 = 1, E+0x26e4120+8 (a pointer), +0x10 = 1, and a table of 32-byte entries from E+0x26e7e20 on (zeros, read
+  by E+391bfbc: a free entry looked for); 791 writes (the entry filled).
+**What is left to know, and how:**
+1. How authorize builds the capability block (the 32 bytes, the u64, word0) from the lease, the answer and K -- the end of its
+   accepted run. The path is 24 M+ fetches: too long for the fetch hook. The way: run bare in slices (emu_start with a count),
+   look at the 64 bytes between slices, and put the full instruction recording (`--live`: lively.py, slice.py) on from the slice
+   in which they change. Not written yet.
+2. How queue checks the permit against the block and the challenge of `begin` (the same slicing, watching the table entry
+   E+0x26e7e20; and a differential run with one bit of the permit turned: the paths part at the comparison).
+3. Then the design. Two that need no change of the code, which both checks would see:
+   A. The data-only one: our Java writes the capability block itself (it is plain writable memory: an issue time, a secret of
+      ours, whatever word0 and the u64 are), keeps the issue time fresh, and makes the permits itself, as the 1.9.4 build did
+      (`NoKey`: "a permit was made around the engine's challenge"): this holds if queue's check of the permit is symmetric in
+      the block's secret and nothing in queue is verified under the vendor's public key.
+   B. If something is: the table of imports is not checked, so a GOT hook (the second table at E+0x7c60000, in the unchecked
+      range; the slots by the relocations, as emu.py reads them) runs our code at the native's first call, after its check of
+      the code; a patch put in then and taken out when the native returns is not seen by that native, and the watchdog would
+      have to be parked for the window (its thread found by a GOT hook on pthread_create; a signal whose handler sleeps).
+   The shortcuts that need less knowledge: the capability block of a genuine sign-in saved and written back with a fresh issue
+   time (if word0 does not depend on the time or on K) -- for the friend's phone only if nothing in it is bound to the device.
