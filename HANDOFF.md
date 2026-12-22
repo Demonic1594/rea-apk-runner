@@ -1791,3 +1791,45 @@ but they are the session's: the next session's data would be encoded under anoth
 session can be made to last (the lease lasts two minutes; a renewal makes a new session); (3) a build that never
 crashes: a stub at E+0x43ab700 (the dereference) is not enough -- the garbage flows on; the honest answer is that the
 window's stubs are not shipped until the seal is understood.
+
+
+**19l. 22 Dec 2026, 19:00-20:05 UTC: the seal is a value the engine computes itself; where it lies in the frame; the
+verdict's real forcing point.**
+**Run 113's recordings (47.55-47.85 M and 1,187.9-1,188.5 M, both runs; 1,378 M).** With stub 1 forcing the byte-79
+dispatch, the two runs are the same instruction for instruction up to that dispatch, and read the same 93 slots of the
+frame after it; what differs is DATA: at 47,686,910 the machine reads the given seal's first qword from the answer's
+copy (0x76f0a1db80 = the copy + 64) and at 47,716,769 it has, in slot sp+0x630 (0x76f0a1d0e0), a value X that exists
+in the frame of BOTH runs long before (read from sp+0x600 at once): the EXPECTED first qword, masked: X = E ^ c.
+The VM's circuits then compute the difference: a NOR loop (E+0x3f0d9e4, two passes over sp+0x638/640: x ^ y as
+(x|y) & ~(x&y)) leaves `given ^ E` in sp+0x640 at 47,717,059 -- with a zero seal that is E's first qword itself
+(fe776cd384e9c4de: the first 8 bytes of the seal of pid 6814, little-endian); a NAND loop (E+0x3a413f4) does the
+second qword at 47,721,041 (sp+0x640 = ba62e67b347a632, the seal's last 8 bytes) and from 47,721,650 on the
+machine carries the expected seal as a 128-bit value (low limb = last 8 bytes at sp+0x628, high limb = first 8 at
+sp+0x630). So **the engine derives the seal itself** from the session's data (a 47-million-instruction VM programme:
+not any of 7.6 million key derivations of K, K2, the 160 bytes, the 96-byte string, the lease's lines, the Java's
+X-Kawaii-Auth-Key; a masked XOR circuit at the end: T(0) = c, T(E) = E ^ c), and the server's seal is the same value:
+what the engine cannot do without the server is only to have it BEFORE the answer is read (it is not in any piece of
+memory before 47.69 M, and the given seal is consumed at 47.69 M and 47.71 M). The value 0x8f2041e98b5f67be that
+the zero run dereferences at 1,188 M is the VM's NULL (a ^ b of two complementary words, made near 47.68 M in both
+runs; not in the image, not in the data at entry: random per process, probably the getrandom of init): with a wrong
+seal the lease view's pointer is NULL. The flow from 49.12 M to 1,183 M is block for block the same in both runs (run
+115, --flowhash in slices of 20,000: 12 slices differ, all before 49.13 M): nothing to force there; the pointer comes
+out of a lookup keyed by the hash of the GIVEN seal (the 34 SHA-512 blocks from the 157th dispatch on read the given
+seal's qwords) -- so the seal itself must be right, not a comparison forced.
+**Two ways to a right seal, both to test:** (1) two calls: a first authorize with a zero answer is refused cleanly
+(byte 79, 52.6 M) but materialises the expected seal at sp+0x628..640 by 47,721,650: a stub keyed on the stream place
+copies the 16 bytes into our cells, and the second authorize (same lease, same challenge if the refusal left it
+pending) gets them. (2) In one call, the stub writes the expected value over the given one before the machine reads it
+-- impossible as it stands: the expected value exists only after the given one is consumed.
+**The verdict (run 116, both runs over the conditional):** the dispatch both runs share is the instruction of opcode
+136980 at the stream place base+0x382c570; its handler reads the verifier's result with `ldr x11, [x30]` at
+E+0x3b36c08 (x30 = sp+0x348: 0 in the genuine run, fffffffefea6ee with a zero signature; written 6,400 instructions
+earlier), and the next conditional loads its target from sp+0x940 (base+0x3dd169a refused, base+0x37266xx genuine).
+So stub 2 v2 sits at that load (two words displaced: `ldr x11, [x30] ; and w6, w6, w6`), keyed on x22 =
+base+0x382c570 (the same in both runs; the load at that pc with x30 = sp+0x348 comes once in 300,000 instructions),
+and makes x11 0: the machine then takes its own genuine path with its frame intact. Run 117: the zero signature with
+the genuine seal and both stubs.
+**The emulator's JNI in a capture:** the arrays are answered with the capture's objects by order (`jni_real`), so
+`--java`/`--then-java` change nothing there; only `--tamper` does (region numbers count on across calls: the second
+call's answer is region 4). Background jobs started with a trailing `&` die with the shell here: the shell tool's
+`background: true` keeps them.
