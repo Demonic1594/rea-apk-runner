@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
-"""stub2.py BASE [--neutral] [--only N] [--engine DIR]   the two stubs of 2.0.1's nativeAuthorize as --patch-at arguments (bytes put in at
-the third call of the native: the window of the real build opens at its first call through the table of imports; the
-emulator has one thread, so nothing else is needed), for engine-analysis/emu/replay.py:
+"""stub2.py BASE [--engine DIR] [--only N] [--stub1 ORD] [--stub2 ORD] [--at N]
+
+The stubs of 2.0.1's nativeAuthorize for the emulator, as --patch-at arguments (bytes put in at the N-th call of the native
+(--at, default 3: the first call through the table of imports, where the real build opens its window); the emulator has
+one thread, so nothing else is needed):
 
   python3 replay.py TAG cap192/6814/cap-6814-1-authorize 0x1386adc --bare --real-got ... $(python3 stub2.py 0x7631efa000)
 
-Each stub turns one refused value into the genuine one where the engine uses it (22 Dec 2026, HANDOFF 19e-19f):
+A stub turns one refused value into the genuine one where the engine uses it, on the N-th execution of its site since the
+window opened (the sites are shared by every instruction of the machine's programme: the refused values come legitimately
+more than a hundred times in a genuine run, so the value alone is no key, and at the sites every register but the value is
+a constant of the handler: 22 Dec 2026, HANDOFF 19g-19i). The count is kept in a cell of the cave (zero at the window's
+start: the cave is zero in the image, and the build zeroes it when the window opens).
+
   1. the early check of the answer's byte 79: the machine's dispatch E+0x3904210 `add x14, x14, w23, sxtw` ... `br x14`
-     (E+0x3904224): the decoded opcode in x23 is ffe90fe0 genuine and ffa9b488 turned. Two words displaced.
+     (E+0x3904224): the decoded opcode in x23 is ffe90fe0 genuine and ffa9b488 turned, on the 143rd execution (the first
+     that differs between a genuine answer and a zero one; the default of --stub1). Two words displaced.
   2. the verdict on the signature: `ldr x27, [sp], #0x50 ; ret` (E+0x1554bd0 / E+0x1554bd4), the epilogue of a subroutine
-     of plain code: the continuation in x30 is base+0x2554c9c genuine and base+0x2554ed4 turned. One word displaced.
-The stubs sit in the zeroed tail of the natives' segment (E+0x249c800: past the checksummed E+0x249c7e1). x16 and x17 are
-the scratch (the IP registers: dead across any call); the flags are kept. --neutral: refused values that never come
-(the stubs then change nothing: a run with them must be the clean run). BASE: the engine's load address.
+     of plain code: the continuation in x30 is base+0x2554c9c genuine and base+0x2554ed4 turned (17th arrival in a run with
+     byte 0 of the answer turned: the default of --stub2; 0 = no stub 2). One word displaced.
+An ordinal of 0 makes a stub that never fires (neutral: a run with it must be the clean run).
+The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0, their counts at +0x60: past the
+checksummed E+0x249c7e1). x16 and x17 are the scratch (the IP registers: dead across any call); the flags are kept.
 """
 import os
 import re
@@ -45,6 +54,10 @@ def movz(r, imm, shift=0):
     return (0xd2800000 if shift == 0 else 0xf2a00000 if shift == 16 else 0xf2c00000) | ((imm & 0xffff) << 5) | r
 
 
+def mov3(r, v):
+    return [movz(r, v & 0xffff), movz(r, (v >> 16) & 0xffff, 16), movz(r, (v >> 32) & 0xffff, 32)]
+
+
 def cmp_rr(a, b):                                     # subs a, a, b
     return 0xeb00001f | (b << 16) | (a << 5)
 
@@ -57,72 +70,69 @@ def b_to(frm, to):
     return 0x14000000 | (((to - frm) >> 2) & 0x3ffffff)
 
 
-def w32(v):
-    return v & 0xffffffff
+MRS16, MSR16 = 0xd53b4210, 0xd51b4210            # mrs x16, nzcv ; msr nzcv, x16
+STR_NZCV, LDR_NZCV = 0xf9000bf0, 0xf9400bf0      # str x16, [sp, #16] ; ldr x16, [sp, #16]
+LDR_W17_X16, ADD_W17, STR_W17 = 0xb9400211, 0x11000631, 0xb9000211   # ldr w17, [x16] ; add w17, w17, #1 ; str w17, [x16]
+STP_16_17, LDP_16_17 = 0xa9be47f0, 0xa8c247f0     # stp x16, x17, [sp, #-32]! ; ldp x16, x17, [sp], #32
 
 
-def stub1(base, site, cave, w0, w1, refused, genuine):
-    out = [0xd53b4210,                       # mrs x16, nzcv
-           0xf90007f0,                       # str x16, [sp, #8]
-           movz(16, refused & 0xffff), movz(16, refused >> 16, 16),
-           cmp_rr(23, 16),                   # cmp x23, x16
-           b_ne(2),
-           movz(23, genuine & 0xffff), movz(23, genuine >> 16, 16),
-           0xf94007f0,                       # ldr x16, [sp, #8]
-           0xd51b4210,                       # msr nzcv, x16
-           w32(w0), w32(w1),                 # the two displaced words
-           0xf84107f0,                       # ldr x16, [sp], #16
-           b_to(cave + 0x34, site + 8)]
-    place = [0xf81f0ff0,                     # str x16, [sp, #-16]!
-             b_to(site + 4, cave)]
-    return out, place
+def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix):
+    """the stub's body: prefix (the frame made, the flags saved), the count kept, `if <value_reg> == refused and the
+    count == ordinal: <genuine_reg> = genuine`, the flags and the registers back, suffix"""
+    body = list(prefix) + mov3(16, 0) + [LDR_W17_X16, ADD_W17, STR_W17]
+    if genuine_reg != 23 or value_reg != 23:
+        body += mov3(16, refused)
+    else:
+        body += [movz(16, refused & 0xffff), movz(16, (refused >> 16) & 0xffff, 16)]
+    body += [cmp_rr(value_reg, 16), b_ne(3)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(2)] + mov3(genuine_reg, genuine)
+    return body + list(suffix)
 
 
-def stub2(base, site, cave, refused, genuine):
-    out = [0xf81f0ff0,                       # str x16, [sp, #-16]!
-           0xd53b4220,                       # mrs x17, nzcv
-           0xf91007f1,                       # str x17, [sp, #8]
-           movz(16, refused & 0xffff), movz(16, (refused >> 16) & 0xffff, 16), movz(16, (refused >> 32) & 0xffff, 32),
-           cmp_rr(30, 16),                   # cmp x30, x16
-           b_ne(3),
-           movz(30, genuine & 0xffff), movz(30, (genuine >> 16) & 0xffff, 16), movz(30, (genuine >> 32) & 0xffff, 32),
-           0xf94007f1,                       # ldr x17, [sp, #8]
-           0xd51b4220,                       # msr nzcv, x17
-           0xf84107f0,                       # ldr x16, [sp], #16
-           0xd65f03c0]                       # ret
+def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
+    count = base + cave + 0x60
+    body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17])
+    body[2:5] = mov3(16, count)                     # the count's cell (count_then wrote a zero address there)
+    body.append(0)
+    body[-1] = b_to(cave + 4 * (len(body) - 1), site + 8)
+    place = [STP_16_17, b_to(site + 4, cave)]
+    return body, place
+
+
+def stub2(site, cave, refused, genuine, ordinal, base):
+    count = base + cave + 0x60
+    body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0])
+    body[3:6] = mov3(16, count)
     place = [b_to(site, cave)]
-    return out, place
+    return body, place
 
 
-def pack(words):
-    return b"".join(w.to_bytes(4, "little") for w in words).hex()
+def pack(words_):
+    return b"".join((w & 0xffffffff).to_bytes(4, "little") for w in words_).hex()
 
 
 def main():
     args = sys.argv[1:]
-    neutral = "--neutral" in args
-    only = None
-    if "--only" in args:
-        only = int(args[args.index("--only") + 1])
     base = int(args[0], 0)
     engine_dir = args[args.index("--engine") + 1] if "--engine" in args else next(
         (p for p in ("cap192/6814/engine", "/tmp/opencode/cap201/cap192/6814/engine") if os.path.isdir(p)), None)
     if engine_dir is None:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
+    only = int(args[args.index("--only") + 1]) if "--only" in args else None
+    ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 143
+    ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 17
+    at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     site1, site2 = 0x3904210, 0x1554bd4
     w0, w1 = words(engine_dir, site1, site1 + 4)   # add x14, x14, w23, sxtw ; add x1, x15, x2
     if (w0, w1) != (0x8b37c1ce, 0x8b0201e1) or tuple(words(engine_dir, site2, site2 - 4)) != (0xd65f03c0, 0xf84507fb):
         sys.exit("stub2.py: the words at the sites are not those of 22 Dec 2026 (pid 6814's engine): another build")
-    cave1, cave2 = 0x249c800, 0x249c880
-    r1, g1 = (0x7fffffff, 0x7ffffffe) if neutral else (0xffa9b488, 0xffe90fe0)
-    r2, g2 = (base + 0x249c7ff, base + 0x249c7fe) if neutral else (base + 0x2554ed4, base + 0x2554c9c)
+    cave1, cave2 = 0x249c800, 0x249c8c0
     out = []
     if only in (None, 1):
-        body, place = stub1(base, site1, cave1, w0, w1, r1, g1)
-        out += ["--patch-at", "3:0x%x:%s" % (cave1, pack(body)), "--patch-at", "3:0x%x:%s" % (site1, pack(place))]
+        body, place = stub1(site1, cave1, w0, w1, 0xffa9b488, 0xffe90fe0, ord1, base)
+        out += ["--patch-at", "%d:0x%x:%s" % (at, cave1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site1, pack(place))]
     if only in (None, 2):
-        body, place = stub2(base, site2, cave2, r2, g2)
-        out += ["--patch-at", "3:0x%x:%s" % (cave2, pack(body)), "--patch-at", "3:0x%x:%s" % (site2, pack(place))]
+        body, place = stub2(site2, cave2, base + 0x2554ed4, base + 0x2554c9c, ord2, base)
+        out += ["--patch-at", "%d:0x%x:%s" % (at, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site2, pack(place))]
     print(" ".join(out))
 
 
