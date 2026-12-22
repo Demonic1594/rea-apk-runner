@@ -20,7 +20,7 @@ start: the cave is zero in the image, and the build zeroes it when the window op
      of plain code: the continuation in x30 is base+0x2554c9c genuine and base+0x2554ed4 turned (17th arrival in a run with
      byte 0 of the answer turned: the default of --stub2; 0 = no stub 2). One word displaced.
 An ordinal of 0 makes a stub that never fires (neutral: a run with it must be the clean run).
-The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0, their counts at +0x60: past the
+The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0, their counts at +0x70: past the
 checksummed E+0x249c7e1). x16 and x17 are the scratch (the IP registers: dead across any call); the flags are kept.
 """
 import os
@@ -86,7 +86,7 @@ def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix
 
 
 def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
-    count = base + cave + 0x60
+    count = base + cave + 0x70
     body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17])
     body[2:5] = mov3(16, count)                     # the count's cell (count_then wrote a zero address there)
     body.append(0)
@@ -96,7 +96,7 @@ def stub1(site, cave, w0, w1, refused, genuine, ordinal, base):
 
 
 def stub2(site, cave, refused, genuine, ordinal, base):
-    count = base + cave + 0x60
+    count = base + cave + 0x70
     body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0])
     body[3:6] = mov3(16, count)
     place = [b_to(site, cave)]
