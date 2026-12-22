@@ -181,7 +181,7 @@ def main():
     cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF   # --cells ADDR: where the stubs' cells are (absolute)
     site1, site2 = 0x3904210, 0x1554bd4
     extra = []
-    set1 = args[args.index("--set1") + 1] if "--set1" in args else "x22=+0x211ea00,x24=0xfc94bd6f"   # REG=VALUE (hex; +OFF: load address plus OFF); none
+    set1 = args[args.index("--set1") + 1] if "--set1" in args else "x22=+0x3114a00,x24=0xfc94bd6f"   # REG=VALUE (hex; +OFF: load address plus OFF); none
     if set1 != "none":                                    # the branch's genuine continuation at the 143rd dispatch (run 82: constants of the programme)
         for part_ in set1.split(","):
             r_, v_ = part_.split("=")
