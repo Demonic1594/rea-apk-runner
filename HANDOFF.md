@@ -1411,12 +1411,31 @@ challenge's parts, so that runs compare without a value printed)).
   `br x14` (E+0x34c8ad4; `add x14, x14, w9, sxtw` at E+0x34c8ad0): the chosen offset is 0x16af90 clean and 0x560ae8 turned, and it was
   computed before 2,816,969 by the same instructions from the different data (a constant-time compare, then the offset selected by
   arithmetic). With the flag E+0x26e3fe8 turned the paths differ from the first recorded instruction.
-- **Authorize with one bit of the 80-byte answer turned (byte 0, 40 or 79; runs 48, 50):** x0 = 0 after 20 calls; the first 16 calls are
-  the clean run's (GetArrayLength x2, malloc, memset, GetByteArrayRegion x2, ExceptionCheck, pthread_mutex_lock, clock_gettime,
-  memchr x7), then malloc, pthread_mutex_unlock, free x3: the refusal comes right after the lease's first parse and before its second
-  (the clean run has 14 memchr): every byte of the 80 fails the same early test (a keyed check of the answer as a whole, before the
-  public-key verification). Run 51 has the instruction counts of these calls (`--call-pos`); the recordings around the parting give
-  the stub site(s) of the signature's check, as queue's above.
+- **Authorize's early refusals (runs 48, 50, 51, 52; `--call-pos` gives every call its instruction count).** CAREFUL:
+  `--tamper N:..` counts the byte arrays FROM 1: region 1 is the lease, region 2 the 80-byte answer (the runs 48/50/51 named
+  "a-s0/a-s40/a-s79" here and in 19d's first draft turned the LEASE's bytes 0, 40, 79, not the answer's). The clean run: 16 calls
+  to 2,432,641 (the lease read and split: GetArrayLength x2, malloc, memset, GetByteArrayRegion x2, ExceptionCheck,
+  pthread_mutex_lock, clock_gettime, memchr x7), then 16 M instructions, memchr x7 more at 18.3-19.4 M, then 20 M, clock_gettime
+  at 39,609,885, malloc/memcpy(0x40) x4 at 39.77-39.97 M, free x2, **getpid at 41,228,430**, then 1.17 MILLIARD instructions to
+  the first memset at 1,212,000,682, memsets at 1,256, 1,302 and 1,378 M: 1,390,962,578 in all.
+  - the lease's byte 0 (the header's K) turned: the first register difference is the load of that byte (2,847,007: `ldrb w28,[x7]`,
+    x7 = the lease buffer); the first PATH difference at 3,110,731: the loop E+0x37b59ec..5a8c (a word from the VM's stack is
+    moved to sp + a computed offset, `subs x22, x22, #1 ; b.ne`) runs 3 times clean and 4 times turned -- the outcome is a
+    COUNT, not a chosen address (branchless); then malloc at 3,207,453, pthread_mutex_unlock at 6.97 M, free x3, return 0 after
+    7,201,359 instructions.
+  - the lease's bytes 40 and 79 (line 2, the hash of the account) turned: nothing differs up to 9.3 M (registers compared);
+    malloc at 10,439,111, unlock at 14.2 M, free x2, return 0 after 14,433,018.
+  - K (E+0x26e7cc8) or the 16 bytes at E+0x26e7e00 turned: malloc at 43,920,236, free x4, unlock, return 0 after 49,382,068:
+    the integrity of the engine's own state is checked right after the getpid (41.2 M) and before the long part.
+  - line 7 (the session line) with a hex digit changed: **x0 = 1** after the whole run: line 7 is not verified at all.
+  - **the 80-byte answer (region 2) changed (run 53):** all zero, or one bit of its byte 79 (the last) turned: malloc at
+    47,883,901, free x4, unlock, return 0 after 52,601,412 instructions (42 calls): an early check that reads byte 79, between
+    the getpid (41.2 M) and 47.9 M. One bit of its byte 0 or 40 turned (byte 79 genuine): the whole run, then return 0 after
+    1,383,403,201 / 1,383,422,818 instructions (45 calls): the public-key verification's verdict, near the end (the clean run
+    makes its capability block's deadline at 1,379.8 M and the block itself from 1,388.9 M). So a lease of ours (right header,
+    right lines 2, 3, 6, right times, a zero answer) is refused by TWO checks: the early one on byte 79 and the late verdict.
+    Run 54 (`emu201-run54.txt`): windows of 4000 instructions, clean against byte 79 turned (20-49 M) and against byte 0
+    turned (1,378-1,383.3 M), to find where each path parts.
 - **The lease's line 2 is sha256 of the account id** (checked offline against the captured lease): the formula of 1.9.4's
   `offlineAuthorize` holds, and lines 3 and 6 are the echo of the engine's own challenge: only the 80 bytes fail for a lease of ours.
 - **seccomp USER_NOTIF (`mini/notif.c`, `mini/test/notif_test.c`, kbi README):** a classic-BPF filter on the calling thread:
@@ -1439,6 +1458,9 @@ challenge's parts, so that runs compare without a value printed)).
   30 s, each thread's blocked and caught signals at its first sight); `notif-world` (with `notif-world.txt`) not.
 State of the phone at 08:10 UTC: build 19 installed and running (pid 8210 ran from 18:34 to 23:21 UTC with 284 redirect windows
 and no refusal; pids 5716, 30583 and 31343 since; the user's key renews with the vendor's server every 25-35 s).
+**A note on stubs in this VM:** queue's gate is a dispatch with two offsets (a stub can replace one by the other, as in
+1.9.4); authorize's header check is branchless (its outcome is a loop COUNT in a handler every VM instruction goes through:
+nothing there to key a stub on). The answer's two checks are to be read the same way before any stub is written.
 **Next:** the user installs build 20 over 19 and starts it (sign in with the key, run one script, leave it a minute). `minihook.log`
 then has `notif-probe: PASSED` or `FAILED` with its 12 lines, `notif: first sight of thread N: ... from engine+0x..` for every thread
 of the engine that makes a raw call, and `notif: so far: clock_gettime N, ...`. If the probe passes and the sign-in is accepted with the
