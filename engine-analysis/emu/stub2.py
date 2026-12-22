@@ -107,8 +107,53 @@ def pack(words_):
     return b"".join((w & 0xffffffff).to_bytes(4, "little") for w in words_).hex()
 
 
+def variant1(cave, site, w0, w1, kind, base):
+    """the stub 1 reduced, to find what in it the engine sees: pure (a detour: the displaced word runs in the cave, nothing
+    else), push (x16, x17 saved and restored below sp), flags (push, and nzcv saved and restored), count (flags, and the
+    count kept in the cave's cell: no comparison)"""
+    body = [w0]
+    place = [b_to(site, cave)]
+    back = b_to(cave + 4, site + 4)
+    if kind == "pure":
+        return [w0, back], place
+    pre = [0xa9be47f0]                                   # stp x16, x17, [sp, #-32]!
+    post = [0xa8c247f0]                                  # ldp x16, x17, [sp], #32
+    if kind in ("flags", "count"):
+        pre += [0xd53b4210, 0xf9000bf0]                  # mrs x16, nzcv ; str x16, [sp, #16]
+        post = [0xf9400bf0, 0xd51b4210] + post           # ldr x16, [sp, #16] ; msr nzcv, x16
+    if kind == "count":
+        pre += mov3(16, base + cave + 0x70) + [0xb9400211, 0x11000631, 0xb9000211]
+    body = pre + [w0] + post
+    body.append(b_to(cave + 4 * len(body), site + 4))
+    return body, place
+
+
+def variant2(cave, site, kind, base):
+    """the stub 2 reduced: pure (a detour: the cave does the ret), full (push, flags, count kept: no comparison)"""
+    if kind == "pure":
+        return [0xd65f03c0], [b_to(site, cave)]
+    body = [0xa9be47f0, 0xd53b4210, 0xf9000bf0] + mov3(16, base + cave + 0x70) + [0xb9400211, 0x11000631, 0xb9000211, 0xf9400bf0, 0xd51b4210, 0xa8c247f0, 0xd65f03c0]
+    return body, [b_to(site, cave)]
+
+
 def main():
     args = sys.argv[1:]
+    if "--v1" in args:                                    # the reduced forms (to find what the engine sees)
+        base = int(args[0], 0)
+        at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
+        cave1, cave2, site1, site2 = 0x249c800, 0x249c8c0, 0x3904210, 0x1554bd4
+        engine_dir = next((p for p in ("cap192/6814/engine", "/tmp/opencode/cap201/cap192/6814/engine") if os.path.isdir(p)), None)
+        w0, w1 = words(engine_dir, site1, site1 + 4)
+        out = []
+        k1 = args[args.index("--v1") + 1]
+        if k1 != "none":
+            body, place = variant1(cave1, site1, w0, w1, k1, base)
+            out += ["--patch-at", "%d:0x%x:%s" % (at, cave1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site1, pack(place))]
+        if "--v2" in args:
+            body, place = variant2(cave2, site2, args[args.index("--v2") + 1], base)
+            out += ["--patch-at", "%d:0x%x:%s" % (at, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site2, pack(place))]
+        print(" ".join(out))
+        return
     base = int(args[0], 0)
     engine_dir = args[args.index("--engine") + 1] if "--engine" in args else next(
         (p for p in ("cap192/6814/engine", "/tmp/opencode/cap201/cap192/6814/engine") if os.path.isdir(p)), None)
