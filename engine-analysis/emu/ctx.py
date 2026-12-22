@@ -324,11 +324,12 @@ def main():
             if address == result_entry_lr:
                 e.stopped = "returned to the caller: x0 = 0x%x" % e.reg(0)
                 uc.emu_stop()
-        try:
-            e.uc.mem_map(result_entry_lr & ~0xfff, 0x1000)
-            e.uc.hook_add(emu.UC_HOOK_CODE, on_return, begin=result_entry_lr, end=result_entry_lr)
-        except UcError:
-            pass
+        if result_entry_lr:                                  # lr = 0 (a capture asked for from Java): emu_start's until address catches the return, and a code hook from 0 to 0
+            try:                                              # would be a hook on EVERY instruction (one Python call each: a fifth of the speed, 21 Dec 2026)
+                e.uc.mem_map(result_entry_lr & ~0xfff, 0x1000)
+                e.uc.hook_add(emu.UC_HOOK_CODE, on_return, begin=result_entry_lr, end=result_entry_lr)
+            except UcError:
+                pass
     if not o.quiet:
         log("ctx: pid %s, engine at 0x%x, starting at %s (sp 0x%x); %d piece(s) saved%s" % (
             ctx["pid"], base, ctx["at"], sp, len(pieces), (" (%d of the Java memory, on demand)" % lazy) if lazy else ""))
@@ -662,6 +663,9 @@ def main():
                 e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=n)
                 done += n
                 k += 1
+                if e.stopped is None and (o.entry or o.call) and e.uc.reg_read(A.UC_ARM64_REG_PC) == result_entry_lr:
+                    e.stopped = "returned to the caller: x0 = 0x%x (after %d instructions, in slices)" % (e.reg(0), done)
+                    break
                 if live is not None:
                     lim -= n
                     if lim <= 0:
