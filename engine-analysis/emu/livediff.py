@@ -13,7 +13,9 @@ def load(p):
         L.append((int(f[0]), f[1], f[2], f[3], f[4], f[5]))
     return L
 A, sa, B, sb = load(sys.argv[1]), int(sys.argv[2], 0), load(sys.argv[3]), int(sys.argv[4], 0)
-N = int(sys.argv[5]) if len(sys.argv) > 5 else 8
+N = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] != "a" else 8
+ADDR = len(sys.argv) > 5 and sys.argv[5] == "a"      # "a": only the address counts (where the two runs' PATHS part: with the registers, the first difference is the load
+# of the changed word itself, long before the comparison that decides)
 print("A: %d instructions from %d; B: %d instructions from %d" % (len(A), sa, len(B), sb))
 lo = max(sa, sb)
 ia = lo - sa
@@ -21,7 +23,7 @@ ib = lo - sb
 first = None
 while ia < len(A) and ib < len(B):
     a, b = A[ia], B[ib]
-    if a[1] != b[1] or a[4] != b[4]:
+    if a[1] != b[1] or (not ADDR and a[4] != b[4]):
         first = (ia, ib)
         break
     ia += 1
