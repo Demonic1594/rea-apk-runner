@@ -244,6 +244,18 @@ def s64(v):
     return v - (1 << 64) if v >= (1 << 63) else v
 
 
+class CallLog(list):
+    """the calls (imports, system calls, Java calls) in their order, each with the instruction count it was made at
+    (callsat: two runs whose calls differ tell between which two calls their paths part)"""
+    def __init__(self, owner):
+        list.__init__(self)
+        self.owner = owner
+        self.at = []
+
+    def append(self, item):
+        list.append(self, item)
+        self.at.append(self.owner.icount)
+
 class Emu:
     def __init__(self, o):
         self.o = o
@@ -259,7 +271,7 @@ class Emu:
         self.next_handle = 0x110000
         self.cptr = {}
         self.imports = {}
-        self.calls = []
+        self.calls = CallLog(self)
         self.max_calls = int(getattr(self.o, "max_calls", 0) or 0)   # --max-calls: a run that turns on a call (a loop with an import or a system call in it) ends here
         self.last_calls = []                                        # the last 40 calls with where they came from (pc relative to the engine)
         self.newstrings = []
@@ -489,7 +501,7 @@ class Emu:
 
     # ------------------------------------------------------------ running
     def call(self, name, *args, trace=False):
-        self.calls = []
+        self.calls = CallLog(self)
         self.newstrings = []
         self.lines = []
         self.icount = 0

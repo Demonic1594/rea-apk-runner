@@ -893,6 +893,9 @@ def main():
             for k, v in cnt.most_common():
                 fh.write("%8d  %s\n" % (v, k))
         log("ctx: %d call(s) of %d kind(s) listed in %s.calls.txt" % (sum(cnt.values()), len(cnt), os.path.basename(o.stem)))
+        with open(o.stem + ".callsat.txt", "w") as fh:             # the same calls in their order, with the instruction count of each
+            for k, c in enumerate(e.calls):
+                fh.write("%14d  %s\n" % (e.calls.at[k] if k < len(e.calls.at) else -1, c[0]))
     if fetchlog:
         fetchlog.finish()
         log("ctx: %d fetch(es), %d decoded, %d not followed%s" % (fetchlog.n, fetchlog.written, fetchlog.bad, " (light)" if fetchlog.light else ""))
