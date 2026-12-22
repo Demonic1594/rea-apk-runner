@@ -160,8 +160,10 @@ class Tamper:
                     self.fill[int(a)] = int(c, 0)
                 elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
                     self.hexy[int(a)] = bytes.fromhex(c)
+                elif b == "hexrand":                           # N:hexrand:LO:HI:SEED - the bytes LO..HI become pseudo-random hex characters
+                    self.rands.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0), True))
                 elif b == "rand":                              # N:rand:LO:HI:SEED - the bytes LO..HI become pseudo-random ones
-                    self.rands.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0)))
+                    self.rands.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0), False))
                 elif b == "file":                              # N:file:LO:HI:PATH - the bytes LO..HI become the file's first bytes
                     self.files.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), open(part.split(":", 4)[4], "rb").read()))
                 elif b == "hash":                              # N:hash:LO:HI - the bytes LO..HI are not changed; the first 16 hex of their SHA-256 is said
@@ -184,9 +186,12 @@ class Tamper:
             data[:] = bytes([self.fill[self.n]]) * len(data)
             self.done.append("tamper: byte-array region %d (%d byte(s)) filled with 0x%02x" % (self.n, len(data), self.fill[self.n]))
             return
-        for lo_, hi_, seed_ in self.rands.get(self.n, []):
-            data[lo_:hi_] = random.Random(seed_).randbytes(hi_ - lo_)
-            self.done.append("tamper: byte-array region %d: the bytes %d..%d are pseudo-random (seed %d)" % (self.n, lo_, hi_, seed_))
+        for lo_, hi_, seed_, hex_ in self.rands.get(self.n, []):
+            new = random.Random(seed_).randbytes(hi_ - lo_)
+            if hex_:
+                new = bytes(b"0123456789abcdef"[b & 15] for b in new)
+            data[lo_:hi_] = new
+            self.done.append("tamper: byte-array region %d: the bytes %d..%d are pseudo-random (%shex, seed %d)" % (self.n, lo_, hi_, "" if hex_ else "not ", seed_))
         for lo_, hi_, fb_ in self.files.get(self.n, []):
             data[lo_:hi_] = fb_[:hi_ - lo_]
             self.done.append("tamper: byte-array region %d: the bytes %d..%d are a file's (%d byte(s) put)" % (self.n, lo_, hi_, min(hi_ - lo_, len(fb_))))
