@@ -1579,3 +1579,31 @@ the 17th arrival (a counter, a frame). **Run 61 (`emu201-run61.txt`), to be read
 0x3904210:x0:x23:FILE` in the clean run and with the answer all zero (`out/dispatch.{c,0}.pairs`: the position whose
 opcode differs is the conditional; whether that position is unique in the genuine run says if the stub can key on it),
 and `--regs-at 1332000146` clean and with byte 0 turned (`ctx: regs at instruction ...`: the state at the verdict's ret).
+
+**19h. 22 Dec 2026, 11:20-11:45 UTC: build 23 on the phone: the trap works, the handler stepped one instruction too many; build 24.**
+Build 23 (pids 487, 574, 838, 1048; 11:23 UTC): `seccomp(SET_MODE_FILTER, TRAP...) returned 0; the thread's filters: 1 before, 2
+after`; the handler answered (it counted clock 3, pid 5, getrandom 6, nanosleep 7); but the raw clock_gettime "came back
+with -22", getpid, getrandom failed, the nanosleep of 20 ms passed -- and **`CRASH: signal 7 (SIGBUS): at address
+0xfffffffffffffff2, instruction 0xfffffffffffffff2, lr 0xfffffffffffffff2` on the self-test's thread**: the process died
+three times (the user saw the splash screen close). The cause, read from the kernel's arm64 entry code: on a trapped call
+the thread's pc stays at the `svc`, the signal is handled, and **the kernel steps the pc past it on the syscall's return
+path as for any other call** -- so the handler must not step it too. Build 23 did (`call == pc -> pc + 4`): every trapped
+call lost the instruction after it (in the self-test's code: the `ret` of the raw function, then a fall through into the
+next function's raw call with the wrong registers).
+**Fix25 = build 24** (run `51047454963`, success): `Kawaii-2.0.1-notif-b24.apk`, 206,982,433 bytes, sha256
+`1837cb790516e1bc32d0b8dff83400195e438dc8e3a68966bd7173daf9698329`. In notif.c: the handler never touches pc (only a storm
+of the same call on the self-test's thread, 200 in a row, is answered by stepping once: that would mean this kernel does
+not step); the self-test's four raw calls lie in a section of their own (`nprobe`, AX in the library: the range is exactly
+theirs -- the handler's own `svc`s can never be trapped by it); a SIGSEGV/SIGBUS/SIGILL on the self-test's thread is caught
+(`nProbeFault`: siglongjmp out of the test, the handlers put back; any other thread's goes on to crashLog); the self-test
+counts must be exactly clock 3, pid 2, gettid 0, getrandom 1, nanosleep 1; the ticker's lines "call:" say how far the
+thread's pc was from the call (`pc at the call+0` expected). The four files of KawaiiDebug were taken out at 11:36 and put
+back at 11:43 with build 24.
+**Run 61 read:** at the VM's dispatch E+0x3904210 x0 is 0 (not the stream pointer at that point) -- no key there; the
+first dispatch that differs between the clean run and the all-zero answer is the **143rd** (instruction 47,725,168: x23
+`ffe90fe0` against `ffa9b488`), 131,000 instructions before the paths part (the decode carries it for that long). The
+registers at instruction 1,332,000,146 (x-c, x-s): taken a little late (per block: 1,332,000,222 and 1,332,000,178), inside
+the limb-arithmetic subroutine, all data different. **Run 62 (`emu201-run62.txt`), to be read next:** `--regs-each
+0x3904210:out/dispatch.{c,0}.regs` and `0x1554bd0:out/ret.{c,0,s}.regs`: every register at every execution of the two
+sites (481 and 5098 in the clean run) -- to find a register that tells the conditional's execution (143rd) and the
+verdict's (17th) from all the others, for the stubs' keys.
