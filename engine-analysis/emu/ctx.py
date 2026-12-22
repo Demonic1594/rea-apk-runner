@@ -95,6 +95,7 @@ def main():
     ap.add_argument("--pairs-at", action="append", default=[], help="ADDR:REG1:REG2:FILE (ADDR engine-relative, hex): every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and the two registers' values (which stream position decoded to which opcode; which state led to which continuation)")
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
+    ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
     ap.add_argument("--boot-ns", type=lambda v: int(v, 0), default=None, help="what the monotonic and the boottime clocks answer, to the nanosecond")
@@ -661,7 +662,7 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each:
+        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each and not o.reads_at:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
@@ -676,7 +677,7 @@ def main():
             waddr = (lambda a: a if wabs else base + a)
             before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
-            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each) else (0, 0)
+            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at) else (0, 0)
             lim0 = lim
             done, k = 0, 0
             wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
@@ -696,7 +697,7 @@ def main():
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
-                if o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
+                if o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each or o.reads_at:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
                     e.icount = done + b0 - max(0, budget[0])
                     if regs_at[0] is not None and e.icount >= regs_at[0]:
                         regs_at[0] = None
@@ -749,6 +750,16 @@ def main():
                             p_[1].write("%d %d %s\n" % (e.icount, p_[2][0], " ".join("%x" % e.reg(i_) for i_ in range(31))))
                 for p_ in eachs:
                     e.uc.hook_add(emu.UC_HOOK_CODE, on_each, begin=p_[0], end=p_[0] + 3)
+            rds = []
+            if o.reads_at:                                            # --reads-at ADDR:LEN:FILE: a read hook on E+ADDR..E+ADDR+LEN only
+                def mk_reads(f_):
+                    def on_read(uc, access, address, size, value, ud):
+                        f_.write("%d %x %d %x %s\n" % (e.icount, uc.reg_read(A.UC_ARM64_REG_PC), size, value & 0xffffffffffffffff, " ".join("%x" % e.reg(i_) for i_ in range(31))))
+                    return on_read
+                for spec_ in o.reads_at:
+                    a_, l_, file_ = spec_.split(":")
+                    rds.append(open(file_, "w"))
+                    e.uc.hook_add(UC_HOOK_MEM_READ, mk_reads(rds[-1]), begin=base + int(a_, 0), end=base + int(a_, 0) + int(l_, 0) - 1)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
@@ -806,6 +817,8 @@ def main():
                 p_[3].close()
             for p_ in eachs:
                 p_[1].close()
+            for f_ in rds:
+                f_.close()
             for c_ in cats:
                 log("ctx: count-at E+0x%x: %s seen %d time(s): %s" % (c_[0] - base, c_[1], c_[5], "; ".join(
                     "0x%x %d time(s), the first at about instruction %s" % (c_[2][i_], c_[3][i_], c_[4][i_][0] if c_[4][i_] else "-") for i_ in range(len(c_[2])))))
