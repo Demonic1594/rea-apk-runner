@@ -654,16 +654,28 @@ def main():
             before = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0])) if watched else b""
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
             done, k = 0, 0
+            budget = [slice_]                                  # the slices end where a block begins: the run can be taken up there
+            def on_budget(uc, address, size, ud):
+                budget[0] -= size
+                if budget[0] <= 0:
+                    uc.emu_stop()
+            budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and done >= n0 and live is None:
                     start_live()
                     print("ctx: recording from instruction %d on (slice %d)" % (done, k), flush=True)
-                n = slice_ if live is None else min(slice_, lim)
-                e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=n)
+                if live is not None:
+                    budget[0] = min(slice_, lim)
+                e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
+                n = slice_ - max(0, budget[0])
                 done += n
                 k += 1
-                if e.stopped is None and (o.entry or o.call) and e.uc.reg_read(A.UC_ARM64_REG_PC) == result_entry_lr:
+                budget[0] = slice_
+                if e.stopped is not None:
+                    break
+                pc_now = e.uc.reg_read(A.UC_ARM64_REG_PC)
+                if pc_now == 0 or ((o.entry or o.call) and pc_now == result_entry_lr):
                     e.stopped = "returned to the caller: x0 = 0x%x (after %d instructions, in slices)" % (e.reg(0), done)
                     break
                 if live is not None:
@@ -672,7 +684,7 @@ def main():
                         e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (int(o.trace_from.split(":")[1], 0) if ":" in o.trace_from else 6000000, n0)
                         break
                     continue
-                if watched and e.stopped is None:
+                if watched:
                     now = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0]))
                     if now != before:
                         e.stopped = "watch: E+0x%x..0x%x changed in slice %d, that is between instruction %d and %d (--trace-from %d)" % (
@@ -684,8 +696,7 @@ def main():
                 if done >= o.max_instructions:
                     e.stopped = "instruction limit (in slices)"
                     break
-            if live is not None and live_hooks:              # the recording stays to the end: it is finished where --live's is
-                pass
+            e.uc.hook_del(budget_hook)
         if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
             window.open()                                                  # ... from where its pc points: at the fetch's load, or at the entry of the block after it
             e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),
