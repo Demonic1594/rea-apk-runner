@@ -21,7 +21,7 @@ start: the cave is zero in the image, and the build zeroes it when the window op
      byte 0 of the answer turned: the default of --stub2; 0 = no stub 2). One word displaced.
 An ordinal of 0 makes a stub that never fires (neutral: a run with it must be the clean run).
 The stubs sit in the zeroed tail of the natives' segment (E+0x249c800 and E+0x249c8c0: past the checksummed E+0x249c7e1);
-their cells are outside the engine's code (the emulator's heap; in the build a variable of the hook). x16 and x17 are the scratch (the IP registers: dead across any call); the flags are kept.
+their cells at E+0x249c880 (in the build: a variable of the hook). x16 and x17 are the scratch (the IP registers: dead across any call); the flags are kept.
 The ordinals count from the window's opening (the 3rd call): the native's 143rd dispatch is the stub's 140th.
 
 The engine CRCs its code inside the native (22 Dec 2026, HANDOFF 19j): the dispatch's site is read 103.7 M instructions
@@ -82,9 +82,10 @@ LDR_W17_X16, ADD_W17, STR_W17 = 0xb9400211, 0x11000631, 0xb9000211   # ldr w17, 
 STP_16_17, LDP_16_17 = 0xa9be47f0, 0xa8c247f0     # stp x16, x17, [sp, #-32]! ; ldp x16, x17, [sp], #32
 
 
-CELLS = 0x40ff00100                             # the stubs' cells (absolute): outside the engine's code: its count (word 0 for stub 1, word 2 for
-                                                # stub 2) and the count again once it has acted (the word after). The emulator's heap, past malloc's
-                                                # reach; the build's is a variable of the hook. (In the caves the engine has data of its own: run 79)
+CELLS_OFF = 0x249c880                          # the stubs' cells: in the tail of the natives' segment, past stub 1 (0x7c bytes): stub 1's count at
+                                                # +0, the count again once it has acted at +4; stub 2's at +8 and +12. The engine never reads or writes
+                                                # the tail (run 79: --reads-at and --writelog on E+0x249c800..0x249d000, clean: nothing); the build keeps
+                                                # its cells in a variable of the hook (window.c): the stubs' words differ only in the address
 
 
 def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix, count, acted):
@@ -99,7 +100,7 @@ def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix
     return body + list(suffix)
 
 
-def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells=CELLS):
+def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells):
     body = count_then(23, refused, 23, genuine, ordinal, [MRS16, STR_NZCV], [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17], cells, cells + 4)
     body.append(0)
     body[-1] = b_to(cave + 4 * (len(body) - 1), site + 8)
@@ -107,7 +108,7 @@ def stub1(site, cave, w0, w1, refused, genuine, ordinal, base, cells=CELLS):
     return body, place
 
 
-def stub2(site, cave, refused, genuine, ordinal, base, cells=CELLS):
+def stub2(site, cave, refused, genuine, ordinal, base, cells):
     body = count_then(30, refused, 30, genuine, ordinal, [STP_16_17, MRS16, STR_NZCV], [LDR_NZCV, MSR16, LDP_16_17, 0xd65f03c0], cells + 8, cells + 12)
     place = [b_to(site, cave)]
     return body, place
@@ -173,7 +174,7 @@ def main():
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 17
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
-    cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else CELLS          # --cells ADDR: where the stubs' cells are (absolute)
+    cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF   # --cells ADDR: where the stubs' cells are (absolute)
     site1, site2 = 0x3904210, 0x1554bd4
     w0, w1 = words(engine_dir, site1, site1 + 4)   # add x14, x14, w23, sxtw ; add x1, x15, x2
     if (w0, w1) != (0x8b37c1ce, 0x8b0201e1) or tuple(words(engine_dir, site2, site2 - 4)) != (0xd65f03c0, 0xf84507fb):
