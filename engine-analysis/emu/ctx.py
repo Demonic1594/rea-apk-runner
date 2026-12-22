@@ -90,6 +90,7 @@ def main():
     ap.add_argument("--stub", action="append", default=[], help="ADDRESS=VALUE (hex): a function outside the engine that the engine calls is not run - it returns VALUE at once")
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
+    ap.add_argument("--self-tid", type=lambda v: int(v, 0), default=None, help="what the raw and the imported gettid answer (default: as --self-pid, or the pid of the capture; the thread of the sign-in on the phone had another)")
     ap.add_argument("--random", type=lambda v: bytes.fromhex(v), default=None, help="HEXBYTES: what every source of random bytes answers -- the raw getrandom, the imported getrandom, a read of /dev/urandom --: the bytes, repeated (by default the emulator's own fixed answers; what is made of them shows when they change)")
     ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
     ap.add_argument("--watch", default=None, help="LO:HI[:SLICE] (hex, engine-relative): run bare in slices of SLICE instructions (default 2,000,000) and stop after the first slice in which the bytes E+LO..E+HI changed: says after how many instructions (the path is too long for a fetch log: 21 Dec 2026, the accepted authorisation is 24 M+ fetches)")
@@ -181,6 +182,7 @@ def main():
     t.real_got = o.real_got
     t.patch_at = sorted([(int(a, 0), int(b, 0), bytes.fromhex(h)) for a, b, h in (x.split(":") for x in o.patch_at)], key=lambda q: q[0])
     t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
+    # (before 22 Dec 2026 the raw gettid answered like getpid and the imported one the thread of the capture: as it stays without --self-tid)
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
