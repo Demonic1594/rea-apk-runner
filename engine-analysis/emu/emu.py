@@ -154,13 +154,13 @@ class Tamper:
         self.spec, self.fill, self.show, self.hexy, self.but, self.n, self.done = {}, {}, {}, {}, {}, 0, []
         for part in spec.split(","):
             if part.strip():
-                a, b, c = part.split(":")
+                a, b, c = part.split(":")[:3]
                 if b == "fill":                               # N:fill:BYTE - the whole region made of that byte
                     self.fill[int(a)] = int(c, 0)
                 elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
                     self.hexy[int(a)] = bytes.fromhex(c)
                 elif b in ("zerobut", "randbut"):              # N:zerobut:LO:HI - all bytes zero but LO..HI (kept); N:randbut:LO:HI:SEED - all bytes
-                    self.but[int(a)] = (b, int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0) if b == "randbut" else 0)   # others' (a
+                    self.but[int(a)] = (b, int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0) if b == "randbut" else 0)   # pseudo-random ones)
                 elif b == "show":                              # N:show:0 - the region as text in the log
                     self.show[int(a)] = int(c, 0)
                 else:
