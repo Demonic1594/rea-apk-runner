@@ -91,7 +91,7 @@ def main():
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
     ap.add_argument("--self-tid", type=lambda v: int(v, 0), default=None, help="what the raw and the imported gettid answer (default: as --self-pid, or the pid of the capture; the thread of the sign-in on the phone had another)")
-    ap.add_argument("--count-at", default=None, help="ADDR:REG:V1[,V2..] (hex; ADDR engine-relative): every time the instruction at E+ADDR is about to run, the register is compared with each value: the counts, and where the first of each was (with --call-pos: to the instruction); the rest of the run is bare")
+    ap.add_argument("--count-at", action="append", default=[], help="ADDR:REG:V1[,V2..] (hex; ADDR engine-relative): every time the instruction at E+ADDR is about to run, the register is compared with each value: the counts, and where the first of each was (with --call-pos: to the instruction); the rest of the run is bare. May be given more than once")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
     ap.add_argument("--boot-ns", type=lambda v: int(v, 0), default=None, help="what the monotonic and the boottime clocks answer, to the nanosecond")
@@ -698,19 +698,25 @@ def main():
                     budget[1] = size // 4
                     uc.emu_stop()
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
-            cat = None
-            if o.count_at:                                           # --count-at ADDR:REG:V1,V2: how often a register has these values at an instruction
-                a_, r_, vs_ = o.count_at.split(":")
-                cat = [base + int(a_, 0), r_, [int(v, 0) for v in vs_.split(",")], [0] * len(vs_.split(",")), [None] * len(vs_.split(",")), 0]
+            cats = []
+            if o.count_at:                                            # --count-at ADDR:REG:V1,V2: how often a register has these values at an instruction
+                for spec_ in o.count_at:
+                    a_, r_, vs_ = spec_.split(":")
+                    c_ = [base + int(a_, 0), r_, [int(v, 0) for v in vs_.split(",")], [0] * len(vs_.split(",")), [None] * len(vs_.split(",")), 0]
+                    cats.append(c_)
+
                 def on_count(uc, address, size, ud):
-                    v_ = e.reg(int(cat[1][1:]))
-                    cat[5] += 1
-                    for i_ in range(len(cat[2])):
-                        if v_ == cat[2][i_]:
-                            cat[3][i_] += 1
-                            if cat[4][i_] is None:
-                                cat[4][i_] = (e.icount, done)
-                e.uc.hook_add(UC_HOOK_CODE, on_count, begin=cat[0], end=cat[0] + 3)
+                    for c_ in cats:
+                        if address == c_[0]:
+                            v_ = e.reg(int(c_[1][1:]))
+                            c_[5] += 1
+                            for i_ in range(len(c_[2])):
+                                if v_ == c_[2][i_]:
+                                    c_[3][i_] += 1
+                                    if c_[4][i_] is None:
+                                        c_[4][i_] = (e.icount, done)
+                for c_ in cats:
+                    e.uc.hook_add(emu.UC_HOOK_CODE, on_count, begin=c_[0], end=c_[0] + 3)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
@@ -764,9 +770,9 @@ def main():
                     e.stopped = "instruction limit (in slices)"
                     break
             e.uc.hook_del(budget_hook)
-            if cat is not None:
-                log("ctx: count-at E+0x%x: %s seen %d time(s): %s" % (cat[0] - base, cat[1], cat[5], "; ".join(
-                    "0x%x %d time(s), the first at about instruction %s" % (cat[2][i_], cat[3][i_], cat[4][i_][0] if cat[4][i_] else "-") for i_ in range(len(cat[2])))))
+            for c_ in cats:
+                log("ctx: count-at E+0x%x: %s seen %d time(s): %s" % (c_[0] - base, c_[1], c_[5], "; ".join(
+                    "0x%x %d time(s), the first at about instruction %s" % (c_[2][i_], c_[3][i_], c_[4][i_][0] if c_[4][i_] else "-") for i_ in range(len(c_[2])))))
             if flowf:
                 flowf.close()
         if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
