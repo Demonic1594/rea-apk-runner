@@ -62,8 +62,8 @@ def cmp_rr(a, b):                                     # subs a, a, b
     return 0xeb00001f | (b << 16) | (a << 5)
 
 
-def b_ne(n):                                          # skip n words
-    return 0x54000000 | (n << 5) | 1
+def b_ne(n):                                          # skip n words: the offset counts from the branch itself
+    return 0x54000000 | ((n + 1) << 5) | 1
 
 
 def b_to(frm, to):
