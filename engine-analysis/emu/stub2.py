@@ -13,12 +13,12 @@ of the place alone: 22 Dec 2026, HANDOFF 19j).
 
   1. the early check of the answer (the byte-79 branch): on the 143rd execution of the dispatch in the native -- the
      140th since the 3rd call -- when the opcode is ffa9b488: x23 := ffe90fe0, x22 := base+0x3114a00, x24 := fc94bd6f.
-  2. the verdict on the signature (instruction 1,378 M): the handler of the machine instruction at the stream place
-     base+0x382c570 (opcode 136980) loads the verifier's result with `ldr x11, [x30]` at E+0x3b36c08 (x30 = sp+0x348):
-     0 when the signature is valid, a difference otherwise; the next conditional jumps to the refused place
-     base+0x3dd16ab or goes on to base+0x372664d. When x22 is base+0x382c570 the stub makes x11 0 (two words
-     displaced; no ordinal: the stream place is unique). In at the 38th call (past the checksums of that page? -- see
-     HANDOFF), out when its acted cell is written.
+  2. the verdict on the signature (instruction 1,378 M): the verifier's result is a two-word VM value (0, 0 when the
+     signature is valid; a difference and all ones otherwise) that the machine's copy loop (E+0x3680aa8 `str x15, [x2]`)
+     stores at sp+0x648 and sp+0x640 for the VM instruction at the stream place base+0x382c51c; the next conditional
+     (base+0x382c570) jumps to the refused place base+0x3dd16ab or goes on to base+0x372664d. When x22 is
+     base+0x382c51c the stub stores 0 for both words (two words displaced; no ordinal: the stream place is unique).
+     In at the 38th call, out when its acted cell is written.
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site
 is read 103.7 M instructions after the stub acted: HANDOFF 19j) -- in the emulator --unpatch-when on the count cells
 (CELLS_OFF: stub 1's count at +0, its acted cell at +4; stub 2's at +8 and +12); in the build a watching thread.
@@ -46,8 +46,12 @@ VERDICT_PLACE, VERDICT_STATE = 0x372664d, 0xfcf792a4     # ... and its genuine c
 # (its opcode 136980) loads the verifier's result with `ldr x11, [x30]` (E+0x3b36c08, x30 = sp+0x348): 0 when the
 # signature is valid, a difference otherwise. Stub 2 is at that load: when x22 (the stream pointer, the same for both
 # runs) is base+0x382c570, x11 is made 0.
-SITE2, SITE2_W0, SITE2_W1 = 0x3b36c08, 0xf94003cb, 0x0a0600c6   # ldr x11, [x30] ; and w6, w6, w6
-VERDICT_STREAM = 0x382c570
+# ... but that load is only the first of the result's two words (the second, sp+0x640, is all ones when invalid:
+# run 117 forced the first and the run was refused all the same). The result is WRITTEN by the machine's own
+# two-word copy (E+0x3680aa8 `str x15, [x2]`, two passes down from sp+0x648) for the VM instruction at the stream
+# place base+0x382c51c; stub 2 is at that store: when x22 is base+0x382c51c, both words are stored as 0.
+SITE2, SITE2_W0, SITE2_W1 = 0x3680aa8, 0xf900004f, 0xf100077b   # str x15, [x2] ; subs x27, x27, #1
+VERDICT_STREAM = 0x382c51c
 
 
 def movz(r, imm, shift=0):
@@ -121,11 +125,13 @@ def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
 
 
 def load_stub(cave, site, w0, w1, stream, cells):
-    """stub 2: at the `ldr x11, [x30]` of a handler (two words displaced): when the machine's stream pointer x22 is
-    `stream`, the loaded value is made 0 (the verifier's "valid"); the acted cell gets 1"""
-    body = [MRS16, STR_NZCV, w0, movz(16, stream & 0xffff), movz(16, (stream >> 16) & 0xffff, 16), movz(16, (stream >> 32) & 0xffff, 32),
-            cmp_rr(22, 16), b_ne(6)] + mov3(16, cells + 12) + [movz(17, 1, 0), STR_W17, movz(11, 0, 0),
-            LDR_NZCV, MSR16, w1, LDP_16_17]
+    """stub 2: at the store of the machine's two-word copy (two words displaced: the store, the loop's count): when the
+    machine's stream pointer x22 is `stream`, the stored value is made 0 (the verifier's "valid": both words); the
+    acted cell gets 1 -- at the SECOND pass only (x27, the loop's count, is 1 then): the stub must still be in
+    place for the second word"""
+    body = [MRS16, STR_NZCV, movz(16, stream & 0xffff), movz(16, (stream >> 16) & 0xffff, 16), movz(16, (stream >> 32) & 0xffff, 32),
+            cmp_rr(22, 16), b_ne(11), movz(15, 0, 0), movz(16, 1, 0), cmp_rr(27, 16), b_ne(5)] + mov3(16, cells + 12) + [movz(17, 1, 0), STR_W17,
+            LDR_NZCV, MSR16, w0, w1, LDP_16_17]
     body.append(b_to(cave + 4 * len(body), site + 8))
     return body, [STP_16_17, b_to(site + 4, cave)]
 
