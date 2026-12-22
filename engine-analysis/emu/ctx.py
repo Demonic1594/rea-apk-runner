@@ -132,6 +132,7 @@ def main():
     ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
     ap.add_argument("--then", action="append", default=[], help="with --call: CALL:ARG, run after the native has returned, in the state it left (x0 = ARG, hex; CALL is engine-relative, or pthread:N for the start routine of the engine's N-th pthread_create): a thread the emulator never starts on its own")
+    ap.add_argument("--then-restore", action="append", default=[], help="with --call and --then: LO:HI (absolute, hex): the bytes are taken at the start and written back before every --then call (what the hook does for a refused first authorize: the challenge's state put back so that the second call is a first one)")
     ap.add_argument("--then-arg", action="append", default=[], help="with --call and --then: REG=VALUE (hex): before every --then call that register is set (the capture's own jobject handles, e.g.)")
     ap.add_argument("--then-java", action="append", default=[], help="with --call and --then: REG=bytes:FILE - before every --then call that register gets this Java byte array of the emulator (a second call of the native with other arguments: 22 Dec 2026, the seal of the answer read out of a refused first call and given to a second)")
     ap.add_argument("--then-budget", type=int, default=200000000, help="instructions each --then call may run at most (a thread's endless loop stops there)")
@@ -873,6 +874,7 @@ def main():
                 pc2, arg_ = base + int(c_, 16), e.env if g_ == "env" else (int(g_, 16) if g_ else 0)     # x0 = env: this emulator's JNIEnv, as a native gets it
                 desc = "E+0x%s" % c_
             first_ = e.stopped
+            saved_restore = []
             print("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_), flush=True)
             log("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_))
             e.uc.reg_write(emu.SP, sp)
@@ -881,6 +883,12 @@ def main():
             e.setreg(1, 0)
             e.setreg(2, 0)
             e.setreg(3, 0)
+            for rg_ in o.then_restore:                          # --then-restore LO:HI: the state of the start, back
+                lo_, hi_ = (int(x_, 0) for x_ in rg_.split(":"))
+                if not any(r_[0] == lo_ for r_ in saved_restore):
+                    saved_restore.append([lo_, bytes(e.uc.mem_read(lo_, hi_ - lo_))])
+                e.wr(lo_, dict(saved_restore)[lo_])
+                print("ctx: --then-restore: 0x%x..0x%x put back (%d byte(s))" % (lo_, hi_, len(dict(saved_restore)[lo_])), flush=True)
             for a_ in o.then_arg:                             # --then-arg REG=VALUE
                 r_, v_ = a_.split("=")
                 e.setreg(int(r_[1:]), int(v_, 16))
