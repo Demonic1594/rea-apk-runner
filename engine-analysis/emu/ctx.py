@@ -708,9 +708,9 @@ def main():
                     budget[1] = size // 4
                     uc.emu_stop()
                 for u_ in unp:                            # --unpatch-when: the time to put the vendor's bytes back is come: the slice ends here
-                    if u_[3] is not None and not u_[5] and e.icount >= u_[3] and not unp_apply[0]:
-                        unp_apply[0] = True
-                        uc.emu_stop()
+                    if u_[3] is not None and not u_[5] and e.icount >= u_[3]:
+                        unp_apply[0] = True                 # asked for at every block's start until the main loop has done it (a first ask may be
+                        uc.emu_stop()                       # lost while the stub's blocks are still new to the translator: run 87)
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
             cats = []
             if o.count_at:                                            # --count-at ADDR:REG:V1,V2: how often a register has these values at an instruction
