@@ -664,13 +664,15 @@ def main():
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
-                if o.trace_from is not None and live is None and n0 - done <= 65536:
-                    start_live()                                  # within 64K of N (slices end where blocks begin: a budget smaller than the
-                    print("ctx: recording from instruction %d on (slice %d; asked %d)" % (done, k, n0), flush=True)   # next block would run nothing, for ever)
+                if o.trace_from is not None and live is None and n0 - done <= 200000:
+                    start_live()                                  # within 200K of N (the bare slices are cut to 128K before N and end where blocks
+                    print("ctx: recording from instruction %d on (slice %d; asked %d)" % (done, k, n0), flush=True)   # begin: a budget smaller than the next block runs nothing, for ever)
                 if live is not None:
                     budget[0] = min(slice_, lim)
-                elif o.trace_from is not None and done + slice_ > n0 - 65536:
-                    budget[0] = n0 - 65536 - done                 # the last bare slices end within 64K of where the recording is to begin
+                elif o.trace_from is not None and done + slice_ > n0 - 131072 and n0 - done > 200000:
+                    budget[0] = n0 - 131072 - done                # the last bare slices end 128K before where the recording is to begin
+                if budget[0] < 4096:
+                    budget[0] = 4096                              # never a budget a block could exceed: a page of instructions at most
                 b0 = budget[0]
                 e.uc.emu_start(pc if k == 0 else e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
                 n = b0 - max(0, budget[0]) - (budget[1] if budget[0] <= 0 else 0)   # what this slice ran: without the block that stopped it
