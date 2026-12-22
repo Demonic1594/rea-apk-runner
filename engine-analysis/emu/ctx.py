@@ -131,6 +131,7 @@ def main():
     ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
     ap.add_argument("--then", action="append", default=[], help="with --call: CALL:ARG, run after the native has returned, in the state it left (x0 = ARG, hex; CALL is engine-relative, or pthread:N for the start routine of the engine's N-th pthread_create): a thread the emulator never starts on its own")
+    ap.add_argument("--then-java", action="append", default=[], help="with --call and --then: REG=bytes:FILE - before every --then call that register gets this Java byte array of the emulator (a second call of the native with other arguments: 22 Dec 2026, the seal of the answer read out of a refused first call and given to a second)")
     ap.add_argument("--then-budget", type=int, default=200000000, help="instructions each --then call may run at most (a thread's endless loop stops there)")
     ap.add_argument("--then-live", default=0, help="with --then: N instructions of each --then call are recorded like --live (STEM-then<K>.live): the first N, or SKIP:N for those after the first SKIP")
     ap.add_argument("--then-hist", action="store_true", help="with --then: per 16 KiB of code, the blocks each --then call runs (STEM-then<K>.hist): what a thread does")
@@ -877,6 +878,12 @@ def main():
             e.setreg(0, arg_)
             e.setreg(1, 0)
             e.setreg(2, 0)
+            e.setreg(3, 0)
+            for j_ in o.then_java:                           # --then-java REG=bytes:FILE: the arguments of the call after
+                r_, kind_, val_ = j_.split(":", 1)[0].split("=")[0], j_.split("=", 1)[1].split(":")[0], j_.split("=", 1)[1].split(":", 1)[1]
+                if kind_ != "bytes":
+                    raise SystemExit("--then-java: only bytes")
+                e.setreg(int(r_[1:]), e.jbytes(open(val_, "rb").read()))
             e.stopped = None
             e.calls = []
             e.uc.reg_write(A.UC_ARM64_REG_PC, pc2)

@@ -152,10 +152,16 @@ class Tamper:
     the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
 
     def __init__(self, spec):
+        self.only = {}
         self.spec, self.fill, self.show, self.hexy, self.but, self.hashs, self.files, self.rands, self.n, self.done = {}, {}, {}, {}, {}, {}, {}, {}, 0, []
+        self.count = {}                                     # how often each region was handed over so far (a spec ending in #K is for its K-th time only)
         for part in spec.split(","):
             if part.strip():
+                only = int(part.split("#")[1], 0) if "#" in part else None          # N:...#K: the K-th hand-over of the region only
+                part = part.split("#")[0]
                 a, b, c = part.split(":")[:3]
+                if only is not None:
+                    self.only[(int(a), b, c)] = only
                 if b == "fill":                               # N:fill:BYTE - the whole region made of that byte
                     self.fill[int(a)] = int(c, 0)
                 elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
@@ -177,6 +183,10 @@ class Tamper:
 
     def apply(self, data):
         self.n += 1
+        self.count[self.n] = self.count.get(self.n, 0) + 1
+        if any(k[0] == self.n and v != self.count[self.n] for k, v in getattr(self, "only", {}).items()):
+            self.done.append("tamper: byte-array region %d: left as it is (the changes asked for are for its other hand-overs)" % self.n)
+            return
         if self.n in self.show:
             t = bytes(data[:self.show[self.n]])
             self.done.append("tamper: byte-array region %d (%d byte(s)): as text %r" % (self.n, len(data), t.decode("latin1")[:self.show[self.n]]))
