@@ -91,6 +91,7 @@ def main():
     ap.add_argument("--poke", action="append", default=[], help="OFF=HEXBYTES (hex): bytes of the engine changed before the run")
     ap.add_argument("--io-data", action="store_true", help="with --no-io: still the lists that cost nothing (what the engine reads in its own data, every call through the import table, the Java calls), not the two hooks on every read")
     ap.add_argument("--self-tid", type=lambda v: int(v, 0), default=None, help="what the raw and the imported gettid answer (default: as --self-pid, or the pid of the capture; the thread of the sign-in on the phone had another)")
+    ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
     ap.add_argument("--boot-ns", type=lambda v: int(v, 0), default=None, help="what the monotonic and the boottime clocks answer, to the nanosecond")
     ap.add_argument("--random", type=lambda v: bytes.fromhex(v), default=None, help="HEXBYTES: what every source of random bytes answers -- the raw getrandom, the imported getrandom, a read of /dev/urandom --: the bytes, repeated (by default the emulator's own fixed answers; what is made of them shows when they change)")
@@ -654,7 +655,7 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None:
+        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
@@ -669,7 +670,7 @@ def main():
             waddr = (lambda a: a if wabs else base + a)
             before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
-            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
+            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if o.call_pos else (0, 0)
             lim0 = lim
             done, k = 0, 0
             wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
@@ -689,6 +690,8 @@ def main():
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
+                if o.call_pos:                                   # --call-pos: the instruction count as this slice goes (for the calls' positions)
+                    e.icount = done + b0 - max(0, budget[0])
                 flow[0] = (flow[0] * 1000003 + address) & 0xffffffffffff
                 if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
                     budget[1] = size // 4
