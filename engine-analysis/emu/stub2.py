@@ -15,8 +15,8 @@ of the place alone: 22 Dec 2026, HANDOFF 19j).
      140th since the 3rd call -- when the opcode is ffa9b488: x23 := ffe90fe0, x22 := base+0x3114a00, x24 := fc94bd6f.
   2. the verdict on the signature (instruction 1,378 M): the refused continuation of that branch is the place
      base+0x3dd16ab, which a genuine run never visits: whenever x22 is there with the refused opcode: x22 :=
-     base+0x372664d, x23 := ffe90fe0, x24 := fcf792a4 (the genuine continuation, instruction 1,378,840,380 of the
-     clean run). No ordinal (the key is unique); in at the 38th call.
+     base+0x372664d, x23 := ffe90fe0, x24 := fcf792a4 (the genuine continuation, instruction 1,378,840,380 of the clean
+     run), and x30 (the machine's frame pointer, 0xe8 higher after the refused exit) taken back down. No ordinal (the key is unique); in at the 38th call.
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site
 is read 103.7 M instructions after the stub acted: HANDOFF 19j) -- in the emulator --unpatch-when on the count cells
 (CELLS_OFF: stub 1's count at +0, its acted cell at +4; stub 2's at +8 and +12); in the build a watching thread.
@@ -39,6 +39,8 @@ GEN1 = 0xffe90fe0
 CONT1_PLACE, CONT1_STATE = 0x3114a00, 0xfc94bd6f   # the byte-79 branch's genuine continuation: the place (engine-relative) and the state
 VERDICT_REFUSED_PLACE = 0x3dd16ab                # the signature's verdict (1,378 M): a dispatch whose refused continuation is this place
 VERDICT_PLACE, VERDICT_STATE = 0x372664d, 0xfcf792a4     # ... and its genuine continuation: the place (engine-relative), the opcode, the state
+VERDICT_FRAME = 0xe8                                  # the refused exit has popped the verifier's frame (x30, the machine's frame pointer, is 0xe8 higher
+                                                      # there than on the genuine path: the stub takes it back down)
 
 
 def movz(r, imm, shift=0):
@@ -92,13 +94,14 @@ def pack(words_):
     return b"".join((w & 0xffffffff).to_bytes(4, "little") for w in words_).hex()
 
 
-def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted):
+def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
     """a stub at the machine's dispatch E+0x3904210 (two words displaced): the count kept; `if <key_reg> == <key_val>
     [and <key2_reg> == <key2_val>] and the count == ordinal: the count into `acted`, then every register of `sets` set`;
     the flags and x16, x17 back; the displaced words; the way back to E+0x3904218.
     The first b.ne skips everything up to the suffix, the second (when there is a key) the ordinal's compare and the
-    rest, the third the acted store and the rest."""
-    tail = mov3(16, acted) + [STR_W17] + [w for r_, v_ in sets for w in mov3(r_, v_)]
+    rest, the third the acted store and the rest. `pre`: words run after the acted store, before the registers are set
+    (stub 2: the frame pointer taken back down)."""
+    tail = mov3(16, acted) + [STR_W17] + list(pre) + [w for r_, v_ in sets for w in mov3(r_, v_)]
     body = [MRS16, STR_NZCV] + mov3(16, count) + [LDR_W17_X16, ADD_W17, STR_W17]
     body += mov3(16, key[1]) + [cmp_rr(key[0], 16), b_ne((5 if key2 else 0) + 5 + len(tail))]
     if key2:
@@ -132,7 +135,8 @@ def main():
         body, place = dispatch_stub(CAVE1, w0, w1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
         out += ["--patch-at", "%d:0x%x:%s" % (at, CAVE1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, SITE1, pack(place))]
     if only in (None, 2):
-        body, place = dispatch_stub(CAVE2, w0, w1, (22, base + VERDICT_REFUSED_PLACE), (23, REFUSED), [(22, base + VERDICT_PLACE), (23, GEN1), (24, VERDICT_STATE)], ord2, cells + 8, cells + 12)
+        body, place = dispatch_stub(CAVE2, w0, w1, (22, base + VERDICT_REFUSED_PLACE), (23, REFUSED), [(22, base + VERDICT_PLACE), (23, GEN1), (24, VERDICT_STATE)], ord2, cells + 8, cells + 12,
+                                   [0xd1000000 | (VERDICT_FRAME << 10) | (30 << 5) | 30])       # sub x30, x30, #0xe8
         out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE1, pack(place))]
     print(" ".join(out))
 
