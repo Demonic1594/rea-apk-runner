@@ -152,7 +152,7 @@ class Tamper:
     the lease and its signature that nativeAuthorize is given. A negative offset counts from the end."""
 
     def __init__(self, spec):
-        self.spec, self.fill, self.show, self.hexy, self.but, self.hashs, self.files, self.n, self.done = {}, {}, {}, {}, {}, {}, {}, 0, []
+        self.spec, self.fill, self.show, self.hexy, self.but, self.hashs, self.files, self.rands, self.n, self.done = {}, {}, {}, {}, {}, {}, {}, {}, 0, []
         for part in spec.split(","):
             if part.strip():
                 a, b, c = part.split(":")[:3]
@@ -160,6 +160,8 @@ class Tamper:
                     self.fill[int(a)] = int(c, 0)
                 elif b == "hex":                              # N:hex:HEXBYTES - the region made these bytes (padded with zeros)
                     self.hexy[int(a)] = bytes.fromhex(c)
+                elif b == "rand":                              # N:rand:LO:HI:SEED - the bytes LO..HI become pseudo-random ones
+                    self.rands.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0)))
                 elif b == "file":                              # N:file:LO:HI:PATH - the bytes LO..HI become the file's first bytes
                     self.files.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), open(part.split(":", 4)[4], "rb").read()))
                 elif b == "hash":                              # N:hash:LO:HI - the bytes LO..HI are not changed; the first 16 hex of their SHA-256 is said
@@ -182,6 +184,9 @@ class Tamper:
             data[:] = bytes([self.fill[self.n]]) * len(data)
             self.done.append("tamper: byte-array region %d (%d byte(s)) filled with 0x%02x" % (self.n, len(data), self.fill[self.n]))
             return
+        for lo_, hi_, seed_ in self.rands.get(self.n, []):
+            data[lo_:hi_] = random.Random(seed_).randbytes(hi_ - lo_)
+            self.done.append("tamper: byte-array region %d: the bytes %d..%d are pseudo-random (seed %d)" % (self.n, lo_, hi_, seed_))
         for lo_, hi_, fb_ in self.files.get(self.n, []):
             data[lo_:hi_] = fb_[:hi_ - lo_]
             self.done.append("tamper: byte-array region %d: the bytes %d..%d are a file's (%d byte(s) put)" % (self.n, lo_, hi_, min(hi_ - lo_, len(fb_))))
