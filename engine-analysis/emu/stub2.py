@@ -178,6 +178,8 @@ def main():
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 17
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
+    at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38      # --at2 N: the call at which stub 2 goes in (the native's 2nd memset after
+                                                                                # the window: past the pass over the natives' segment, before the ret's first arrival)
     cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF   # --cells ADDR: where the stubs' cells are (absolute)
     site1, site2 = 0x3904210, 0x1554bd4
     extra = []
@@ -196,7 +198,7 @@ def main():
         out += ["--patch-at", "%d:0x%x:%s" % (at, cave1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site1, pack(place))]
     if only in (None, 2):
         body, place = stub2(site2, cave2, base + 0x2554ed4, base + 0x2554c9c, ord2, base, cells)
-        out += ["--patch-at", "%d:0x%x:%s" % (at, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, site2, pack(place))]
+        out += ["--patch-at", "%d:0x%x:%s" % (at2, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, site2, pack(place))]
     print(" ".join(out))
 
 
