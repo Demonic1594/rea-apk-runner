@@ -655,10 +655,11 @@ def main():
             before = bytes(e.uc.mem_read(base + watched[0], watched[1] - watched[0])) if watched else b""
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
             done, k = 0, 0
-            budget = [slice_]                                  # the slices end where a block begins: the run can be taken up there
+            budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
-                if budget[0] <= 0:
+                if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
+                    budget[1] = size // 4
                     uc.emu_stop()
             budget_hook = e.uc.hook_add(UC_HOOK_BLOCK, on_budget)   # one Python call a block: the only cost of a bare slice
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
@@ -672,10 +673,12 @@ def main():
                     budget[0] = n0 - done                         # the last bare slice ends exactly where the recording is to begin
                 b0 = budget[0]
                 e.uc.emu_start(pc if k == 0 else e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=t_left(), count=0)
-                n = b0 - max(0, budget[0])                   # what this slice ran: its budget less what is left of it
+                n = b0 - max(0, budget[0]) - (budget[1] if budget[0] <= 0 else 0)   # what this slice ran: without the block that stopped it
+                budget[1] = 0
                 done += n
                 k += 1
                 budget[0] = slice_
+                budget[1] = 0
                 if e.stopped is not None:
                     break
                 pc_now = e.uc.reg_read(A.UC_ARM64_REG_PC)
