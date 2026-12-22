@@ -14,8 +14,9 @@ of the place alone: 22 Dec 2026, HANDOFF 19j).
   1. the early check of the answer (the byte-79 branch): on the 143rd execution of the dispatch in the native -- the
      140th since the 3rd call -- when the opcode is ffa9b488: x23 := ffe90fe0, x22 := base+0x3114a00, x24 := fc94bd6f.
   2. the verdict on the signature (instruction 1,378 M): the refused continuation of that branch is the place
-     base+0x3dd16ab, which a genuine run never visits: on the first execution with x22 there: x22 := base+0x372664d,
-     x23 := ffe90fe0, x24 := fcf792a4 (the genuine continuation, instruction 1,378,840,380 of the clean run).
+     base+0x3dd16ab, which a genuine run never visits: whenever x22 is there with the refused opcode: x22 :=
+     base+0x372664d, x23 := ffe90fe0, x24 := fcf792a4 (the genuine continuation, instruction 1,378,840,380 of the
+     clean run). No ordinal (the key is unique); in at the 38th call.
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site
 is read 103.7 M instructions after the stub acted: HANDOFF 19j) -- in the emulator --unpatch-when on the count cells
 (CELLS_OFF: stub 1's count at +0, its acted cell at +4; stub 2's at +8 and +12); in the build a watching thread.
@@ -102,7 +103,7 @@ def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted):
     body += mov3(16, key[1]) + [cmp_rr(key[0], 16), b_ne((5 if key2 else 0) + 5 + len(tail))]
     if key2:
         body += mov3(16, key2[1]) + [cmp_rr(key2[0], 16), b_ne(5 + len(tail))]
-    body += mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(len(tail))] + tail
+    body += mov3(16, max(ordinal, 0)) + [cmp_rr(17, 16) if ordinal > 0 else 0x6b11023f, b_ne(len(tail))] + tail   # ordinal 0: no count (cmp w17, w17)
     body += [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17]
     body.append(b_to(cave + 4 * len(body), SITE1 + 8))
     place = [STP_16_17, b_to(SITE1 + 4, cave)]
@@ -118,7 +119,7 @@ def main():
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
-    ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 1
+    ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 0       # 0: the key (a place a genuine run never visits) is enough
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38      # --at2 N: the call at which stub 2 goes in (the native's 2nd memset after
                                                                                 # the window: past the engine's checksums of the dispatch's page)
