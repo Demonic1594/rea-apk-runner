@@ -93,6 +93,7 @@ def main():
     ap.add_argument("--self-tid", type=lambda v: int(v, 0), default=None, help="what the raw and the imported gettid answer (default: as --self-pid, or the pid of the capture; the thread of the sign-in on the phone had another)")
     ap.add_argument("--count-at", action="append", default=[], help="ADDR:REG:V1[,V2..] (hex; ADDR engine-relative): every time the instruction at E+ADDR is about to run, the register is compared with each value: the counts, and where the first of each was (with --call-pos: to the instruction); the rest of the run is bare. May be given more than once")
     ap.add_argument("--pairs-at", action="append", default=[], help="ADDR:REG1:REG2:FILE (ADDR engine-relative, hex): every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and the two registers' values (which stream position decoded to which opcode; which state led to which continuation)")
+    ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
     ap.add_argument("--wall-ns", type=lambda v: int(v, 0), default=None, help="what the wall clock answers, to the nanosecond (the fraction of a second cannot go through --time-shift's double: 240 ns is its step there)")
@@ -658,7 +659,7 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at:
+        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
@@ -673,7 +674,7 @@ def main():
             waddr = (lambda a: a if wabs else base + a)
             before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
-            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at) else (0, 0)
+            n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else ((1 << 62), 0) if (o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each) else (0, 0)
             lim0 = lim
             done, k = 0, 0
             wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
@@ -693,7 +694,7 @@ def main():
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
-                if o.call_pos or o.count_at or o.pairs_at or o.regs_at:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
+                if o.call_pos or o.count_at or o.pairs_at or o.regs_at or o.regs_each:   # --call-pos: the instruction count as this slice goes (for the calls' positions)
                     e.icount = done + b0 - max(0, budget[0])
                     if regs_at[0] is not None and e.icount >= regs_at[0]:
                         regs_at[0] = None
@@ -734,6 +735,18 @@ def main():
                             p_[3].write("%d %x %x\n" % (e.icount, e.reg(p_[1]), e.reg(p_[2])))
                 for p_ in pairs:
                     e.uc.hook_add(emu.UC_HOOK_CODE, on_pairs, begin=p_[0], end=p_[0] + 3)
+            eachs = []
+            if o.regs_each:                                            # --regs-each ADDR:FILE
+                for spec_ in o.regs_each:
+                    a_, file_ = spec_.split(":")
+                    eachs.append([base + int(a_, 0), open(file_, "w"), [0]])
+                def on_each(uc, address, size, ud):
+                    for p_ in eachs:
+                        if address == p_[0]:
+                            p_[2][0] += 1
+                            p_[1].write("%d %d %s\n" % (e.icount, p_[2][0], " ".join("%x" % e.reg(i_) for i_ in range(31))))
+                for p_ in eachs:
+                    e.uc.hook_add(emu.UC_HOOK_CODE, on_each, begin=p_[0], end=p_[0] + 3)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
@@ -789,6 +802,8 @@ def main():
             e.uc.hook_del(budget_hook)
             for p_ in pairs:
                 p_[3].close()
+            for p_ in eachs:
+                p_[1].close()
             for c_ in cats:
                 log("ctx: count-at E+0x%x: %s seen %d time(s): %s" % (c_[0] - base, c_[1], c_[5], "; ".join(
                     "0x%x %d time(s), the first at about instruction %s" % (c_[2][i_], c_[3][i_], c_[4][i_][0] if c_[4][i_] else "-") for i_ in range(len(c_[2])))))
