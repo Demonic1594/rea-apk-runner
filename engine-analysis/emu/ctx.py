@@ -686,8 +686,8 @@ def main():
                     e.stopped = "returned to the caller: x0 = 0x%x (after %d instructions, in slices)" % (e.reg(0), done)
                     break
                 if live is not None:
-                    lim -= n
-                    if lim <= 0:
+                    lim -= max(n, 0)
+                    if budget[0] <= 0 or lim <= 0:                  # the slice ran its budget out (the block that would cross it is not run): done
                         e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (int(o.trace_from.split(":")[1], 0) if ":" in o.trace_from else 6000000, n0)
                         break
                     continue
