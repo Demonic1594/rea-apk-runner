@@ -1337,3 +1337,43 @@ E+42bc5cc, E+42f5b30); at the renewal the same places held 0x335b3c362dd, 179787
 bytes. (The sign-in's block carries the number 1, the renewal's 2: a count of authorisations.)
 Run 34 was recording 120,000 instructions from 1,388,900,000 (`cap-6814-1-authorize.block.live`) when this was written: the
 slice.py/lively.py tools read such a file (a backward slice from the store of a word of the block says what it is made of).
+
+**19c. 22 Dec 2026, 01:30-03:25 UTC: what queue checks; the capability block's anatomy.**
+Run 40 (queue call 1, accepted -> null, one bit turned): the permit's byte 0 or 100, or the script's byte 0: still null (queue does
+not look at those bytes of the permit, nor at the script's). **Any word of the capability block (the deadline, the time, the u64,
+the count, each of the 8 words of the 64 bytes), K (E+0x26e7cc8 or d0), or the flag E+0x26e3fe8: "Authorization expired. Sign in
+again before running scripts."** The 16 bytes at E+0x26e7e00: still null (not queue's). So queue's gate is the block's own
+consistency with K and the flag, all of it writable memory that no check looks at: if a block of ours passes queue's check,
+scripts run without the vendor's server and without a change of the engine's code -- and nothing else in queue refuses.
+The block as the accepted sign-in's authorize wrote it (the emulator; `--io-data`, the recordings of runs 36 and 38/39,
+`emu/follow.py` = a value's way back through the machine's cells on the stack to the instruction that made it):
+- E+0x26e7d40: **the CLOCK_BOOTTIME reading of the moment (ns) + 120 s** = 0x3277bfc2000: 3,468,118,728,704 = the capture's
+  boottime 3,348,118,728,564 + 120,000,000,140 (the deadline, on the clock that does not move with the wall clock);
+- E+0x26e7d48: **the unix time of the moment** (the emulator's wall clock: 18:46:18; on the phone, the renewal's: 18:45:11);
+- E+0x26e7d50: a u64 (0x08f3a523056c13a07; the renewal's: 0xdca944f030126333): not a lease line, not the answer, not K;
+- E+0x26e7d58: the count of authorisations (1, then 2);
+- E+0x26e7d60..df: 64 bytes that look random; E+0x26e7da0..df a pthread mutex (zeroed), the table (0x1800 bytes) after it.
+All five are first made in a structure on the thread's stack at 0x76f0a1d3f0..0x76f0a1d418 (the 64 bytes from 3f0, the u64 at
+3f8, the time at 400, the count at 408, the deadline at 410) and copied into the block: the deadline made between instructions
+1,379,767,983 and 1,379,787,966 as `x8 + 0x78 * 0x3b9aca00` (x8 = the boottime in ns; 0x3b9aca00 = a second in ns), the
+time between 1,381,306,288 and 1,381,326,253, the u64 between 1,381,565,988 and 1,381,585,983, the first word of the 64 bytes
+between 1,382,045,569 and 1,382,065,554, the copy into the block between 1,388,938,720 and 1,388,978,696. Neither the 64 bytes
+nor the u64 is a standard MAC or hash of the natural inputs (10,752 combinations of HMAC/SHA-512/384/256/3, BLAKE2b, MD5, SHA-1
+over K, N, the 160-byte block's parts, the lease, its lines, the answer, the fields: none; `cap201/macsearch.py`), nor an
+AES-128/256-ECB/CBC/CTR or ChaCha20 of the answer under K, N, the seal, a lease line or the block (3,534 combinations: none):
+the machine's own arithmetic (the 530-byte sub-programme?) makes them. `--watch` now takes an absolute address and a value to
+wait for (LO:HI:SLICE:VALUE: the thread's stack is at 0x76f0...).
+**What is left, in order:**
+1. Read how the 64 bytes and the u64 are made: chase them (the way of runs 37-39: `--watch ADDR:ADDR+8:20000:VALUE` on the cell
+   the last follow ended in, `--trace-from` 100,000 after that slice's start, 200,000 instructions; `follow.py LIVE LINE REG`),
+   until the instruction that makes them from the lease, the answer and K: an iteration is 7 minutes. In parallel the same
+   from queue's side: what it compares (a run of queue with `--io-data` and the reads of the block's words, then the slice /
+   recording around the comparison): if queue recomputes a MAC of the block's words with K and compares it with the u64 or the
+   64 bytes, the algorithm is the same one.
+2. Then the no-key build, design A: after the vendor's bootstrap and nativeInstall (attach), our Java has the hook write the
+   block itself (the deadline on the boottime clock, far ahead if queue only compares; the time; the count; the u64 and the 64
+   bytes by the algorithm read in 1) and set the flag E+0x26e3fe8; `nativeAuthorize` is never called (the wrapper returns true);
+   the renewals are ours (the deadline moved on); begin and queue run as they are (the permit: anything, or what the vendor's
+   Java builds around the challenge); nothing in the engine's code changes, the import table is not touched. To test in the
+   emulator first: a queue replay with a block written by the algorithm must answer null.
+3. The friend's phone: the same build; K is per process, read at run time.
