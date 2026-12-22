@@ -1646,3 +1646,56 @@ KawaiiDebug/window-ordinals). Java: `offlineAuthorize` gives 80 zero bytes and a
 `logAuthzResult` closes it; `setJavaDeadline` finds the session's volatile static long by the stub class (2.0.1's
 session class n2 has `n : J volatile` too: read from the vendor's dex with `/tmp/opencode/cap201/dexcls.py`); the
 file patch-engine means the window on 2.0.1 (the patches of 1.9.4 are not looked for).
+
+**19j. 22 Dec 2026, 12:30-15:30 UTC: the engine checks its code inside the native; a stub is taken out the moment it has acted; the
+byte-79 branch needs its whole continuation forced (three registers).**
+**Runs 67-73 (what is wrong with the "neutral" stubs):** s-neutral of run 66 (both stubs with ordinal 0) returned 0 after
+258,507,777 instructions, not 1 after 1,390,962,578. The stubs were transparent (run 70: the registers at the 17th dispatch
+the same with and without a neutral stub); the count cell and 32 bytes under the VM's stack pointer were harmless (run
+71); even a PURE detour at the dispatch (`b` to the cave, the displaced word there, `b` back: no register, flag or memory
+changed) returned 0 at 258,503,487 (run 72); and so did a `nop` in a word next to the dispatch that is never executed
+(run 73, e-nb). Put in at the 3rd call and taken out again at the 24th, 34th or 35th call: accepted (run 73). So the
+engine READS its code as data inside the native, between the 35th call (a free at 40.05 M) and the end.
+**Runs 74-76 (who reads):** `--reads-at ADDR:LEN:FILE` (a read hook on a range: the instruction, the pc, the registers).
+16 probes of 8 bytes over the engine, clean and with the detour: every read is from a CRC-32 loop (the table-driven one
+at E+0x2777700, `ldrb w2,[x28],#1 ; eor ; and #0xff ; ldr w2,[x7,x2,lsl #2] ; eor w8,w2,w8,lsr #8 ; eor w8,w8,w10`,
+7 instructions a byte; a clone at E+0x29b2b48 reads 72 bytes at E+0x5000000, E+0x6000000 and E+0x7000000 at 717 M, 883 M
+and 1051 M). Clean: E+0x2700000 at 47,939,112 (a pass ending at E+0x2723bf0); E+0x2777700 at 51,931,171 (ending at
+E+0x2d5e4c4); **E+0x3904210 at 151,438,691** and E+0x4000000 at 210,023,651 (ending at E+0x4502428: the dispatch's
+page is checksummed 103.7 M instructions after the 143rd dispatch); E+0x502400 at 294,138,467, E+0x1000000 at
+386,339,427, **E+0x1554bd4 at 431,059,203**, E+0x2000000 at 520,557,155 (the natives' segment, ending at E+0x249c7e0);
+E+0x3000000 at 576,529,027 (ending at E+0x3310e90, right before the 144th dispatch at 602,377,299). Never read: the
+zeroed tail E+0x249c800..0x249d000 (the caves: run 79 also wrote a log of every write there in the clean run: none),
+the read-only data, the writable data. The detour run reads the same places at the same times and is refused at the
+end of the pass over the dispatch's page (a malloc at 252.2 M, the return at 258.5 M). Between the 36th call (getpid,
+41,228,430) and the 37th (memset, 1,212,000,682) the native makes no call and no system call: there is no boundary at
+which a stub could be taken out before the checksum reads it.
+**So (the window corrected):** a thread of ours watches the stub's "acted" cell and puts the vendor's words back at once
+(microseconds against 103.7 M instructions); stub 2, whose site is read at 431 M, goes in only after the pass over the
+natives' segment (at the native's 2nd memset since the window: calls 37-39 are at 1212 M, 1257 M, 1302 M, the ret's
+first arrival at 1331 M). In the emulator: `--unpatch-when ADDR:DELAY:OFF:LEN` (when the 8 bytes at ADDR stop being
+zero, DELAY instructions later the bytes at E+OFF are what they were at the start). The stubs write their count into a
+second cell when they act (stub2.py: `CELLS_OFF = 0x249c9c0`: +0 stub 1's count, +4 its acted cell, +8/+12 stub 2's;
+the stubs' ordinal counts from the window: 140 for the native's 143rd dispatch). `mini/window.c` has the same stubs
+(`--set1` and `wStub`'s `extra`), a watching thread (`wWatch`: no sleep, a `yield` every 16,000 turns), `wMemset` (the
+engine's slot for memset made ours too), `windowStub2In` at memset call 2; `mini/test/window_expected.txt` is stub2.py's
+output again (the hook's stubs are the emulator's: the test passes on the box). Not packed, not built.
+**Run 77/78:** the stubs with the acted store skipped one word too few over the second `b.ne` (the genuine opcode was put
+at every legitimate refusal: an unmapped fetch at the 6th dispatch). Run 78 reused run 77's bytes: the commands file
+had the stubs' hex expanded in it by the shell (`$(python3 stub2.py ...)` is expanded when the file is written). A file
+of commands is written with the stub generated at dispatch time, or not used twice.
+**Run 79:** stub 1 (opcode only) acts at the 143rd dispatch -- and 7,000 instructions later the machine jumps to
+engine+0x4baefadb: at the 143rd dispatch THREE registers differ between a genuine and a zero answer (every register
+was compared, runs 62/69): x23 the opcode (ffe90fe0 / ffa9b488), **x22, where the machine reads on** (base+0x3114a00 /
+base+0x3114948), **x24, the state it decodes with** (fc94bd6f / fcd4065f). The machine's decode (E+0x3a29494):
+opcode = f(word at x22 xor x24), then x24 = x24 xor opcode. The programme's words are static in the text (the image has
+5af29aac at E+0x3114948, 1442bae2 at E+0x3114a00: what the two runs read).
+**Run 82 (is the genuine continuation a constant?):** the genuine capture with the pid, the clocks (+0.5 s), the random
+source and the tid changed, every register at every dispatch up to 60 M: the pid changes the path from the 132nd
+dispatch, the clock from the 121st (the pid-changed run returns 0 at 49,382,068: the check of K); the random source and
+the tid change nothing. But the state of a PLACE does not depend on any of them: in the clean run 481 dispatches, 272
+places, no place with two states; in every other run each place the clean run saw has the same state. So x24 is a
+function of x22, and the genuine continuation of the byte-79 branch is a constant of the programme: the stub sets x23,
+x22 and x24 (`--set1 x22=+0x3114a00,x24=0xfc94bd6f`, stub2.py's default; `W_CONT1_X22`, `W_CONT1_X24` in window.c).
+**Run 85:** the first offset was misread (0x211ea00 for 0x3114a00): the machine read on at base+0x211ea00 and died 3,500
+instructions later. Run 86: the corrected stub, the whole native.
