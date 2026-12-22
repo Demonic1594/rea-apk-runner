@@ -93,6 +93,8 @@ def main():
     ap.add_argument("--self-pid", type=lambda v: int(v, 0), default=None, help="what getpid and gettid answer (default: the pid of the capture; until 21 Dec 2026 every replay answered 4242)")
     ap.add_argument("--watch", default=None, help="LO:HI[:SLICE] (hex, engine-relative): run bare in slices of SLICE instructions (default 2,000,000) and stop after the first slice in which the bytes E+LO..E+HI changed: says after how many instructions (the path is too long for a fetch log: 21 Dec 2026, the accepted authorisation is 24 M+ fetches)")
     ap.add_argument("--trace-from", default=None, help="N[:LIMIT]: run bare for N instructions, then record every instruction from there (--live's recording: to the file --live names) until the native returns or LIMIT more instructions (default 6,000,000): the second run, after --watch said where")
+    ap.add_argument("--watch-stack", default=None, help="VALUE[:SLICE] (hex): in slices (as --watch), stop after the first slice in which the 8 bytes VALUE are anywhere on the thread's stack around sp (48 KB): says between which instructions (--trace-from that): where a value is first MADE (it lands in a register, then in a cell)")
+    ap.add_argument("--flowhash", default=None, help="FILE: with the sliced runs, one line a slice: the slice, the instructions so far, and a hash of the blocks executed in it: two runs that differ in one input part where their hashes first differ (the comparison is right before)")
     ap.add_argument("--patch-at", action="append", default=[], help="N:OFF:HEXBYTES (hex): bytes put at E+OFF when the run makes its N-th call (through the table of imports or a system call) -- when is a change of the code first seen?")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
@@ -646,11 +648,13 @@ def main():
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
     try:
-        if o.watch is None and o.trace_from is None:
+        if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
         else:                                               # in slices, bare: nothing in Python between them but a look
             wparts = o.watch.split(":") if o.watch else None
             slice_ = int(wparts[2], 0) if wparts and len(wparts) > 2 and wparts[2] else 2000000
+            if o.flowhash and ":" in o.flowhash:                # --flowhash FILE:SLICE
+                o.flowhash, slice_ = o.flowhash.split(":")[0], int(o.flowhash.split(":")[1], 0)
             # LO:HI[:SLICE][:VALUE]: engine-relative, or absolute when LO is 32 bits or more (the thread's stack is at 0x76f0...);
             # with VALUE (hex): the run stops when the bytes LO..HI ARE that value (right-aligned), not when they differ from the start's
             watched = (int(wparts[0], 0), int(wparts[1], 0)) if wparts else None
@@ -661,9 +665,18 @@ def main():
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
             done, k = 0, 0
+            wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
+            if o.watch_stack and len(o.watch_stack.split(":")) > 1 and o.watch_stack.split(":")[1]:
+                slice_ = int(o.watch_stack.split(":")[1], 0)
+            scan_lo, scan_n, wpat = ((sp - 0x8000) & ~0xfff, 0xc000, wstack.to_bytes(8, "little")) if wstack is not None else (0, 0, b"")
+            flow = [0]                                       # the hash of the blocks executed in the slice
+            flowf = open(o.flowhash, "w") if o.flowhash else None
+            if flowf:
+                flowf.write("# slice  instruction  hash of the blocks' addresses\n")
             budget = [slice_, 0]                             # the slices end where a block begins: the run can be taken up there; [1]: the block that ended one
             def on_budget(uc, address, size, ud):        # a block's size is in bytes: four an instruction
                 budget[0] -= size // 4
+                flow[0] = (flow[0] * 1000003 + address) & 0xffffffffffff
                 if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
                     budget[1] = size // 4
                     uc.emu_stop()
@@ -699,6 +712,15 @@ def main():
                         e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (int(o.trace_from.split(":")[1], 0) if ":" in o.trace_from else 6000000, n0)
                         break
                     continue
+                if flowf:
+                    flowf.write("%d %d %x\n" % (k, done, flow[0]))
+                    flow[0] = 0
+                if wstack is not None and e.stopped is None:
+                    at = bytes(e.uc.mem_read(scan_lo, scan_n)).find(wpat)
+                    if at >= 0:
+                        e.stopped = "watch-stack: the value 0x%x is on the stack at 0x%x (sp 0x%x) in slice %d, that is between instruction %d and %d (--trace-from %d)" % (
+                            wstack, scan_lo + at, e.uc.reg_read(emu.SP), k, done - n, done, done - n)
+                        break
                 if watched:
                     now = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0]))
                     if now == wbytes if wbytes is not None else now != before:
@@ -712,6 +734,8 @@ def main():
                     e.stopped = "instruction limit (in slices)"
                     break
             e.uc.hook_del(budget_hook)
+            if flowf:
+                flowf.close()
         if window is not None and window.stopped and e.stopped is None:   # stopped at the fetch the window opens at: its hooks, and on (the same budget)
             window.open()                                                  # ... from where its pc points: at the fetch's load, or at the entry of the block after it
             e.uc.emu_start(e.uc.reg_read(A.UC_ARM64_REG_PC), 0, timeout=max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000)),

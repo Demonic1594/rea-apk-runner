@@ -82,7 +82,8 @@ def main():
         sys.exit("replay.py: the device's android id is not known (16 hex characters in EMU_ANDROID_ID_FILE or cap192/android-id.txt)")
 
     cmd = [sys.executable, os.path.join(here, "ctx.py"), stem, "--profile", "2.0.1", "--dumps", os.path.join(piddir, "dumps"), "--maps", os.path.join(piddir, "maps.txt"),
-           "--keep-args", "--real-lr", "--real-env", "--java-calls", "--call", call, "--brief", "--time-shift", "0", "--cert", "kawaii",
+           "--real-lr", "--real-env", "--java-calls", "--call", call, "--brief", "--time-shift", "0", "--cert", "kawaii",
+           ] + ([] if os.environ.get("EMU_NO_KEEP_ARGS") else ["--keep-args"]) + [   # EMU_NO_KEEP_ARGS=1 with EMU_JAVA="x2=string:FILE ...": the arguments are this emulator's own
            "--max-instructions", "40000000", "--no-block-count", "--uid", uid, "--android-id", aid, "--apk", apk]
     if epoch is not None:
         cmd += ["--boot-epoch", repr(epoch)]
@@ -97,7 +98,7 @@ def main():
             lr_ = art[0] + 0x1000
             fp_ = (int(ctx["sp"], 16) + 0x2000) & ~0xF
             cmd += ["--set", "x30=%x" % lr_, "--set", "x29=%x" % fp_, "--poke-abs", "%x=%s%s" % (fp_, "0" * 16, struct.pack("<Q", lr_).hex())]
-    cmd += rest
+    cmd += rest + (os.environ.get("EMU_JAVA", "").split() if os.environ.get("EMU_JAVA") else [])
     shown = " ".join(("<android id>" if x == aid else x) for x in cmd[2:])
     with open(os.path.join(out, tag + ".out"), "w") as f:
         f.write("replay %s: %s at %s (%s)  %s  [uid %s, apk %s]\n" % (tag, stem, call, " ".join(rest), __import__("time").strftime("%H:%M:%S"), uid, apk))

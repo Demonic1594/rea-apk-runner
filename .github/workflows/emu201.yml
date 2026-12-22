@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 16
       matrix: ${{ fromJson(needs.split.outputs.matrix) }}       # {"command": [line, ...]}: the documented form (a key of its own with fromJson in it made no job at all)
     env:
       ASSET_KEY: ${{ secrets.ASSET_KEY }}
