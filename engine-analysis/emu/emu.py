@@ -815,8 +815,12 @@ class Emu:
         pa = getattr(self.o, "patch_at", None) or getattr(self, "patch_at", None)
         while pa and pa[0][0] <= len(self.calls):            # --patch-at N:OFF:HEX: bytes put into the engine when the N-th call is made
             n_, off_, hex_ = pa.pop(0)
-            self.wr(BASE + off_, bytes.fromhex(hex_))
-            log("emu: patched E+0x%x with %s at call %d (%s)" % (off_, hex_.hex(), len(self.calls), self.calls[-1][0]))
+            self.wr(BASE + off_, hex_ if isinstance(hex_, bytes) else bytes.fromhex(hex_))
+            try:                                                   # the place may have been translated before: its old translation must not run on
+                self.uc.ctl_flush_tb()
+            except Exception as ex:
+                log("emu: the translations could not be flushed after a patch (%s)" % ex)
+            log("emu: patched E+0x%x with %s at call %d (%s)" % (off_, hex_.hex() if hasattr(hex_, "hex") else hex_, len(self.calls), self.calls[-1][0]))
         if self.max_calls and len(self.calls) >= self.max_calls:
             self.stopped = "stopped after %d call(s) (--max-calls); the last: %s" % (len(self.calls), self.calls[-1][0])
             self.uc.emu_stop()
