@@ -821,6 +821,11 @@ class Emu:
             except Exception as ex:
                 log("emu: the translations could not be flushed after a patch (%s)" % ex)
             log("emu: patched E+0x%x with %s at call %d (%s)" % (off_, hex_.hex() if hasattr(hex_, "hex") else hex_, len(self.calls), self.calls[-1][0]))
+        pb = getattr(self.o, "poke_abs_at", None)
+        while pb and pb[0][0] <= len(self.calls):            # --poke-abs-at N:ADDR=HEX: bytes put at an absolute address when the N-th call is made
+            n_, ad_, hx_ = pb.pop(0)
+            self.wr(ad_, hx_)
+            log("emu: wrote %s at 0x%x at call %d" % (hx_.hex(), ad_, len(self.calls)))
         if self.max_calls and len(self.calls) >= self.max_calls:
             self.stopped = "stopped after %d call(s) (--max-calls); the last: %s" % (len(self.calls), self.calls[-1][0])
             self.uc.emu_stop()

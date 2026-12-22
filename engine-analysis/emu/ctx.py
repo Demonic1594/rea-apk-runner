@@ -107,6 +107,7 @@ def main():
     ap.add_argument("--patch-at", action="append", default=[], help="N:OFF:HEXBYTES (hex): bytes put at E+OFF when the run makes its N-th call (through the table of imports or a system call) -- when is a change of the code first seen?")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
+    ap.add_argument("--poke-abs-at", action="append", default=[], help="N:ADDR=HEXBYTES (hex): bytes written at the absolute address ADDR when the run makes its N-th call (an experiment: what a stub's own writes below the stack pointer do)")
     ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
     ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
     ap.add_argument("--real-got", action="store_true", help="leave the engine's table of imported functions as the phone had it (by default every slot is made to point at this emulator's stub: 21 Dec 2026, the authorisation the engine had ACCEPTED still answered false in a replay, as every replay before it had -- the rewritten table is the one change of the engine's memory every replay shares)")
@@ -187,6 +188,7 @@ def main():
     t.dumps = o.dumps; t.cert = o.cert; t.cert_file = o.cert_file; t.fake_heap = o.fake_heap; t.debug = True; t.clock = o.clock
     t.real_objects = o.real_env or o.java_calls
     t.real_got = o.real_got
+    t.poke_abs_at = sorted([(int(x.split(":", 1)[0], 0), int(x.split(":", 1)[1].split("=")[0], 0), bytes.fromhex(x.split("=", 1)[1])) for x in o.poke_abs_at], key=lambda q: q[0])
     t.patch_at = sorted([(int(a, 0), int(b, 0), bytes.fromhex(h)) for a, b, h in (x.split(":") for x in o.patch_at)], key=lambda q: q[0])
     t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
     t.wall_ns, t.boot_ns = o.wall_ns, o.boot_ns
