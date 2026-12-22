@@ -80,11 +80,8 @@ def count_then(value_reg, refused, genuine_reg, genuine, ordinal, prefix, suffix
     """the stub's body: prefix (the frame made, the flags saved), the count kept, `if <value_reg> == refused and the
     count == ordinal: <genuine_reg> = genuine`, the flags and the registers back, suffix"""
     body = list(prefix) + mov3(16, 0) + [LDR_W17_X16, ADD_W17, STR_W17]
-    if genuine_reg != 23 or value_reg != 23:
-        body += mov3(16, refused)
-    else:
-        body += [movz(16, refused & 0xffff), movz(16, (refused >> 16) & 0xffff, 16)]
-    body += [cmp_rr(value_reg, 16), b_ne(3)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(2)] + mov3(genuine_reg, genuine)
+    body += mov3(16, refused)
+    body += [cmp_rr(value_reg, 16), b_ne(3)] + mov3(16, ordinal) + [cmp_rr(17, 16), b_ne(3)] + mov3(genuine_reg, genuine)
     return body + list(suffix)
 
 
