@@ -74,6 +74,10 @@ def b_to(frm, to):
     return 0x14000000 | (((to - frm) >> 2) & 0x3ffffff)
 
 
+def str_imm(rt, rn, off, width=64):                   # str xt/wt, [xn, #off] (unsigned offset)
+    return (0xf9000000 if width == 64 else 0xb9000000) | ((off // (8 if width == 64 else 4)) << 10) | (rn << 5) | rt
+
+
 MRS16, MSR16 = 0xd53b4210, 0xd51b4210            # mrs x16, nzcv ; msr nzcv, x16
 STR_NZCV, LDR_NZCV = 0xf9000bf0, 0xf9400bf0      # str x16, [sp, #16] ; ldr x16, [sp, #16]
 LDR_W17_X16, ADD_W17, STR_W17 = 0xb9400211, 0x11000631, 0xb9000211   # ldr w17, [x16] ; add w17, w17, #1 ; str w17, [x16]
@@ -136,6 +140,31 @@ def load_stub(cave, site, w0, w1, stream, cells):
     return body, [STP_16_17, b_to(site + 4, cave)]
 
 
+# ---- stub 3: the seal read out of a probe -------------------------------------------------------------------
+# The expected seal is the machine's own value: with a zero answer it lies complete in the frame from 47,721,650 on
+# (the 128-bit value at sp+0x628: low limb = the seal's last 8 bytes, high limb = its first 8). The machine's own
+# load `ldr x0, [x30, #8]` (E+0x39dfa34, after `ldr x28, [x30]`) at the stream place base+0x2d1e891 reads both limbs
+# (x28 = low, x0 = high) into registers: stub 3 sits there and, when x22 is base+0x2d1e891, copies them out:
+# x0 to cell+8 (the seal's first 8 bytes), x28 to cell+0 (its last 8), and writes 1 to cell+16.
+# The build forks a probe for this: the child runs nativeAuthorize with a zero answer and this stub, puts the 16
+# bytes in a page it shares with the parent, and exits; the parent never runs that refused call.
+CAVE3 = 0x249c940
+SITE3, SITE3_W0, SITE3_W1 = 0x39dfa34, 0xf94007c0, 0x910023de   # ldr x0, [x30, #8] ; add x30, x30, #8
+SEAL_STREAM = 0x2d1e891
+
+
+def seal_stub(cave, site, w0, w1, stream, cell):
+    """stub 3: at the machine's two-word load (two words displaced): when x22 is `stream`, the two registers are
+    copied to `cell` (x0 first, then x28) and 1 is written to cell+16"""
+    body = [MRS16, STR_NZCV, w0, movz(16, stream & 0xffff), movz(16, (stream >> 16) & 0xffff, 16), movz(16, (stream >> 32) & 0xffff, 32),
+            cmp_rr(22, 16), b_ne(7)] + mov3(16, cell) + [str_imm(0, 16, 0),        # str x0, [x16]          (the seal's first 8 bytes)
+                                                       str_imm(28, 16, 8),       # str x28, [x16, #8]     (its last 8)
+                                                       movz(17, 1, 0), str_imm(17, 16, 16, 32),   # mov w17, #1 ; str w17, [x16, #16]  (written)
+                                                       LDR_NZCV, MSR16, w1, LDP_16_17]
+    body.append(b_to(cave + 4 * len(body), site + 8))
+    return body, [STP_16_17, b_to(site + 4, cave)]
+
+
 def main():
     args = sys.argv[1:]
     base = int(args[0], 0)
@@ -144,6 +173,7 @@ def main():
     if engine_dir is None:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
+    at3 = int(args[args.index("--at3") + 1], 0) if "--at3" in args else 3        # --at3 N: stub 3 (the seal read out) goes in at the N-th call
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 0       # 0: the key (a place a genuine run never visits) is enough
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
@@ -155,7 +185,10 @@ def main():
         sys.exit("stub2.py: the words at the dispatch are not those of 22 Dec 2026 (pid 6814's engine): another build")
     v0, v1 = words(engine_dir, SITE2, SITE2 + 4)
     if (v0, v1) != (SITE2_W0, SITE2_W1):
-        sys.exit("stub2.py: the words at the verdict's load are not those of 22 Dec 2026 (pid 6814's engine): another build")
+        sys.exit("stub2.py: the words at the verdict's store are not those of 22 Dec 2026 (pid 6814's engine): another build")
+    u0, u1 = words(engine_dir, SITE3, SITE3 + 4)
+    if (u0, u1) != (SITE3_W0, SITE3_W1):
+        sys.exit("stub2.py: the words at the seal's load are not those of 22 Dec 2026 (pid 6814's engine): another build")
     out = []
     if only in (None, 1):
         body, place = dispatch_stub(CAVE1, w0, w1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
@@ -163,6 +196,9 @@ def main():
     if only in (None, 2):
         body, place = load_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, base + VERDICT_STREAM, cells)
         out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
+    if only == 3:
+        body, place = seal_stub(CAVE3, SITE3, SITE3_W0, SITE3_W1, base + SEAL_STREAM, cells + 16)
+        out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3, pack(place))]
     print(" ".join(out))
 
 
