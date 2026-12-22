@@ -1260,6 +1260,10 @@ class Emu:
         if f is None:
             return None
         if f.get("random"):
+            d0 = rnd(self, count)
+            if d0 is not None:
+                self.calls.append(("read %d bytes of %s" % (count, f["path"]), "given"))
+                return d0
             if not hasattr(self, "rng"):
                 import random
                 self.rng = random.Random(0x5EED ^ getattr(self.o, "pid", 0))
@@ -1386,8 +1390,15 @@ def sys_fstat(e, a):
     return 0
 
 
+def rnd(e, n):
+    """n bytes from the sources of random bytes, as --random HEXBYTES says (repeated); None without --random"""
+    pat = getattr(e.o, "random", None)
+    return None if not pat else (pat * (n // len(pat) + 1))[:n]
+
+
 def sys_getrandom(e, a):
-    e.wr(a[0], bytes((i * 37 + 11) % 256 for i in range(a[1])))
+    d = rnd(e, a[1]) or bytes((i * 37 + 11) % 256 for i in range(a[1]))
+    e.wr(a[0], d)
     return a[1]
 
 
