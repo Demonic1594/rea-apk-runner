@@ -1434,8 +1434,12 @@ challenge's parts, so that runs compare without a value printed)).
     1,383,403,201 / 1,383,422,818 instructions (45 calls): the public-key verification's verdict, near the end (the clean run
     makes its capability block's deadline at 1,379.8 M and the block itself from 1,388.9 M). So a lease of ours (right header,
     right lines 2, 3, 6, right times, a zero answer) is refused by TWO checks: the early one on byte 79 and the late verdict.
-    Run 54 (`emu201-run54.txt`): windows of 4000 instructions, clean against byte 79 turned (20-49 M) and against byte 0
-    turned (1,378-1,383.3 M), to find where each path parts.
+    Run 54: byte 79 turned, the runs are identical (registers too) through 46 M and differ at 49 M: the check is between
+    46.0 M and the malloc at 47,883,901. Byte 0 turned: the runs already differ at 1,378,000,000 (the refusal's malloc is at
+    1,378,214,178, the clean run's deadline at 1,379.8 M): the verdict is between the last memset (1,302 M) and 1,378.2 M.
+    **Run 55 (`emu201-run55.txt`, to be read next):** the window 46.0-47.9 M recorded whole, clean and byte 79 turned
+    (`cap-6814-1-authorize.ewin.{c,s}.live`: `livediff.py a` gives the parting), and windows of 4000 instructions from
+    1,310 M to 1,375 M clean against byte 0 turned (v-c-N / v-s-N) for the verdict's path.
 - **The lease's line 2 is sha256 of the account id** (checked offline against the captured lease): the formula of 1.9.4's
   `offlineAuthorize` holds, and lines 3 and 6 are the echo of the engine's own challenge: only the 80 bytes fail for a lease of ours.
 - **seccomp USER_NOTIF (`mini/notif.c`, `mini/test/notif_test.c`, kbi README):** a classic-BPF filter on the calling thread:
