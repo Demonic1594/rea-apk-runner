@@ -664,10 +664,17 @@ def main():
             before = bytes(e.uc.mem_read(waddr(watched[0]), watched[1] - watched[0])) if watched else b""
             wbytes = (wval.to_bytes((watched[1] - watched[0]), "little") if watched else b"") if wval is not None else None
             n0, lim = (int(x, 0) for x in (o.trace_from.split(":") + ["6000000"])[:2]) if o.trace_from else (0, 0)
+            lim0 = lim
             done, k = 0, 0
             wstack = int(o.watch_stack.split(":")[0], 0) if o.watch_stack else None
             if o.watch_stack and len(o.watch_stack.split(":")) > 1 and o.watch_stack.split(":")[1]:
                 slice_ = int(o.watch_stack.split(":")[1], 0)
+            # --trace-from N:LIMIT:SLICE: the bare slices before the recording are as long as those of the run that measured N.
+            # The count of a run depends a little on the length of its slices (about two instructions a slice are not seen by
+            # the budget hook: a run in 20,000-instruction slices counts 130,000 lower over 1.39 milliard than one in
+            # 2,000,000-instruction slices -- 22 Dec 2026, the same store at 1,379,777,000 and at 1,379,910,000)
+            if o.trace_from is not None and o.trace_from.count(":") >= 2 and o.trace_from.split(":")[2]:
+                slice_ = int(o.trace_from.split(":")[2], 0)
             scan_lo, scan_n, wpat = ((sp - 0x8000) & ~0xfff, 0xc000, wstack.to_bytes(8, "little")) if wstack is not None else (0, 0, b"")
             flow = [0]                                       # the hash of the blocks executed in the slice
             flowf = open(o.flowhash, "w") if o.flowhash else None
@@ -687,7 +694,7 @@ def main():
                     start_live()                                  # within 200K of N (the bare slices are cut to 128K before N and end where blocks
                     print("ctx: recording from instruction %d on (slice %d; asked %d)" % (done, k, n0), flush=True)   # begin: a budget smaller than the next block runs nothing, for ever)
                 if live is not None:
-                    budget[0] = min(slice_, lim)
+                    budget[0] = min(2000000, lim)                # the recorded slices are long again (a short SLICE is for the count before)
                 elif o.trace_from is not None and done + slice_ > n0 - 131072 and n0 - done > 200000:
                     budget[0] = n0 - 131072 - done                # the last bare slices end 128K before where the recording is to begin
                 if budget[0] < 4096:
@@ -709,7 +716,7 @@ def main():
                 if live is not None:
                     lim -= max(n, 0)
                     if budget[0] <= 0 or lim <= 0:                  # the slice ran its budget out (the block that would cross it is not run): done
-                        e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (int(o.trace_from.split(":")[1], 0) if ":" in o.trace_from else 6000000, n0)
+                        e.stopped = "the recording's budget is spent (%d instructions after instruction %d)" % (lim0, n0)
                         break
                     continue
                 if flowf:
