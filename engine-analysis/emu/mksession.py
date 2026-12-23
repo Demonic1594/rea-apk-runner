@@ -43,9 +43,13 @@ mask = bytearray((nwords + 7) // 8)
 nptr = 0
 for k in range(nwords):
     v = struct.unpack_from("<Q", img, 8 * k)[0]
-    if v < 0x1000 or v > 0xffffffffffff:
+    p_ = v & 0x0000ffffffffffff
+    if p_ < 0x1000:
         continue
-    if mapped(v) or mapped(v & 0x0000ffffffffffff):
+    # a tagged pointer (its top byte set: the engine's own objects are 0xb4...) is a pointer too: until 23 Dec 2026 the words above
+    # 2^48 were skipped here, and build 26 wrote the capture's 667 tagged pointers over the process's own (another thread of the
+    # engine then read through one of them and the process died: SIGSEGV at *(E+0x255b290) + 0x1438)
+    if mapped(v) or mapped(p_):
         mask[k >> 3] |= 1 << (k & 7)
         nptr += 1
 wall = ctx["time"]

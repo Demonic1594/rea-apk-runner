@@ -606,6 +606,11 @@ class Emu:
             self.stopped = "stopped at 0x%x" % address
         uc.emu_stop()
 
+    def on_traceblock(self, uc, address, size, ud):
+        self.trace_n += 1
+        if self.trace_n <= 30000000:
+            self.trace_fh.write("%x %d\n" % (address - BASE, size))
+
     def on_block(self, uc, address, size, ud):
         self.icount += size // 4
         self.nblocks += 1
@@ -899,6 +904,15 @@ class Emu:
             n_, ad_, hx_ = pb.pop(0)
             self.wr(ad_, hx_)
             log("emu: wrote %s at 0x%x at call %d" % (hx_.hex(), ad_, len(self.calls)))
+        tf_ = getattr(self.o, "blocks_from", None)             # --blocks-from N:FILE: from the N-th call on, every block's place and size
+        if tf_ and not getattr(self, "trace_fh", None) and len(self.calls) >= tf_[0]:
+            self.trace_fh = open(tf_[1], "w")
+            self.trace_n = 0
+            self.uc.hook_add(UC_HOOK_BLOCK, self.on_traceblock)
+            try:                                                  # what was translated before the hook was added would run without it
+                self.uc.ctl_flush_tb()
+            except Exception as ex:
+                log("emu: the translations could not be flushed for --blocks-from (%s)" % ex)
         if self.max_calls and len(self.calls) >= self.max_calls:
             self.stopped = "stopped after %d call(s) (--max-calls); the last: %s" % (len(self.calls), self.calls[-1][0])
             self.uc.emu_stop()
@@ -926,6 +940,16 @@ class Emu:
             elif mode == "poison-all" or (mode == "poison" and not (base <= v_ < base + ENGINE_SIZE)):
                 self.wr(BASE + 0x2550000 + 8 * k_, struct.pack("<Q", self.POISON | 8 * k_))
                 n_pois += 1
+        n_tag = 0
+        if sp.get("tagged") and mode in ("zero-tagged", "poison-tagged"):   # the tagged pointer words the file does not mask: as a process of its own would have them (not the capture's)
+            for k_ in sp["tagged"]:
+                self.wr(BASE + 0x2550000 + 8 * k_, bytes(8) if mode == "zero-tagged" else struct.pack("<Q", self.POISON | 8 * k_))
+                n_tag += 1
+            n_pois += n_tag if mode == "poison-tagged" else 0
+            if mode == "poison-tagged" and not getattr(self, "session_poison", None):
+                self.poison_touches = []
+                self.session_poison = n_pois
+                self.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_poison, begin=self.POISON, end=self.POISON + 0x100000)
         self.session_stats = (n_w, n_ptr)
         if n_pois:
             self.poison_touches = []
@@ -940,8 +964,8 @@ class Emu:
         else:
             n_sw = 0
         calls_ = getattr(self, "calls", None)
-        log("emu: the session is in place%s: %d word(s) written, %d pointer word(s) left, %d of them poisoned; --seg-writes: %d write(s) before it" % (
-            "" if not calls_ else " at call %d (%s)" % (len(calls_), calls_[-1][0]), n_w, n_ptr, n_pois, n_sw))
+        log("emu: the session is in place%s: %d word(s) written, %d pointer word(s) left, %d of them poisoned, %d tagged word(s) %s; --seg-writes: %d write(s) before it" % (
+            "" if not calls_ else " at call %d (%s)" % (len(calls_), calls_[-1][0]), n_w, n_ptr, n_pois, n_tag, "poisoned" if mode == "poison-tagged" else "zeroed" if n_tag else "-", n_sw))
 
     def on_poison(self, uc, access, address, size, value, ud):
         if len(self.poison_touches) < 20000:                 # a touch of a page mapped already (the first touch of a page: on_unmapped)

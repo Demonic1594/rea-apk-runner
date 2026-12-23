@@ -2052,3 +2052,51 @@ whatever the native answered.
 **Build 26 = fix27** (run `51266042104`, success, ALL CHECKS PASSED): `Kawaii-2.0.1-session-b26.apk`, 206,998,817 bytes,
 sha256 `e3fa2d563024046a894777e2e1b94a731f21fef74762d97ba6a5af646b917b74`, on the public targets sealed, clear on the private
 one and at `/sdcard/apks/`. `session/session.bin` on the phone replaced by the flags-3 file (same image, lease, answer).
+
+**19s. 23 Dec 2026, 07:20-09:45 UTC: build 26 refused at the pid check; build 27 (the camera, stamps); the crash; the mask's 667.**
+- **Build 26 on the phone (pid 19736, 07:33:55):** `session: in place (malloc): 213280 of 218624 word(s) ... in 920 us`, `the native is over
+  after 21578 us`, nokey `nativeAuthorize -> false`. The user's 07:23 attempt had been build 25 again (the old refusal line, b25 and b26
+  lying beside each other in /sdcard/apks: b25 and b26 removed; b24 and b27 left).
+- **The emulator on the box is fast enough now** (bare, sliced: 9 M instructions in 15 s, 46 M with the read hook in 64 s):
+  `engine-analysis/emu` gained `--session-at-malloc K` (the words go in at the native's K-th malloc, as the hook does), `--session-pointers
+  keep|zero|poison|poison-all|zero-tagged|poison-tagged`, `--seg-writes FILE`, `--clock-still`, `--blocks-from N:FILE` (every block from the
+  N-th call on: two runs are compared there), `--find-value HEX:FILE` (every place a value lies, mapped memory and saved pieces), and
+  EMU_CALL_ARGS=1 (the system calls' arguments in callsat.txt). `/tmp/opencode/emuloc/runs.py NAME[+-SHIFT]:args` runs one locally.
+- **What the accepted authorize does (the session's file in its own context):** 36 calls up to 70 M instructions: GetArrayLength x2, malloc,
+  memset, GetByteArrayRegion x2, ExceptionCheck, pthread_mutex_lock, **clock_gettime(7) at 852,520**, memchr x7 (the lease's lines),
+  memchr x7, **clock_gettime(0) at 39,609,885**, malloc/memcpy x4 (64 bytes each), free x2, **getpid at 41,228,430**; then no call until
+  1.39 billion. The time window (the clock shifted, both clocks): -1 s, -0.5 s, +1 s, +60 s go on; -1.5 s (the challenge 0.26 s before "now")
+  and -60 s refuse at 6,842,823; +90 s and more at 6,885,287 (the lease's two times). **A wrong pid refuses at 49,382,068** (8.15 M after
+  getpid: unlock, free x6); a wrong tid goes on. The reads between getpid and that decision are the same in both runs (667,696 reads): the
+  VM's branch is at E+0x2daaf0c (`cset x3, eq` after `subs w3, w12, w4`), fed by K (E+0x26e7cc8), K2 (E+0x26e7e00, +8), the flag E+0x26e7d38
+  and the powers of ten at E+0x54da00 (a decimal conversion) -- and the pid. Nothing else.
+- **Build 27 = fix30** (run `51287500059`, success; `51283932802` and `51266042104`-like failures before it: the JVM test wanted the boot
+  line's fixed "build 14" text, patch_nokey the same in the smali): `NoKey.BUILD` / `MINIHOOK_BUILD` ("27 (fix30)" / "27/fix30") in the boot
+  and init lines; every trapped call of the engine is logged with its own time (the handler's CLOCK_REALTIME read) and whether the world
+  answered it; `session: after the native: E+0x..(N), ... -- W word(s) in R range(s) differ from the sign-in's image` (wSessionDiff:
+  what was written while the native ran, by it or by another thread); the capture asked for in sessionAuthorize BEFORE the window is armed
+  (the bridge's own ask, patch_nokey's AUTHZ_WRAPPER, is then answered with "done": no other thread's malloc may open the window while
+  the memory is read). `Kawaii-2.0.1-session-b27.apk`, 206,998,817 bytes, sha256 `5ac07271a4aa..4d00`.
+- **Build 27 on the phone (pids 26811 and 30029, capture-java on):** both times: in place, the native over after 22.4 / 22.8 ms, refused;
+  the three raw calls of the native (thread 27179 / 30297) all `answered from the world`: clock 7 at +2.6 ms, clock 0 at +17 ms, getpid at
+  +18.6 ms, over at +22.8 ms -- i.e. the phone runs this code at about 2 G instructions a second, and the native refused about 4 ms after
+  getpid: the wrong-pid place (8.15 M instructions). `after the native: E+0x26e70c8(25), E+0x26e71a0(1), E+0x26e7e00(2)` (K2 rewritten).
+  **And the process died: `CRASH: signal 11 (SIGSEGV): at address 0x775a5c2748, instruction E+0x155b3b4`** (thread 30381; the same in
+  26811 at E+0x15597c4): `ldr x8, [E+0x255b290]; cbz x8; ldr w8, [x8, #0x1438]` -- E+0x255b290 held 0xb40000775a5c1310: a TAGGED pointer
+  of the capture's process.
+- **The mask's hole:** mksession.py skipped every word above 2^48 (`v > 0xffffffffffff: continue`) before looking at its low 48 bits, so the
+  667 tagged pointers of the segment (627 into scudo:primary, 37 into the jit-zygote cache, 3 into the jit code cache; the phone has 582 of
+  them set to its own at authorize's entry, 84 zero) were not masked and were transplanted: dangling in the other process. Fixed
+  (`p_ = v & 0x0000ffffffffffff; if p_ < 0x1000: continue; if mapped(v) or mapped(p_)`): 6,011 masked of 218,624. In the emulator the
+  authorize itself reads none of them in its first 46 M (zero-tagged goes on past 70 M); other threads of the engine do.
+  **The corrected file is on the phone** (`/sdcard/KawaiiDebug/session/session.bin`: same image, lease, answer and world; 6,011 masked;
+  `/tmp/opencode/priv/session.bin` the same); `capture-java` removed. Build 27 stays: it reads the file anew at every ask.
+- The captures of 26811 and 30029 are incomplete (the writer thread died with the process: 291 and 791 pieces of 2107 and 2176; the
+  scudo regions and the Java heap above 0x7b0a8df000 missing), so the phone's own state does not replay yet: the first read through the
+  rwx table's object (0xb400007b5c883810 + 0x158) falls into a missing piece.
+- The engine's images of 6814 and 30029 compared: the code mappings (E+0, E+0x1000, E+0x26fc000, E+0x26fd000, E+0x2725000, E+0x4504000)
+  are byte for byte the same; the read-only data (E+0x24a0000, E+0x24a1000: 194 KB), the rwx page (197 bytes at E+0x2723bf9, 0x2723e81,
+  0x2723fb9, 0x2724008) and the packer's GOT (E+0x7c60000) differ per process.
+- **Careless once:** the values of K and K2 (E+0x26e7cc8, E+0x26e7e00) were printed into this chat's transcript by a read-log listing on
+  23 Dec 2026 (the lines of the reads at those offsets). They are the capture's session keys: nothing was written to any file or commit;
+  a new genuine capture makes others.
