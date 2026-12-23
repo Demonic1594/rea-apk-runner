@@ -19,11 +19,11 @@ for k in range(0, len(d) - 7, 8):
     if any(a <= off < b for a, b in ranges):
         kept += 1
         continue
-    v = struct.unpack_from("<Q", d, 8 * k)[0]
+    v = struct.unpack_from("<Q", d, k)[0]
     if base <= v < base + 0x8000000:
         ptrs += 1
         continue
-    struct.pack_into("<Q", d, 8 * k, v ^ 0x5555555555555555)
+    struct.pack_into("<Q", d, k, v ^ 0x5555555555555555)
     changed += 1
 open(out, "wb").write(bytes(d))
 print("perturb.py: %d word(s) kept (the ranges), %d pointer(s) into the engine kept, %d word(s) changed; %s" % (kept, ptrs, changed, out))
