@@ -34,6 +34,32 @@ here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 
 
+SPANS = {"2.0.2": 0x82f5000, "2.0.1": 0x7ec4000}         # how far the engine's mappings reach, per vendor build (emu.py: PROFILE[name]["size"])
+
+
+def profile_of(piddir):
+    """the engine version of a capture (cap192/<pid>): EMU_PROFILE, else read from its maps.txt -- the span of the mappings of the
+    engine's library (libzstd-jni-1.5.7-6.so) against SPANS"""
+    asked = os.environ.get("EMU_PROFILE")
+    if asked:
+        return asked
+    lo = hi = None
+    try:
+        for l in open(os.path.join(piddir, "maps.txt")):
+            m = re.match(r"([0-9a-f]+)-([0-9a-f]+) \S+ .*libzstd-jni-1\.5\.7-6\.so", l)
+            if m:
+                a, b = int(m.group(1), 16), int(m.group(2), 16)
+                lo = a if lo is None else min(lo, a)
+                hi = b if hi is None else max(hi, b)
+    except OSError:
+        pass
+    if lo is not None:
+        for name, span in SPANS.items():
+            if hi - lo == span:
+                return name
+    sys.exit("replay.py: the engine version of %s is not known (its mappings span 0x%x; EMU_PROFILE names it: %s)" % (piddir, (hi - lo) if lo is not None else 0, ", ".join(SPANS)))
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 3:
@@ -81,7 +107,7 @@ def main():
     if len(aid) != 16:
         sys.exit("replay.py: the device's android id is not known (16 hex characters in EMU_ANDROID_ID_FILE or cap192/android-id.txt)")
 
-    cmd = [sys.executable, os.path.join(here, "ctx.py"), stem, "--profile", "2.0.1", "--dumps", os.path.join(piddir, "dumps"), "--maps", os.path.join(piddir, "maps.txt"),
+    cmd = [sys.executable, os.path.join(here, "ctx.py"), stem, "--profile", profile_of(piddir), "--dumps", os.path.join(piddir, "dumps"), "--maps", os.path.join(piddir, "maps.txt"),
            "--real-lr", "--real-env", "--java-calls", "--call", call, "--brief", "--time-shift", "0", "--cert", "kawaii",
            ] + ([] if os.environ.get("EMU_NO_KEEP_ARGS") else ["--keep-args"]) + [   # EMU_NO_KEEP_ARGS=1 with EMU_JAVA="x2=string:FILE ...": the arguments are this emulator's own
            "--max-instructions", "40000000", "--no-block-count", "--uid", uid, "--android-id", aid, "--apk", apk]

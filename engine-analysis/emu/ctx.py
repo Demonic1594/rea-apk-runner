@@ -113,7 +113,7 @@ def main():
     ap.add_argument("--find-value", action="append", default=[], help="HEX:FILE: before the native runs, every place in the memory of this state that holds the value (as 4 and as 8 little-endian bytes: the mapped memory, and the saved pieces not mapped yet) is a line in FILE: where (E+off inside the engine, else the address and its mapping), the size, what lies around (23 Dec 2026: where the engine keeps a copy of its pid beside the data segment)")
     ap.add_argument("--session-at-malloc", type=int, default=0, help="K: with --session-file the words are written at the native's K-th call of malloc (the hook's moment: mini/session.c at the native's first call), not before the native (23 Dec 2026: build 26 on the phone)")
     ap.add_argument("--session-pointers", default="keep", choices=["keep", "zero", "poison", "poison-all", "zero-tagged", "poison-tagged"], help="with --session-file: what the words that were pointers in the capture hold once the session is in place: keep = the context's (the capture's); zero = 0 (a process that has nothing there: a fresh one); poison = 0x5a0000000000 | 8k for those whose capture's value lies outside the engine (k = the word's index: a touch of one is answered with zeros and named at the end); poison-all = every one of them")
-    ap.add_argument("--seg-writes", default=None, help="FILE: with --session-at-malloc, every write into the engine's data segment (engine+0x2550000..0x26fb000) until the session is put in place is a line in FILE (what the native wrote itself between its entry and its first malloc: the hook's transplant undoes it)")
+    ap.add_argument("--seg-writes", default=None, help="FILE: with --session-at-malloc, every write into the engine's data segment (engine+0x2550000..0x26fb000; 2.0.2's: engine+0x2564000..0x270e000) until the session is put in place is a line in FILE (what the native wrote itself between its entry and its first malloc: the hook's transplant undoes it)")
     ap.add_argument("--dump-abs-at", action="append", default=[], help="N:ADDR:LEN:FILE (hex; N = 0: at the native's entry): in a sliced run, once instruction N is passed, the LEN bytes at the absolute address ADDR go to FILE (the engine's data segment as a native entered, to compare sessions)")
     ap.add_argument("--dump-when", action="append", default=[], help="ADDR:REG:VALUE:OFF:LEN:FILE (ADDR engine-relative; VALUE hex; OFF signed, from sp): in a sliced run, when the instruction at E+ADDR is about to run and the register is VALUE, the LEN bytes at sp+OFF go to FILE (once; the registers are printed) -- to compare the frames of two runs at one dispatch")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
@@ -163,7 +163,7 @@ def main():
     ap.add_argument("--arg", action="append", default=[], help="with --call: REG=VALUE (hex): x1=1234")
     ap.add_argument("--java", action="append", default=[], help="with --call: REG=bytes:FILE or REG=string:FILE or REG=class - a Java object of this emulator in that register")
     ap.add_argument("--entry", action="store_true", help="start at the native's first instruction with the state of STEM.entry.json (x0 = this emulator's JNIEnv)")
-    ap.add_argument("--profile", default="1.9.1", choices=("1.9.1", "1.9.2", "1.9.3", "1.9.4", "2.0.1"), help="the engine version whose constants are used (default 1.9.1)")
+    ap.add_argument("--profile", default="1.9.1", choices=("1.9.1", "1.9.2", "1.9.3", "1.9.4", "2.0.1", "2.0.2"), help="the engine version whose constants are used (default 1.9.1)")
     ap.add_argument("--eager-heap", action="store_true", help="map and fill every saved piece at once, the Java memory too (default: a window at a time, when touched)")
     ap.add_argument("--maps", default=None, help="the /proc/self/maps of the capture (maps.txt): where libart.so is, to find the engine's JavaVM slot")
     ap.add_argument("--keep-args", action="store_true", help="with --call: x1 .. x7 stay as they were saved (the real objects), not zeroed")
@@ -443,14 +443,14 @@ def main():
             log("ctx: --session-file: %d word(s) of the image are tagged pointers the file does not mask (mksession.py of before 23 Dec 2026; now masked)" % len(tagged_))
         if o.session_at_malloc > 0:                        # --session-at-malloc: the hook's moment (mini/session.c: the native's first call of malloc)
             e.session_pending = {"k": o.session_at_malloc, "n": 0, "base": base, "image": image_, "mask": mask_, "mode": o.session_pointers, "tagged": tagged_}
-            print("ctx: --session-file: %d word(s) are to be written over the engine's data (engine+0x2550000..) at the native's call number %d of malloc, the pointer words '%s'; the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
-                image_len // 8, o.session_at_malloc, o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
+            print("ctx: --session-file: %d word(s) are to be written over the engine's data (engine+0x%x..) at the native's call number %d of malloc, the pointer words '%s'; the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
+                image_len // 8, emu.SEG[0], o.session_at_malloc, o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
             if o.seg_writes:
                 e.segw_open(o.seg_writes)
         else:
             e.session_put({"base": base, "image": image_, "mask": mask_, "mode": o.session_pointers, "tagged": tagged_})
-            print("ctx: --session-file: %d word(s) written over the engine's data (engine+0x2550000..), %d left as they were (pointers in the capture, '%s'); the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
-                e.session_stats[0], e.session_stats[1], o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
+            print("ctx: --session-file: %d word(s) written over the engine's data (engine+0x%x..), %d left as they were (pointers in the capture, '%s'); the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
+                e.session_stats[0], e.session_stats[1], emu.SEG[0], o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
     for pk in o.poke_abs_file:                              # --poke-abs-file ADDR=FILE (below 2^32: from the engine's load address)
         k, v = pk.split("=")
         a_ = int(k, 0) + (base if int(k, 0) < 0x100000000 else 0)
@@ -1476,7 +1476,7 @@ def main():
             if key_ in seen:
                 continue
             seen.add(key_)
-            lines_.append("E+0x%x(w%d,%s,%d)@E+0x%x" % (0x2550000 + 8 * k_, k_, emu.ACCESS.get(ac_, str(ac_)), sz_, pc_))
+            lines_.append("E+0x%x(w%d,%s,%d)@E+0x%x" % (emu.SEG[0] + 8 * k_, k_, emu.ACCESS.get(ac_, str(ac_)), sz_, pc_))
         words_ = sorted(set(int(x.split("(w")[1].split(",")[0]) for x in lines_))
         log("ctx: --session-pointers poison: %d word(s) of %d poisoned were touched (%d time(s)): %s%s" % (
             len(words_), e.session_poison, len(e.poison_touches), " ".join(lines_[:40]), " ..." if len(lines_) > 40 else ""))

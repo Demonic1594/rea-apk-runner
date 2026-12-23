@@ -141,9 +141,29 @@ PROFILE = {
         "hooked_image": False, "javavm": None, "memcpy": None,
         "vmcode": (0x26fd000, 0x4504000), "code": (0x8000, 0x4504000),
         "data": ((0x24a0000, 0x26fb000), (0x7c60000, 0x7ec4000)),
+        "seg": (0x2550000, 0x26fb000),      # the engine's writable data, where a session's segment goes (mini/window.c W_DATA_OFF..W_DATA_END)
+    },
+    # 2.0.2 (23 Dec 2026): the vendor's release of that day, against 2.0.1 another engine (63,131,248 bytes in the file): the same
+    # 194 JNI exports by name, every licence native 0x3a90 further and made anew (nativeAuthorize's first five words differ: the
+    # same shape, other registers and constants; nativeBootstrap 1568 -> 1632 bytes), the mappings 0x82f5000 far (2.0.1:
+    # 0x7ec4000). Read from the file's dynamic section and program headers, and from the capture of pid 12872
+    # (/sdcard/KawaiiDebug/capture-out/engine-12872: the rw- pieces 0x2564000 and 0x2565000..0x270e000, the VM's code from
+    # 0x2711000 to the file-backed blob at 0x46bc000).
+    "2.0.2": {
+        "size": 0x82f5000, "natives": {
+            "bootstrap": 0x138d138, "install": 0x138497c, "installcrashguard": 0x1384294, "valid": 0x138c62c,
+            "suspend": 0x138c9e0, "revoke": 0x138ca7c, "unload": 0x138cee0, "begin": 0x1385cec, "queue": 0x13864b4,
+            "authorize": 0x138a56c, "beginauthorization": 0x1387d30,
+        },
+        "rela": [(0x82f26ec, 0x228), (0x82f2914, 0x2238)], "symtab": 0x8095888, "strtab": 0x809a0e8,
+        "hooked_image": False, "javavm": None, "memcpy": None,
+        "vmcode": (0x2711000, 0x46bc000), "code": (0x8000, 0x46bc000),
+        "data": ((0x24b0000, 0x270f000), (0x8090000, 0x82f5000)),
+        "seg": (0x2564000, 0x270e000),
     },
 }
 P = PROFILE["1.9.1"]
+SEG = (0x2550000, 0x26fb000)                 # the segment of a session: P["seg"] once a profile is chosen (the engines before 2.0.1 have none)
 
 
 class Tamper:
@@ -246,10 +266,11 @@ def use_tamper(spec):
 
 def use_profile(name):
     """the constants of one engine version: NATIVES, ENGINE_SIZE and P (the callers read them as this module's globals)"""
-    global NATIVES, ENGINE_SIZE, P
+    global NATIVES, ENGINE_SIZE, P, SEG
     P = PROFILE[name]
     NATIVES = P["natives"]
     ENGINE_SIZE = P["size"]
+    SEG = P.get("seg", (0x2550000, 0x26fb000))
 
 
 def image_extent(dumps):
@@ -944,20 +965,20 @@ class Emu:
         n_words, n_ptr, n_w, n_pois = len(image_) // 8, 0, 0, 0
         for k_ in range(n_words):
             if not (mask_[k_ >> 3] & (1 << (k_ & 7))):
-                self.wr(BASE + 0x2550000 + 8 * k_, image_[8 * k_:8 * k_ + 8])
+                self.wr(BASE + SEG[0] + 8 * k_, image_[8 * k_:8 * k_ + 8])
                 n_w += 1
                 continue
             n_ptr += 1
             v_ = struct.unpack_from("<Q", image_, 8 * k_)[0] & 0x0000FFFFFFFFFFFF
             if mode == "zero":
-                self.wr(BASE + 0x2550000 + 8 * k_, bytes(8))
+                self.wr(BASE + SEG[0] + 8 * k_, bytes(8))
             elif mode == "poison-all" or (mode == "poison" and not (base <= v_ < base + ENGINE_SIZE)):
-                self.wr(BASE + 0x2550000 + 8 * k_, struct.pack("<Q", self.POISON | 8 * k_))
+                self.wr(BASE + SEG[0] + 8 * k_, struct.pack("<Q", self.POISON | 8 * k_))
                 n_pois += 1
         n_tag = 0
         if sp.get("tagged") and mode in ("zero-tagged", "poison-tagged"):   # the tagged pointer words the file does not mask: as a process of its own would have them (not the capture's)
             for k_ in sp["tagged"]:
-                self.wr(BASE + 0x2550000 + 8 * k_, bytes(8) if mode == "zero-tagged" else struct.pack("<Q", self.POISON | 8 * k_))
+                self.wr(BASE + SEG[0] + 8 * k_, bytes(8) if mode == "zero-tagged" else struct.pack("<Q", self.POISON | 8 * k_))
                 n_tag += 1
             n_pois += n_tag if mode == "poison-tagged" else 0
             if mode == "poison-tagged" and not getattr(self, "session_poison", None):
@@ -990,7 +1011,7 @@ class Emu:
         self.segw_file = open(path, "w")
         self.segw_n = 0
         self.segw_file.write("# the native's writes into the engine's data before the session is put in place: the call count, where from, the offset (engine-relative), the size, the value\n")
-        self.segw = self.uc.hook_add(UC_HOOK_MEM_WRITE, self.on_segw, begin=BASE + 0x2550000, end=BASE + 0x26fb000)
+        self.segw = self.uc.hook_add(UC_HOOK_MEM_WRITE, self.on_segw, begin=BASE + SEG[0], end=BASE + SEG[1])
 
     def on_segw(self, uc, access, address, size, value, ud):
         self.segw_n += 1
