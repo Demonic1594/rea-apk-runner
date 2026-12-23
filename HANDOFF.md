@@ -1886,3 +1886,46 @@ refused one runs whole once the engine's writable data is put back; the verdict 
   probe, restore, the seal from the cells, the verdict forced -> x0 = 1) -> `mini/window.c`: the probe mode (3a/3b), the
   snapshot and restore of the two rw- pieces, `windowProbeNative(lease, zeros)` -> the seal into `offlineAuthorize`'s answer
   -> fix26 -> the build.
+
+**19n. 23 Dec 2026, 01:00-03:20 UTC: where the signature's verdict is made; four forcings, each refused; the redirect of the
+dispatch to try again with the frame.**
+- **The maker of the verdict's first word (runs 122, 123).** `--watch-stack` on the value (the sign-extended word: it is never on
+  the stack as a zero-extended 32-bit one): between instructions 1,376,853,554 and 1,377,053,548 (slices of 200,000). The
+  recording of that slice (zero signature, the genuine seal, `lmkv.live`) against the genuine one (`mkcp.live`, run 123): the
+  machine compares word by word. Each compare keeps an accumulator in the frame (the frame's sp+0x340 and a copy at sp+0x348)
+  that is all ones while all compared is equal, and ends in ONE instruction, `str x7, [x2, x14, lsl #3]` at E+0x3f889d0 with
+  x2 = the frame's sp+0x338 and x14 = 2 (the handler's own sp is 16 below the frame's); a copy instruction (`stur x0, [x2, #-8]`
+  at E+0x3b489ac) puts it at sp+0x340 too; the next instruction (`ldr x13, [x2]` at E+0x41a4b08, x2 = sp+0x340) makes ~(acc |
+  acc) and a mask of it. The stream pointer is x19 in these instructions (the register rôles turn from instruction to
+  instruction: x22 is the place at the dispatches only), and the compares lie at different places (E+0x2cb76xx, E+0x3255xxx).
+  Run 124 (`--regs-each 0x3f889d0`, both runs): 99 executions of that store in a genuine run, 94 at this frame, with ordinary
+  data at most places (3, de718ee, 6e657261 ...); with a zero signature four compares' are not all ones: at E+0x2cb764e
+  (176fc01), E+0x32559df (b3d40), E+0x3255f7f (1015911), E+0x3256581 (fffffffffff5e4e3). The page of the site is read as
+  data ONCE in the whole native (`--reads-at 0x3f88000:0x1000`): 4,096 byte reads between 206,091,491 and 206,124,251.
+- **Forcing it (runs 125-128; `stub2.py`'s site_stub: keys, copies, sets, before):** the four accumulators made all ones before
+  their store: refused, x0 = 0 after 1,383,239,095 (the unforced run: 1,383,239,711). Two faults on the way, both found by a
+  run: the stub restored its key's constant as the flags (a genuine run with it died at 1,347 M: an unmapped fetch), and a set
+  wrote only 48 bits (a genuine run with it was refused: 48 ones are not 64). With both right a genuine run passes with the
+  stub in (x0 = 1), the forged one is refused all the same. The recording with the stub in (`v7t.live`): the stub acts at
+  E+3255f7f and E+3256581, and the differential from there on shows why it changes nothing: the accumulator cell is reloaded
+  5,300 instructions later from another cell (`ldr x21, [x4, x5]` of the frame's sp+0x628), and the frame's sp+0x338 still
+  holds the first half's partial value. The compare at E+3255f7f is `(v | v) & mask` of ONE value v copied into both halves
+  (zero: 243e425; the copy loop at E+0x3c3e3f4) -- the tree of the verification is wide, and its root store is not its verdict.
+- **The verdict's other carrier: x17.** At the parting of the conditional (`br x30`, E+0x301aa58) x17 differs between the runs
+  (0 with a zero signature, 2a8199 genuine); at the verdict's dispatch (#423 genuine / #424 refused; run 117's and run 62's
+  `--regs-each 0x3904210`) exactly x17 (1670c7b / 0), x22, x23, x24 and x30 (+0x18) differ, all other registers are equal.
+  x17 comes from a cell (the frame's sp+0x2f0) through a dozen copies, back to `adc x19, x19, x2` at E+0x37eabb4 (the stream
+  pointer there is x12 = base+0x3808232; once in the whole native, run 131): x19 = 3670c7b + fffffffe000000 + 1 = 1670c7b,
+  where the genuine run has 2000000 + fffffffe000000 + 1 = 0. The first addend is `~V` of an OR (`orr x25, x25, x30` at
+  E+0x3eb2f5c: V = ~v0 | ~3ffffff) and v0 (3670c7b; genuine 2000000) is a 26-bit limb of an array the machine copies
+  (feffffed, 3670c7b, fffffff4c2bf: a field element's limbs). Forcing x19 := 0 there (`--s2sum`, the machine's own adc run first
+  and its flags kept): refused, 1,383,237,304. Both forcings together (run 132): refused, 1,383,239,988.
+- **The seal's flow is right up to the signature.** The whole flow in the emulator -- the probe (zero answer, 3a/3b), the data
+  put back, the second call with the seal from the cells and a ZERO signature (`tc-d`, run 131): the second call runs the
+  whole verification and is refused at the verdict (1,383,238,779), as a single forged call is; with the GENUINE signature
+  and that seal (tc-c, by an oversight of mine: the answer's first 64 bytes were left the capture's) the second call is
+  accepted: x0 = 1, 82 calls, 1,390,966,793 instructions. So probe + restore + call is sound; only the verdict is left.
+  (`--then-patch-at`: patches for the first --then call alone; the cells' seal is at cells+32 = 0x7634396aa0.)
+- **Next:** the verdict's dispatch itself (the redirect of 19k's run 104, which died 306 instructions after: the refused exit
+  has popped the frame): `--dump-when` takes the frame's 0x1800 bytes around sp at that dispatch in both runs, and the redirect
+  stub puts back what differs (sp, x30) with the three registers of the genuine continuation.
