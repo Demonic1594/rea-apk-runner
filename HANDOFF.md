@@ -2206,3 +2206,51 @@ build 28 = fix32.**
   state under running threads): untested; a next build makes it once per process. The duplicate `Roblox-Delta-2.750.2046-03-friend.apk`
   in /sdcard/apks is byte for byte the same as `Roblox-Delta-2.750.2046-03.apk`.
 - Local: `/tmp/opencode/emuloc/{q.sh,qb.sh,frs.sh,capdiff.py}`, `/tmp/opencode/kbi-fix12/{packfix.py,logfcheck.py}`.
+
+**19v. 23 Dec 2026, 14:05-16:10 UTC: build 28 on the phone -- the sign-in is accepted and nothing after it; every native repeats
+the check; the engine is given one fixed address (build 29 = fix34).**
+- **Build 28 on the phone (14:35-14:40 UTC, four starts: pids 30763, 31605, 2122, 2929; the user: "everything is normal ...
+  except native authorization is unavailable try again").** Every start: `session: the verdict's stub in`, `the watchdog: no thread
+  of the engine could be held in 1500 ms` (four times: the stub went in without the park, for its ~22 ms; no harm seen), `the verdict
+  out (it acted)`, `the native is over ... turned the refused way to the accepted one`, `after the native: E+0x26e3fe8(1),
+  E+0x26e7d40(12), ...` -- **the flag and the capability block written: nativeAuthorize answered true** (nokey: `authz:
+  nativeAuthorize -> true`). And: `sign-in (at start): returned; the application considers the session authorised: false`,
+  `late check: nativeAuthorizationValid() on a Java thread -> false`, and a script: `nativeBeginExecution` gave no challenge ("Execution
+  authorization is unavailable"): **the application's own validity check and the natives of a script repeat the licence check.**
+- **Queue's copy of it (the emulator, `cap-6814-1-queue`, a bit of K turned against clean; `--blocks-from 7:FILE:regs`).** The
+  paths are the same for 198,335 blocks, then part at instruction 2,977,139 at the dispatch E+0x34c8aa8..ad4 (`add x14, x14, w9, sxtw ;
+  ... ; br x14`): x9 = 0x16af90 (clean) / 0x560ae8, x22 = E+0x397f74f / E+0x397f6b6, x24 = 0x38158db / 0x3c1fc5a -- and x9 = 0x560ae8
+  comes 48 times in a clean run (no key). The three forced there (`--force-reg` x3): `unmapped_fetch ... from engine+0x106582c1`:
+  the machine reads on from another place of its stream with another key. The compared word at E+0x3e9b388 (2,931,029: x21 =
+  91584b7b32edb596 clean, also with the clock +5 s; e9f0a67747320fcb with the bit turned, 27b809be26d51152 with another pid,
+  714c73c04cef742e with the engine moved): forced alone, nothing changes. The verdict's pair does not act in queue (`qV2`).
+- **The premise (the phone's own state, `cap192/9811`, with the session and the engine put at the CAPTURE's address, no stub:
+  `aslU`): it passes 49,382,068** and returns 0 at 107,901,286; the same state moved anywhere else, forced or not (`mv98`, +256 MiB,
+  forced: 107,901,286): so that refusal is what moving the 9811 state does in the emulator (a relocation the emulator does not
+  carry whole), not a check. **With the address equal the check passes by itself.**
+- **The address cannot be the capture's:** in 9811's maps `[anon:partition_alloc]` holds 0x7600180000..0x7800000000 (three pools of
+  8.6 GB at random slots of 8 GB: 0x72/0x74/0x76 in 9811, 0x6e/0x70/0x72 in 6814), besides unnamed reservations of 4-13 GB at 0x66,
+  0x67, 0x6a, mimalloc, libwebview, the cfi shadow. Nothing of the application maps below its own executable (0x57.. / 0x5b..).
+- **So: the engine at ONE fixed address, 0x4000000000** (mini/notif.c "the engine at one fixed address"; the kbi README "Build 29").
+  `NoKey.loadEngine(name)` replaces the application's `System.loadLibrary` of the engine in the bridge's bootstrap (patch_nokey, P6;
+  check_apks looks for it): the thread asks the hook (`loadFixArmNative`), which puts a second filter on it -- mmap trapped when the
+  call is made from inside the linker's or libc's executable mapping (`notifProgramOne`: one system call, up to four ranges; the
+  standard filter is unchanged: mmap is not of its set) -- and arms. The handler: on that thread, from those ranges, the first mmap
+  with no address, PROT_NONE, private|anonymous and 120 MiB or more (`N_LOADFIX_MIN`: the engine's mappings span 0x7ec4000; the
+  application's next largest library is libroblox.so, 112 MiB of file) is asked of the kernel at the fixed address with
+  MAP_FIXED_NOREMAP; refused (something is there): made as it came, and the engine is loaded where the kernel puts it. The thread
+  keeps the filter for good; once the arm is over its mappings pass in silence. The mmap of a load from the linker's or libc's code:
+  not verified anywhere but on the phone (`loadfix:` lines).
+- `mini/test/notif_test.c`: the new program read back (20 checks; a wrong pair of jumps found by it). `NoKey.lateChecks` asks for a
+  capture of `authorizationvalid` (with `capture-java`) before its own call.
+- **Build 29 = fix34** (fix33 was cancelled before its build for that capture ask): inputs `kawaii-build-inputs-fix34.tar.gz`
+  (2083 entries, sha256 5df4a25d..; stamps "29 (fix34)" / "29/fix34"); run `51374379256` (variant mini, signedin, key debug2,
+  2.0.1): success -- STUBTEST, the notif (56 checks), window, session and verdict tests, logfcheck, the JVM test (73),
+  check_apks (ALL CHECKS PASSED). **Published:** `Kawaii-2.0.1-session-b29.apk`, 207,002,913 bytes, sha256
+  `5bf6cd7e60c78398e15e6eb10a601f13532ee840850d8fed5db3441711c9c12c`, at `/sdcard/apks/` (b27 removed; b24 and b28 beside it).
+- **The phone at 16:04 UTC:** genuine mode again (the bypass files parked in `KawaiiDebug/_session-mode/`) and `capture-java` on:
+  the capture to take with build 29 -- the genuine sign-in, one script, a minute -- is the session's new source (the engine at the
+  fixed address in it). `/tmp/opencode/emuloc/newsession.sh PID` makes the file from such a capture (the lease and the answer out
+  of the saved pieces: `capture-arrays.py` -- a jobject of the phone is the address of the slot holding the array's 32-bit reference,
+  as emu.py's ph_oop; the accepted authorize replayed whole with `--dump-abs-at 0:0x2550000:0x1ab000:FILE`; mksession.py).
+- Noted: the emulator's `--peek-abs` prints nothing when the run stops at its instruction limit; `--regs-at` keeps its last value only.
