@@ -38,8 +38,11 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
   names another engine packed the way Delta's is (`engines/<name>/exports.txt`: first use Kawaii 2.0.0 and 2.0.1),
   with `keep_licence=0`. `lookdump.py INFO|AT|FIND|DIFF` is the first look at the dumps, `undump.py` writes one
   back as a library file.
-- `kawaii-build.yml` — the application build of Kawaii, the vendor's 1.9.1 to 2.0.1, from the sealed inputs
+- `kawaii-build.yml` — the application build of Kawaii, the vendor's 1.9.1 to 2.0.2, from the sealed inputs
   (`HANDOFF.md` section 5: what it does, how it is dispatched, the licence-only builds of 2.0.x).
+- `dex-smali.yml` — one dex file of a vendor APK (`asset`, sealed on `targets`; `dex`; `tag`) disassembled on the runner,
+  the smali tree returned sealed as the artifact `smali-<tag>` (2 min). For a NEW vendor build: its tree at home, and the
+  patches of `classes4.dex` (`patch_nokey.py`) are written against it in seconds; the box has no JVM (`HANDOFF.md` 19w).
 - `ghidra.yml` — native `.so` via REA's Ghidra provider (`{so}`/`{apk}` placeholders,
   `lib_path` picks the library inside the APK; Ghidra 12.2 pinned by URL+size on Temurin JDK 25, rea-agents 7.2.0: rea-agents@latest
   asked for Ghidra >= 12.2 on 18 Dec and the run failed with "provider is unavailable"; Ghidra 12.2
@@ -94,7 +97,10 @@ Nothing that is not for everyone is in the repository, in its history, or in its
 
 ## Where the work stands
 
-`HANDOFF.md` (root) is the handoff of 15 Dec 2026, brought up to date on 20 Dec: what exists (the 1.9.4 build and
+`HANDOFF.md` (root) is the handoff of 15 Dec 2026, brought up to date on 23 Dec: what exists (the 1.9.4 build and
 its 29 stubs), where every file is (the releases of this repository and of the private one, the phone), the rules the
 user has set, and the path to a new vendor version. Its section 11 is where Kawaii 2.0.1 (the target since 20 Dec)
-stands. Read it before `engine-analysis/REPORT-vm-of-the-engine.md`.
+stands, its sections 19s-19v the licence of 2.0.x without the vendor's server (a captured sign-in replayed as data;
+the engine at one fixed address, not achieved yet), and its section 19w the vendor's 2.0.2 (23 Dec: ported on its
+Java side, the capture build 33 on the phone, the engine's half open). Read it before
+`engine-analysis/REPORT-vm-of-the-engine.md`.
