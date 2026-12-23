@@ -2384,3 +2384,68 @@ capture build of 2.0.2.**
   `cap201/capwatch2.sh "build 33/202"` watches the logs for it.
 - Noted: `capture-out` on the phone is 8.4 GB (22541: 3.9 GB, 6814: 3.8 GB, 9811: 452 MB, 13295: 241 MB, and four `engine-*` of 133 MB);
   47.9 GB free. The trees laid out at home hold only parts of them (`cap192/22541`: 10 files), so nothing was deleted.
+
+**19x. 23 Dec 2026, 19:40-20:20 UTC: the capture of 2.0.2 (12872) is whole; the engine at one fixed address -- the second way
+(mini/loaderfix.c); the emulator on 2.0.2's engine; the hook's tables per engine; build 36.**
+- **Build 33 on the phone (19:31:58-19:35:27 UTC, pid 12872; the user signed in with a key and ran `print hi`):** the engine loaded as the
+  application asked; `nativeBootstrap` back in 148 ms; **`nativeAuthorize -> true`** (call 1: 11.6 s with the capture's reading of
+  966 MiB), five script runs (`begin` -> 2 parts, `queue` -> null in about 100 ms: a permit of 237 bytes), then the application's own
+  renewal four times (`KawaiiAuthRefresh`: new in 2.0.2; each accepted), and when the user left the game: `authorisation valid: true`.
+  **The capture:** 22,334 files; call 1 of each native complete with the whole memory (authorize 686 MiB / 2584 pieces, begin
+  974 MiB / 2815, beginauthorization 535 MiB / 2281, queue 1201 MiB / 3320), calls 2-5 of each and 6 of begin/queue small (8 pieces);
+  `cap201/layout.py 12872` laid it out (`cap192/12872`: links to the phone). The attempt without All-files access left nothing.
+- **The key of that sign-in is not the one `account.txt` had** (nokey.log's tags: six hex of each key's SHA-256; b15a3a and f3a61d).
+  The bypass's account file must hold the key the session was signed in with: today's key was read out of the capture itself (the
+  beginauthorization pieces hold one id-shaped string, tag b15a3a) and written to `KawaiiDebug/_session-mode/account.txt`; the one
+  before it is kept as `account-201.txt` (the sessions of 2.0.1). Nothing of it was typed, printed or logged.
+- **The second way for the fixed address (`mini/loaderfix.c`, 24 Dec 2026): the loader asks for it itself.** The linker (linker64)
+  calls libc's mmap through its GOT: `lfArm` finds the linker's load address in /proc/self/maps, its PT_DYNAMIC, the JUMP_SLOT /
+  GLOB_DAT relocation of `mmap` (or `mmap64`), and requires the slot to hold code; the page is made writable for the one word and
+  protected as it was. `lfMmap`: a call that is the loader's reservation -- no address, PROT_NONE, private and anonymous
+  (MAP_NORESERVE tolerated), 120 MiB to 512 MiB -- is made at 0x4000000000 with MAP_FIXED_NOREPLACE through a raw `svc` (musl's
+  `syscall()` answers -1 for mmap; bionic's the raw -errno); anything else goes on to libc's mmap as it came; the slot is the linker's
+  again as soon as the reservation is made or refused, and at the latest from Java's `loadFixReport`. No filter on any thread, no
+  signal: whichever thread maps the engine, and nothing stays on it. The report names the thread that made the reservation and lists
+  the calls that came through the slot (address, length, protection, flags, fd, thread). Java's door is as before
+  (`NoKey.loadFixArm` / `loadFixReport`; `notif.c`'s first way stays with its tests). `mini/test/loaderfix_test.c` (stub_test.sh
+  where the host is aarch64; a library of the test's, `mini/test/lfvictim.c`, calls mmap through its GOT): "take" -- the
+  reservation at the fixed address, an ordinary mapping as it came, the slot the library's again at once, not armed again in the
+  process; "refuse" -- something at the address: the call made as it came, the report says EEXIST. 12 and 6 checks, all pass here.
+- **The flag `KawaiiDebug/loadfix`: empty asks at every load; a number (a line like "4") in that many processes more** (once a
+  process: the engine is loaded from more than one place, the first load maps it), counted down at each, and at 0 the file is taken
+  away -- an engine that does not take the address is loaded as the application asks again by itself.
+- **Builds 34 (fix40: run `51423732161`, success) and 35 (fix41: run `51425411693`, cancelled in its Build step after 12 min) were
+  not published. Build 36 = fix42** (run `51426644164`, success in 3.5 min: the stub, notif, window, session, verdict tests, the
+  library's exports, the JVM test, check_apks ALL CHECKS PASSED; stamps "36 (fix42)" / "36/fix42"; inputs fix42, 2087 entries):
+  **`Kawaii-2.0.2-session-b36.apk`, 209,489,185 bytes, sha256 `b908e867f449c1bce479966a522fdbf13986b4808060d7cfca3f93c37fea0412`**, at
+  `/sdcard/apks/` (b33 removed; b24, b28, the vendor's 2.0.1 original, `base.apk` remain). Read back: the engine the vendor's, the
+  manifest the vendor's, debug2. **The phone at 20:19 UTC:** `KawaiiDebug/loadfix` = 4; genuine mode; `capture-java` on. The user is
+  asked (20:19) to install b36, sign in with the same key, one script, a minute; a third start loads normally if the first two do not
+  pass their splash. `cap201/capwatch2.sh "build 36/fix42"` watches.
+- **The emulator on 2.0.2's engine:** `PROFILE["2.0.2"]` (size 0x82f5000; the natives 0x3a90 further; rela (0x82f26ec, 0x228),
+  (0x82f2914, 0x2238); symtab 0x8095888; strtab 0x809a0e8; vmcode (0x2711000, 0x46bc000); code (0x8000, 0x46bc000); data
+  ((0x24b0000, 0x270f000), (0x8090000, 0x82f5000)); **seg (0x2564000, 0x270e000)**: the engine's writable data, where a session's
+  segment goes -- `SEG` in emu.py/ctx.py now, 2.0.1's (0x2550000, 0x26fb000) by its profile); `replay.py` reads the version from the
+  capture's maps (`profile_of`: the span of the engine's mappings). `selftest.py`: ALL GOOD. **`newsession.sh 12872 1400000000 2.0.2
+  /tmp/opencode/priv/new202`** (the script takes the version and the directory now): the lease 303 bytes and the answer 80 bytes
+  out of the pieces; the authorize replayed whole at its capture's address: **x0 = 1 after 1,331,412,586 instructions**, 82 calls
+  of 12 kinds; the segment at the entry: 1,744,896 bytes (0x1aa000) at base + 0x2564000; `mksession.py`: a file of 1,772,623
+  bytes (218,112 words, 6010 pointers masked). **That file is for study only** (the engine must lie at the capture's address).
+  `emuloc/runs202.py NAME[+-SHIFT]:args` (PID, CALLNO, NATIVE, SESSION, MAXI in the environment) ran: `s202-own` (its own context,
+  the file in at the native's first malloc, the world from the file): **x0 = 1 after 1,331,412,586**; `s202-chal` (the challenge
+  native's context): **x0 = 1 after 1,331,412,586** (as 2.0.1's run 142); `s202-renew3` (call 3's context: its capture holds 8
+  pieces, not the memory): an unmapped read at once -- nothing said; **`s202-moved`** (`--engine-base` +256 MiB, the file in):
+  **x0 = 0 after 58,417,350** -- elsewhere the transplanted sign-in is refused: the address is the missing piece here too.
+- **The hook for the bypass on 2.0.2 (`mini/window.c`):** the engine's version from the span of its mappings (`wEngineSetVersion`:
+  0x7ec4000 -> 2.0.1, 0x82f5000 -> 2.0.2) sets the tables: a session's segment (2.0.2: engine+0x2564000..0x270e000),
+  nativeAuthorize's place and first five words (0x138a56c: f81f0fef, 5299748f, 72b6c0af, f90007ef, 14806ee5 -- the natives are
+  made anew: 2.0.1's code and 2.0.2's agree in 3 % of their bytes). The places of the window's stubs are 2.0.1's alone: on 2.0.2's
+  engine the slots of malloc and memset are ours for a SESSION's window alone (`windowHook`, `windowCanArm`): the sign-in at home
+  with a lease made here has no stubs there. And a "no" of `windowReady` is final only once the engine's code is decrypted
+  (`W_ENGINE_READY()`: the openat wrapper found): build 32 asked at +20 ms and would have kept that "no" for the process.
+  `mini/test/session_test.c`: the tables (5 checks more). A session's window that fits (the engine at the capture's address) needs
+  nothing else of 2.0.1's: the data goes in at the native's first malloc, the world goes on (mini/session.c).
+- **Next:** the capture at the fixed address (b36) -> `newsession.sh PID 1400000000 2.0.2` -> the session's file validated in the
+  emulator (own, chal, moved) -> the bypass's files back in place (`offline-auth`, `patch-engine`, `session/`, `account.txt`;
+  `loadfix` empty) -> the test. The sampler of every thread's system call (to learn who maps the engine) was written, tested and
+  dropped: the second way does not need to know.
