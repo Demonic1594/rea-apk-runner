@@ -194,12 +194,31 @@ jobs:
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2 > out/baksmali2.log 2>&1 || { tail -n 20 out/baksmali2.log; exit 1; }
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2.orig > out/baksmali2-orig.log 2>&1 || { tail -n 20 out/baksmali2-orig.log; exit 1; }
               echo "$RD smali files: $(find c2 -name '*.smali' | wc -l)"
-              "$PY" patch_roblox_dex.py c2
+              KAWAII_DEX="${RD%.dex}" "$PY" patch_roblox_dex.py c2     # the start-up guard, and (2.0.1) zstd's load site of the engine in this dex
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c2 "out/${RD%.dex}.patched.dex" 27 > out/assemble2.log 2>&1 || { tail -n 20 out/assemble2.log; exit 1; }
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c2.check > out/baksmali2-check.log 2>&1 || { tail -n 20 out/baksmali2-check.log; exit 1; }
               "$PY" roundtrip.py c2.orig c2 c2.check
               "$PY" dalvik_lint.py "out/${RD%.dex}.patched.dex" roblox
               ls -la "out/${RD%.dex}.patched.dex" | awk '{print $5, $9}'
+              # Roblox's second dex of 2.0.1 (classes2.dex): where the engine is loaded first at Roblox's start-up
+              # (NativeQuoteInterface, zstd's Native$2): the same load sites go through NoKey.loadEngine (patch_roblox_dex.py
+              # loads-only; HANDOFF 19v). Only the invoke's target changes: no hand-written method, so no lint of its own.
+              case "$VERSION" in
+                2.0.1)
+                  echo "######## 2c. Roblox's second dex of this vendor build: the engine's load sites go through NoKey.loadEngine"
+                  RD=classes2.dex
+                  rm -rf c3 c3.orig c3.check && mkdir -p c3
+                  python3 -c "import zipfile,sys; open('/tmp/dl/roblox2.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$BASE2" "$RD"
+                  "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox2.dex c3 > out/baksmali3.log 2>&1 || { tail -n 20 out/baksmali3.log; exit 1; }
+                  "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox2.dex c3.orig > out/baksmali3-orig.log 2>&1 || { tail -n 20 out/baksmali3-orig.log; exit 1; }
+                  echo "$RD smali files: $(find c3 -name '*.smali' | wc -l)"
+                  KAWAII_DEX=classes2 "$PY" patch_roblox_dex.py c3 loads-only
+                  "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c3 "out/${RD%.dex}.patched.dex" 27 > out/assemble3.log 2>&1 || { tail -n 20 out/assemble3.log; exit 1; }
+                  "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c3.check > out/baksmali3-check.log 2>&1 || { tail -n 20 out/baksmali3-check.log; exit 1; }
+                  "$PY" roundtrip.py c3.orig c3 c3.check
+                  ls -la "out/${RD%.dex}.patched.dex" | awk '{print $5, $9}'
+                  ;;
+              esac
               ;;
           esac
           for set in $PATCH_SETS; do
