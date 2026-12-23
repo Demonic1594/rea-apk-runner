@@ -53,7 +53,7 @@ wall_sec = int(wall)
 wall_nsec = int(round((wall - wall_sec) * 1e9))
 if wall_nsec >= 1000000000:
     wall_sec += 1; wall_nsec -= 1000000000
-flags = 1                                   # bit 0: the engine's getrandom stays real ; bit 1: gettid answers the real tid (the tid matters to no native: run 139)
+flags = 3                                   # bit 0: the engine's getrandom stays real ; bit 1: gettid answers the real tid (the tid matters to no native: run 139; one tid for every thread could confuse a per-thread table)
 hdr = b"KWSN1" + b"\0\0\0" + struct.pack("<IIII", len(img), len(mask), len(lease_b), len(answer_b)) + struct.pack("<IIII", int(ctx["pid"]) & 0xffffffff, int(ctx.get("tid", 0)) & 0xffffffff,
                                                                                                               wall_nsec, flags) + struct.pack("<QQQIIII", wall_sec, int(ctx.get("boottime_ns") or 0), base, size, 0, 0x50, 0)
 assert len(hdr) == 0x50
