@@ -194,7 +194,7 @@ jobs:
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2 > out/baksmali2.log 2>&1 || { tail -n 20 out/baksmali2.log; exit 1; }
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox.dex c2.orig > out/baksmali2-orig.log 2>&1 || { tail -n 20 out/baksmali2-orig.log; exit 1; }
               echo "$RD smali files: $(find c2 -name '*.smali' | wc -l)"
-              KAWAII_DEX="${RD%.dex}" "$PY" patch_roblox_dex.py c2     # the start-up guard, and (2.0.1, 2.0.2) zstd's load site of the engine in this dex
+              KAWAII_DEX="${RD%.dex}" "$PY" patch_roblox_dex.py c2     # the start-up guard, and (2.0.1, 2.0.2) the load sites of the engine in this dex: zstd's, and Roblox's own (oj.d.n, the main thread's: build 32's logs)
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c2 "out/${RD%.dex}.patched.dex" 27 > out/assemble2.log 2>&1 || { tail -n 20 out/assemble2.log; exit 1; }
               "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c2.check > out/baksmali2-check.log 2>&1 || { tail -n 20 out/baksmali2-check.log; exit 1; }
               "$PY" roundtrip.py c2.orig c2 c2.check
