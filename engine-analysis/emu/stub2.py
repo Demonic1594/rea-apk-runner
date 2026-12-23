@@ -76,11 +76,17 @@ STP_16_17, LDP_16_17 = 0xa9be47f0, 0xa8c247f0     # stp x16, x17, [sp, #-32]! ; 
 
 
 def movz(r, imm, shift=0):
-    return (0xd2800000 if shift == 0 else 0xf2a00000 if shift == 16 else 0xf2c00000) | ((imm & 0xffff) << 5) | r
+    return (0xd2800000 if shift == 0 else 0xf2a00000 if shift == 16 else 0xf2c00000 if shift == 32 else 0xf2e00000) | ((imm & 0xffff) << 5) | r
 
 
 def mov3(r, v):
+    """the low 48 bits of v (the dispatch's registers: an opcode or a state of 32 bits in x23/x24, an address of 39 in x22)"""
     return [movz(r, v & 0xffff), movz(r, (v >> 16) & 0xffff, 16), movz(r, (v >> 32) & 0xffff, 32)]
+
+
+def mov4(r, v):
+    """all 64 bits of v"""
+    return mov3(r, v) + [movz(r, (v >> 48) & 0xffff, 48)]
 
 
 def cmp_rr(a, b):                                     # subs a, a, b
@@ -150,9 +156,9 @@ def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False)
     runs BEFORE all that (after: the store happens as the machine meant it, and a copy sees its register) -- or, with
     `before`, after the sets and under the flags the machine had (the instruction does its work on the forced values).
     x16 and x17 are the stub's scratch."""
-    sets_w = [w for r_, v_ in sets for w in mov3(r_, v_)]
+    sets_w = [w for r_, v_ in sets for w in mov4(r_, v_)]
     copies_w = (mov3(16, cell) + [str_imm(r_, 16, 8 * slot_) for r_, slot_ in copies]) if copies else []
-    tail = sets_w + copies_w + mov3(16, acted) + [movz(17, 1, 0), STR_W17]
+    tail = sets_w + copies_w + mov3(16, acted) + [movz(17, 1, 0), STR_W17]       # a set is four words: all 64 bits
     def kwords(key):                                          # a key's words: a register's value, or a register minus sp, or a register in a list of values
         if len(key) == 2 and isinstance(key[1], (list, tuple)):
             return 5 * len(key[1])
