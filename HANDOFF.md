@@ -2254,3 +2254,15 @@ the check; the engine is given one fixed address (build 29 = fix34).**
   of the saved pieces: `capture-arrays.py` -- a jobject of the phone is the address of the slot holding the array's 32-bit reference,
   as emu.py's ph_oop; the accepted authorize replayed whole with `--dump-abs-at 0:0x2550000:0x1ab000:FILE`; mksession.py).
 - Noted: the emulator's `--peek-abs` prints nothing when the run stops at its instruction limit; `--regs-at` keeps its last value only.
+- **Build 30 = fix35** (run `51378619393`, success, the same checks): `wSessionIn` compares the engine's address with the
+  capture's (the session's file says it) -- equal (the fixed address, a capture taken there): the data fits, no stub, no park
+  (`the engine lies where the capture's did, so the data fits: no stub, no park`); different: build 28's way
+  (`the engine does NOT lie where the capture's did: ...`). The sign-in is handed over once per process (SESSION_EVERY_MS was
+  12 h). `mini/test/verdict_test.c`: a seventh part for the fitting way. **Published:** `Kawaii-2.0.1-session-b30.apk`,
+  207,002,913 bytes, sha256 `75f28c924e434da04b1413e1b2e5e5070fd73e175faea4ffb07fb0946a4b9bb7`, at `/sdcard/apks/`; build 29
+  removed from there before it was ever installed (the user is told to take the recording with build 30, which does all 29 does);
+  b24 and b28 remain.
+- **`newsession.sh` proven on the 21 Dec capture (6814):** the lease and the answer out of the saved pieces are the replay
+  material's bytes; the authorize replays accepted (1,390,962,578); mksession.py's file is the corrected session's to the byte
+  (sha256 06285a6b..).
+- The emulator's big block logs of the day (`out/qd`, `out/ad`: 1.4 GB) are deleted; they are made again by the commands above.
