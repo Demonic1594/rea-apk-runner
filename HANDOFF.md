@@ -307,6 +307,17 @@ the engine brings no new shape of check. The port and the capture build 4 to 6 h
 phone awake and AndCode open while the agent works; then about 1.5 h to the final build (the profile 20 to 30 min,
 the pipeline 40, merge, splice, build). A shape of check not seen before costs a day of analysis more (1.9.4 had two).
 
+**What 2.0.2 took (23 Dec 2026, sections 19w-19x): the capture build in an hour, most of it the agent's reading.** (1) the
+vendor's APK sealed as `base_202.apk`; (2) what changed, read with androguard at home: only `classes4.dex` (other string keys,
+the bridge's fields one letter on) and the engine (made anew: every licence native moved); Roblox's dex files the same; (3) the
+tables of `build_nokey.py`, `check_apks.py`, `patch_roblox_dex.py`, `dalvik_lint.py`, `kawaii-build.yml`; `vendornames.py`
+(`SAME_AS`, `RENAMED_FIELDS`); (4) `dex-smali.yml` returns the smali tree of the vendor's dex in 2 min, and `patch_nokey.py` is
+tried on it at home until every anchor holds (2.0.2: one, the method of w2 that drops the authorisation); (5) the build (5 min);
+(6) the user's recording with the capture build (3 min: the genuine sign-in accepted on the first try); (7) `layout.py PID`,
+`newsession.sh PID 1400000000 2.0.2`, and the emulator's profile read from the capture (the natives from the file's exports, the
+rest from the mappings: `PROFILE["2.0.2"]`). For the licence at home the session's capture must be taken with the engine at the
+fixed address (`KawaiiDebug/loadfix`).
+
 ## 8. The phone
 
 - Package `com.roblox.client`; Roblox 2.749.1427 for 1.9.4. Logs: `KawaiiDebug/nokey.log` (Java side),
