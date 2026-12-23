@@ -2514,3 +2514,74 @@ recording at the fixed address.**
   since 2.0.x with `NameError: name 'fam' is not defined` (a name made in the signed-in block only; the default `patch_sets` of
   the workflow, `nokey signedin`, failed there -- fix31). The check of `initialize` asks `NoKey.watchCrashes` of the class directly.
   The APK of fix44 is the one of build 37: the stamps stay "37 (fix43)" / "37/fix43"; the next build takes fix45.
+
+**19za. 23 Dec 2026, 21:10-21:40 UTC: build 37's way could not have worked -- the phone's linker owns its mmap; the second way
+made true (two legs); build 38 = fix45.**
+- **Read out of a live process of this phone (the and-code app's, pid 29192, through /proc/PID/mem: the runtime image of
+  `/apex/com.android.runtime/bin/linker64`, `/tmp/opencode/apex/linker64.runtime.bin`, 1,830,912 bytes over its four mappings):
+  the linker imports NOTHING from libc.** Its `.rela.plt` holds two relocations (`__gcov_dump`, `__gcov_flush`: weak, 0), its
+  `.rela.dyn` 15 IRELATIVE ones (string functions resolved inside itself) -- no slot for `mmap`. It owns **231 `svc #0`**: its
+  system-call stubs, among them mmap at linker+0x5ad44:
+  `bti c ; mov x8, #222 ; svc #0 ; adds xzr, x0, #0x1000 ; b.cs errno ; ret ;` then ten nops (the next stub at +0x5ad80);
+  **75 call sites, every one to the `bti c`; none into the four words after it nor into the padding; its address never taken.**
+  `.dynamic` at +0x1bd218 keeps its link-time values (STRTAB 0x700, SYMTAB 0x320, JMPREL 0xf38, PLTRELSZ 0x30, RELA 0xa70,
+  RELASZ 0x1b0). So `lfFindSlot(base, "mmap")` of fix40-43 would have answered "does not import mmap" and armed nothing: build 36/37
+  would have loaded the engine where the kernel puts it (harmless, and no fixed address). Found in time: the user is asleep.
+  (The same reading explains nothing of build 32's "0 calls trapped": the armed thread's loader ran this stub, inside the
+  linker's executable mapping, which the filter trapped. Another day.)
+- **bionic's loader as it is on main (linker_phdr.cpp, read on 24 Dec 2026): `ReserveAddressSpace` ->
+  `ReserveWithAlignmentPadding(load_size, kLibraryAlignment, start_alignment, ...)`: `mmap(nullptr, align_up(size, mapping_align)
+  + mapping_align - page_size, PROT_NONE, ...)`, then a random 4 KB position (`arc4random_uniform`) inside it, and when the
+  mapping crosses a 2 MB boundary (`kGapAlignment`), it is let go of and reserved again with a random gap of 1..31 huge pages
+  before the library, kept PROT_NONE.** The four captures of this phone say its loader is the OLDER one: one reservation, the
+  library at its start, 4 KB aligned (0x7a71855000, 0x7a811d7000, 0x7631efa000, 0x6e71c98000), its mappings load_size long.
+- **`mini/loaderfix.c` rewritten: two legs, each enough on its own.** (1) **The gaps**: the kernel's top-down allocator gives an
+  anonymous mapping without an address the END of the highest gap that takes it: `lfShape(len)` fills every gap of `len` or more
+  above [0x4000000000, +len) with a PROT_NONE reservation (MAP_PRIVATE|ANONYMOUS|NORESERVE|FIXED_NOREPLACE: a gap a thread took
+  meanwhile is left to it), reading the maps again until none is left (8 readings at most, 512 fills), so that the loader's
+  reservation lands at 0x4000000000; `len` is the engine's span read from its program headers beside our library
+  (`lfEngineSpan`: the directory of `dladdr(&lfArm)`, + `libzstd-jni-1.5.7-6.so`), else 120 MiB. `lfUnshape` lets the fills go
+  when Java reports. Nothing is modified in any code, no filter, no signal. (2) **The stub**: found once by its three words in
+  the linker's executable mapping (`lfFindStub`); the four nops after its `ret` get the jump (movz/movk/movk/br x16) and the
+  stub's FIRST word -- its `bti c` -- becomes a branch to it: one word of code that is run changes, with one store; without such
+  padding the stub's own four words are the jump. The page is made writable with its execute bit kept (`lfPageWritable`), never
+  without it (a page of the linker's code without the execute bit would end the first thread to run it): the kernel allowing
+  that not, this leg is not armed and the gaps stand alone. `lfMmap`: the loader's reservation (no address, PROT_NONE, private
+  and anonymous, 120-512 MiB) at 0x4000000000 with MAP_FIXED_NOREPLACE through a raw `svc`; anything else as it came (an error
+  becomes -1 with errno: the stub's way); the stub stays ours until Java's report (the newer loader's second reservation).
+  `lfReport` says which leg gave the address: `the engine lies at the fixed address ...: the kernel put its reservation there,
+  the gaps above it being taken`, or `... was made at the fixed address by thread N`; else where the engine lies.
+- **Tests (`mini/test/loaderfix_test.c`, stub_test.sh where a host compiler is; -ldl):** "take" / "refuse" / "nopad" as before
+  with the entry word and the padding compared (the stub stays ours until the report); **"gaps"**: three blocks with holes of
+  216 MiB: 8 gaps of 200 MiB or more above 0x4000000000+d800000, all filled in 2 readings; a mapping of 200 MiB asked for
+  without an address lands at 0x4000000000; the maps as before after `lfUnshape`. All four pass here (the phone's kernel).
+  `/tmp/opencode/lfreal.c` (local): the phone's own stub bytes from the dump, in a page of the test's: armed over them
+  (entry word = a branch of 6 words to the jump in the padding), the reservation through them at the fixed address, every
+  word the linker's again after the report. A first form of the gaps test failed by its own making (holes of exactly the
+  length asked for, and a page of the test's stdio in one of them: 215 MiB < 216 MiB): the holes are 216 MiB for 200 MiB now.
+- **mprotect(RWX) on an executable file mapping was tried here only on the box's own loader (app data: ok); the linker's page
+  in the application's process is not tried until the phone runs the build.**
+- **The builds of the evening (all with the stamps "38 (fix45)" / "38/fix45" unless said):** fix45 (run `51443862282`) failed at the
+  NDK build: `__errno_location` is not declared by bionic (`lfErrno`: `__errno()` there). fix46 (`51444690110`) failed at the
+  host test: glibc's dlfcn.h hides `Dl_info` without `_GNU_SOURCE` (the NDK build had passed). fix47 (`51445671425`) was
+  cancelled: a comment of mine after a line's continuation broke stub_test.sh. fix48 (`51445979885`) failed at the host test on
+  the x86-64 runner: the code has a raw `svc` -- the loaderfix test now runs where the host is aarch64 only (as the loadfix
+  test). **fix49 (`51446873950`): success -- build 38, published and never installed** (209,493,281 bytes, sha256
+  `fc666b45b8437fdeae00deca047b8fa3d89231a4de7cba17e754cfdbd6ab71e3`).
+- **fix50: the place is KEPT while the stub is ours.** The two legs were not both right: with the stub ours a reservation of
+  ours over [0x4000000000, +span) (`lfPlaceholder`: MAP_FIXED_NOREPLACE|NORESERVE) keeps any other mapping of the load from
+  taking the place in the millisecond between the arm and the load; `lfMmap` lets it go and asks for the loader's reservation
+  there itself (its size is the loader's, whatever it is); `lfReport` lets it go if none came. Without the stub (the page not
+  writable: the kernel allowing that not) there is no placeholder and the gaps are filled instead -- the kernel's allocator
+  then needs the loader's reservation to be of exactly the engine's span (the older loader's way, which the four captures show).
+  `lfArm`'s log says which: `... branches to the jump in its padding ...; the place 0x4000000000 (N byte(s)) is kept free by a
+  reservation of ours until the loader's takes it`, or `the gaps alone: N reservation(s) of ours fill every gap ...; the
+  linker's mmap is not ours (<why>)`. In the test: the placeholder kept while armed, a big mapping of another thread (libc's
+  mmap: the hook never sees it -- a thread's mapping through the LINKER's stub that looked like a reservation would be taken for
+  it, which no thread of the application does) does not take the place, gone after the reservation; with the place taken, none.
+- **Build 39 = fix50** (run `51448628555`, success: the stub, notif, window, session, verdict, loadfix tests, the library's
+  exports, the JVM test, check_apks ALL CHECKS PASSED; stamps "39 (fix50)" / "39/fix50"): **`Kawaii-2.0.2-session-b39.apk`,
+  209,493,281 bytes, sha256 `871c761d6981e9fdd02d4d19be5879939053e7a0434b379697e29a4251967602`**, at `/sdcard/apks/` (b38 removed).
+  Read back: the engine the vendor's, debug2, the gaps', the placeholder's and the linker's words in the library. **The phone
+  at 22:08 UTC:** `loadfix` = 4, genuine mode, `capture-java` on; the user is told (22:08) to install b39.
+  `cap201/capwatch2.sh "build 39/fix50"` watches.
