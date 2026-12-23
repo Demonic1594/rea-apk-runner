@@ -2293,6 +2293,18 @@ the check; the engine is given one fixed address (build 29 = fix34).**
   `loadFixArm` answers 2) and ends by itself after N_LOADFIX_MAXCALLS (512) calls of the loader. `mini/test/loadfix_test.c`
   (stub_test.sh, aarch64 host): 26 checks. The phone at 17:20 UTC: `capture-java` off, the bypass files parked; the user asked
   to put build 28 back (the last one that starts normally) until 32 is there.
+- **Build 32 = fix38** (fix37 built first, run `51392161154`, success, never installed; fix38 = fix37 + `hookStateNative` and
+  the wait after the load: run `51394315373`, success -- the JVM test (73), the stub, notif, window, session, verdict and
+  loadfix tests, logfcheck, both Roblox dex files round-tripped (3460 and 8792 classes, 0 differing), the lints, check_apks
+  ALL CHECKS PASSED). In the APK, read back with androguard: classes.dex `Native$1.run` -> `NoKey.loadEngine`; classes2.dex
+  `NativeQuoteInterface.requestResponse` -> `NoKey.loadEngine`, `Native$2.run` -> `NoKey.loadEngineFile`; NoKey's `<clinit>`
+  makes a lock object and nothing else. **Published:** `Kawaii-2.0.1-session-b32.apk`, 207,002,913 bytes, sha256
+  `a962b581062e90535fdc72f11277d7483dc0d2fcfa9b6fb7a14e1812c1c20056`, at `/sdcard/apks/` (b31 removed; b24, b28, the vendor's
+  original remain). After `System.loadLibrary(engine)` in `loadEngineAt`, Java waits up to 3 s for the hook's state 2 (the
+  openat wrapper found and patched: `gHook != 0`), so the redirect of the engine's read of the APK is in place before the
+  bootstrap whatever the timing (the hook is loaded BEFORE the engine now, as in the 1.9.x days: its `waitForEngine` thread).
+  The phone at 17:32 UTC: genuine mode, `capture-java` on again; the user asked to install 32 and record (key sign-in, one
+  script, a minute), and to put 28 back if the splash does not pass.
 - **Build 29 on the phone (16:18 UTC, pid 22541; the user installed it before it was removed): `loadfix: the executable mapping of
   the linker, libc, not found in /proc/self/maps: nothing is trapped`** -- the engine at 0x7a71855000, where the kernel put it,
   and the recording of that run at a random address. The scan of the maps took the SECOND character of the permissions for the
