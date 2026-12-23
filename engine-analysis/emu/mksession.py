@@ -18,7 +18,6 @@ args = sys.argv[1:]
 out, dump, maps, lease, answer, ctxp = args[:6]
 base = None
 size = 0x7eca0000
-if "--pid" in args: args.remove("--pid")
 if "--base" in args:
     i = args.index("--base"); base = int(args[i + 1], 0); del args[i:i + 2]
 if "--size" in args:
@@ -56,7 +55,7 @@ if wall_nsec >= 1000000000:
     wall_sec += 1; wall_nsec -= 1000000000
 flags = 1                                   # bit 0: the engine's getrandom stays real ; bit 1: gettid answers the real tid (the tid matters to no native: run 139)
 hdr = b"KWSN1" + b"\0\0\0" + struct.pack("<IIII", len(img), len(mask), len(lease_b), len(answer_b)) + struct.pack("<IIII", int(ctx["pid"]) & 0xffffffff, int(ctx.get("tid", 0)) & 0xffffffff,
-                                                                                                              wall_nsec, flags) + struct.pack("<QQQI", wall_sec, int(ctx.get("boottime_ns") or 0), base, 0x50) + b"\0\0\0\0"
+                                                                                                              wall_nsec, flags) + struct.pack("<QQQIIII", wall_sec, int(ctx.get("boottime_ns") or 0), base, size, 0, 0x50, 0)
 assert len(hdr) == 0x50
 data = hdr + img + bytes(mask) + lease_b + answer_b
 import os
