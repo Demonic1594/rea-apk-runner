@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--pairs-at", action="append", default=[], help="ADDR:REG1:REG2:FILE (ADDR engine-relative, hex): every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and the two registers' values (which stream position decoded to which opcode; which state led to which continuation)")
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
+    ap.add_argument("--dump-when", action="append", default=[], help="ADDR:REG:VALUE:OFF:LEN:FILE (ADDR engine-relative; VALUE hex; OFF signed, from sp): in a sliced run, when the instruction at E+ADDR is about to run and the register is VALUE, the LEN bytes at sp+OFF go to FILE (once; the registers are printed) -- to compare the frames of two runs at one dispatch")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
     ap.add_argument("--unpatch-when", action="append", default=[], help="ADDR:DELAY:OFF:LEN[:GE] (hex): in a sliced run, the 8 bytes at the absolute address ADDR are read every 256 instructions (a stub's cell); when they stop being zero (the stub has acted), or are at least GE, DELAY instructions later the bytes E+OFF..E+OFF+LEN are what they were at the start (what the build's watching thread does: 22 Dec 2026, the engine CRCs its code in the native, and reads the dispatch's site 103.7 M instructions after the stub acted)")
     ap.add_argument("--call-pos", action="store_true", help="the run goes in slices, to give every call its instruction count (callsat.txt, with --io-data): about twice as slow as bare")
@@ -744,6 +745,23 @@ def main():
                 for c_ in cats:
                     e.uc.hook_add(emu.UC_HOOK_CODE, on_count, begin=c_[0], end=c_[0] + 3)
             regs_at = [int(o.regs_at, 0)] if o.regs_at else [None]
+            dumps = []                                            # --dump-when ADDR:REG:VALUE:OFF:LEN:FILE
+            if o.dump_when:
+                for spec_ in o.dump_when:
+                    a_, r_, v_, off_, len_, file_ = spec_.split(":")
+                    dumps.append([base + int(a_, 0), int(r_[1:]), int(v_, 0), int(off_, 0), int(len_, 0), file_, 0])
+                def on_dump(uc, address, size, ud):
+                    for d_ in dumps:
+                        if d_[6] or e.reg(d_[1]) != d_[2]:
+                            continue
+                        d_[6] = 1
+                        sp_ = uc.reg_read(emu.SP)
+                        data_ = bytes(uc.mem_read(sp_ + d_[3] if d_[3] >= 0 else sp_ + d_[3], d_[4]))
+                        open(d_[5], "wb").write(data_)
+                        print("ctx: --dump-when: at instruction %d the register x%d is 0x%x: sp 0x%x, %d byte(s) from sp%+#x written to %s; %s" % (
+                            e.icount, d_[1], d_[2], sp_, d_[4], d_[3], d_[5], " ".join("x%d=%x" % (i_, e.reg(i_)) for i_ in range(31))), flush=True)
+                for d_ in dumps:
+                    e.uc.hook_add(emu.UC_HOOK_CODE, on_dump, begin=d_[0], end=d_[0] + 3)
             pairs = []
             if o.pairs_at:                                            # --pairs-at ADDR:REG1:REG2:FILE
                 for spec_ in o.pairs_at:
