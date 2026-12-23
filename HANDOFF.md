@@ -2266,3 +2266,21 @@ the check; the engine is given one fixed address (build 29 = fix34).**
   material's bytes; the authorize replays accepted (1,390,962,578); mksession.py's file is the corrected session's to the byte
   (sha256 06285a6b..).
 - The emulator's big block logs of the day (`out/qd`, `out/ad`: 1.4 GB) are deleted; they are made again by the commands above.
+- **Build 29 on the phone (16:18 UTC, pid 22541; the user installed it before it was removed): `loadfix: the executable mapping of
+  the linker, libc, not found in /proc/self/maps: nothing is trapped`** -- the engine at 0x7a71855000, where the kernel put it,
+  and the recording of that run at a random address. The scan of the maps took the SECOND character of the permissions for the
+  executable one ("--x" lies third): a slip of mine; one recording of the user's spent on it.
+- **Build 31 = fix36** (run `51382169222`, success): the scan is `nLoadFixScan`, in the part the notif test compiles (`nLoadFixScan` on
+  the phone's maps of 21 Dec and on maps made there: 10 more checks; `-DMAPS_PHONE` on its build line too);
+  `mini/test/loadfix_test.c` (stub_test.sh where the host is aarch64 -- the box is this phone's kernel under PRoot: seccomp
+  itself cannot be tried there, the handler can): the handler called with a made-up context: the reservation at 0x4000000000
+  while armed (then taken back), a taken address refused (EEXIST) and the call made as it came, the arm over: passed in silence
+  and not counted, 16 MiB / a readable / a hinted reservation not taken as the engine's, another place or another thread: the
+  handler that was there (its first form had a slip of its own -- `& ~0xfffu` in 32 bits -- which made it chain: found in a
+  minute by its own debug line). **Published:** `Kawaii-2.0.1-session-b31.apk`, 207,002,913 bytes, sha256
+  `9c30d335583659cf9dbe46fc2f0fddba195ef2b9ac0c3dea85b5b500a182535c`, at `/sdcard/apks/`; build 30 removed from there (never
+  installed). The user is asked for the recording once more, with build 31.
+- **The recording of build 29 kept (`cap192/22541`, complete for call 1 of each native): a GENUINE run IN A GAME, today.**
+  `begin` (E+0x138225c): x0 = 0x110010 (the challenge, two parts) after 21,780,683 instructions, 50 calls; `queue`: x0 = 0 after
+  245,831,628, 54 calls (as 6814's); `authorize`, `beginauthorization` as before; no `authorizationvalid` (the late check had not
+  run yet). The engine at 0x7a71855000: usable for study, not as a session.
