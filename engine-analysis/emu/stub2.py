@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stub2.py BASE [--engine DIR] [--only N] [--stub1 ORD] [--at N] [--at2 N] [--at3 N] [--cells ADDR]
+"""stub2.py BASE [--engine DIR] [--only N] [--no-check] [--stub1 ORD] [--at N] [--at2 N] [--at3 N] [--cells ADDR]
 
 The stubs of 2.0.1's nativeAuthorize for the emulator, as --patch-at arguments (bytes put in at a call of the native):
   --at   (3)    the first call through the table of imports: where the real build opens its window (stubs 1, 3a, 3b)
@@ -16,14 +16,16 @@ The stubs of 2.0.1's nativeAuthorize for the emulator, as --patch-at arguments (
      native's 143rd) with the opcode ffa9b488: x23 := ffe90fe0, x22 := base+0x3114a00, x24 := fc94bd6f.
   2. the signature's verification (instructions 1,30-1,38 G; HANDOFF 19n): the machine compares word by word; each compare
      keeps an accumulator in the frame (sp+0x340 and a copy at sp+0x348) that is all ones while all compared is equal, and
-     ends in ONE instruction: `str x7, [x2, x14, lsl #3]` at E+0x3f889d0 with x2 = sp+0x338 and x14 = 2 (x7 goes to
-     sp+0x348; a copy instruction, `stur x0, [x2, #-8]` at E+0x3b489ac, puts it at sp+0x340 too); the next instruction
+     ends in ONE instruction: `str x7, [x2, x14, lsl #3]` at E+0x3f889d0 with x2 = the frame's sp+0x338 and x14 = 2 (the handler's own sp is 16 lower; x7 goes to
+     the frame's sp+0x348; a copy instruction, `stur x0, [x2, #-8]` at E+0x3b489ac, puts it at sp+0x340 too); the next instruction
      (`ldr x13, [x2]` at E+0x41a4b08, x2 = sp+0x340) makes the verdict of it: ~(acc | acc) and a mask. Genuine: every
-     accumulator ffffffffffffffff; with a zero signature one is 01015911. The register rôles turn from instruction to
-     instruction (the stream pointer is x19 here, x22 at the dispatches) and the compares lie at different places, so the
-     stub is keyed on the frame alone: when x2 is sp+0x338 and x14 is 2, x7 is made all ones BEFORE the store (the machine's
-     own store writes it, its copy instruction copies it, the compare reads genuine). Forcing the verdict's later copies
-     instead was refused: it is carried two ways (runs 117, 118). In to the end of the native: every compare goes through it.
+     accumulator ffffffffffffffff; with a zero signature four compares' are not (E+0x2cb764e, E+0x32559df, E+0x3255f7f,
+     E+0x3256581: run 124 lists every store of the native at this frame). The register rôles turn from instruction to
+     instruction (the stream pointer is x19 here, x22 at the dispatches), and the same store puts ordinary data at other
+     places (94 executions in a genuine run): so the stub is keyed on the frame AND the place: when x2 is the handler's
+     sp+0x328, x14 is 2 and x19 is one of those four places, x7 is made all ones BEFORE the store (the machine's own store
+     writes it, its copy instruction copies it, the compare reads genuine). Forcing the verdict's later copies instead was
+     refused: it is carried two ways (runs 117, 118). In to the end of the native (its page is checksummed once, at 206 M).
   3a, 3b. the seal read out of a probe (a refused call with a zero answer; HANDOFF 19m): two loops of the machine make the
      differences between the given and the expected seal, each ending in one store into the frame; with a zero answer the
      store at sp+0x348 writes the expected 8 bytes themselves. 3a at `str x27, [x30]` (E+0x3f0da38, the XOR loop's end) when
@@ -32,7 +34,7 @@ The stubs of 2.0.1's nativeAuthorize for the emulator, as --patch-at arguments (
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site is
 read 103.7 M instructions after stub 1 acted: HANDOFF 19j) -- in the emulator --unpatch-when on the cells (CELLS_OFF: stub
 1's count at +0, its acted cell at +4; 3a's and 3b's at +16 and +20); in the build a watching thread. The caves: the zeroed
-tail of the natives' segment (E+0x249c800, E+0x249c8c0, E+0x249c940, E+0x249c9b0; the cells at E+0x249ca40, the 16 bytes of
+tail of the natives' segment (E+0x249c800, E+0x249c8b0, E+0x249c980, E+0x249ca00; the cells at E+0x249ca80, the 16 bytes of
 the seal at +32). x16 and x17 are the stubs' scratch; the flags are kept.
 """
 import os
@@ -41,10 +43,9 @@ import struct
 import sys
 
 
-CELLS_OFF = 0x249ca40                          # the stubs' cells (in the emulator: in the tail; in the build: a variable of the hook): stub 1's count at +0,
+CELLS_OFF = 0x249ca80                          # the stubs' cells (in the emulator: in the tail; in the build: a variable of the hook): stub 1's count at +0,
                                                 # it again once it has acted at +4; stub 2's acted cell at +12; 3a's and 3b's at +16 and +20; the seal at +32..+47
-CAVE1, CAVE2, CAVE3A, CAVE3B = 0x249c800, 0x249c8c0, 0x249c940, 0x249c9b0
-
+CAVE1, CAVE2, CAVE3A, CAVE3B = 0x249c800, 0x249c8b0, 0x249c980, 0x249ca00     # a cave each: 148, 180, 108, 108 bytes
 # 1. the byte-79 branch, at the machine's dispatch
 SITE1, SITE1_W0, SITE1_W1 = 0x3904210, 0x8b37c1ce, 0x8b0201e1     # add x14, x14, w23, sxtw ; add x1, x15, x2
 REFUSED = 0xffa9b488                             # the opcode the machine dispatches on a refused branch
@@ -53,8 +54,14 @@ CONT1_PLACE, CONT1_STATE = 0x3114a00, 0xfc94bd6f   # the byte-79 branch's genuin
 
 # 2. the signature's compares: the accumulator's store
 SITE2, SITE2_W0, SITE2_W1 = 0x3f889d0, 0xf82e7847, 0x1a9f67f6     # str x7, [x2, x14, lsl #3] ; cset w22, vc
-ACC_KEYS = [(2, 0x338, True), (14, 2)]           # x2 = sp+0x338 ; x14 = 2
+ACC_PLACES = [0x2cb764e, 0x32559df, 0x3255f7f, 0x3256581]   # the compares a zero signature fails (run 124: at the other places this store puts ordinary data there)
 ACC_REG = 7                                      # made all ones before the store
+
+
+def acc_keys(base):
+    """stub 2's keys: x2 = the handler's sp+0x328 (the frame's sp+0x338: the handler runs 16 below the machine's frame), x14 = 2,
+    and x19 (the stream pointer in these instructions) one of the compares' places"""
+    return [(2, 0x328, True), (14, 2), (19, [base + p_ for p_ in ACC_PLACES])]
 
 # 3a, 3b: the seal read out of a probe
 SITE3A, SITE3A_W0, SITE3A_W1 = 0x3f0da38, 0xf90003db, 0xf1000508   # str x27, [x30] ; subs x8, x8, #1
@@ -137,18 +144,27 @@ def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
 
 def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False):
     """a stub at a site where ONE instruction of the machine is intercepted (two words displaced: w0, w1): when every key
-    holds -- (reg, value): the register is that value; (reg, off, True): the register is sp+off (the stub's own sp is 32
-    lower: it has pushed 32 bytes) -- every (reg, value) of `sets` is put in its register and every (reg, slot) of `copies`
-    is copied to cell+8*slot; then 1 is written to `acted`. The displaced w0 runs BEFORE all that (after: the store happens as
-    the machine meant it, and a copy sees its register) -- or, with `before`, after the sets and under the flags the machine
-    had (the instruction does its work on the forced values). x16 and x17 are the stub's scratch."""
+    holds -- (reg, value): the register is that value; (reg, [values]): the register is one of them; (reg, off, True): the
+    register is sp+off (the stub's own sp is 32 lower: it has pushed 32 bytes) -- every (reg, value) of `sets` is put in its
+    register and every (reg, slot) of `copies` is copied to cell+8*slot; then 1 is written to `acted`. The displaced w0
+    runs BEFORE all that (after: the store happens as the machine meant it, and a copy sees its register) -- or, with
+    `before`, after the sets and under the flags the machine had (the instruction does its work on the forced values).
+    x16 and x17 are the stub's scratch."""
     sets_w = [w for r_, v_ in sets for w in mov3(r_, v_)]
     copies_w = (mov3(16, cell) + [str_imm(r_, 16, 8 * slot_) for r_, slot_ in copies]) if copies else []
     tail = sets_w + copies_w + mov3(16, acted) + [movz(17, 1, 0), STR_W17]
-    keyw = []                                                  # the keys' words, each ending in a b.ne to the way out
+    def kwords(key):                                          # a key's words: a register's value, or a register minus sp, or a register in a list of values
+        if len(key) == 2 and isinstance(key[1], (list, tuple)):
+            return 5 * len(key[1])
+        return 5
+    keyw = []                                                  # the keys' words, each ending in a branch to the way out
     for k_, key in enumerate(keys):
-        rest = 5 * (len(keys) - k_ - 1) + len(tail)            # what this b.ne skips: the keys after it (5 words each), the tail
-        if len(key) == 2:
+        rest = sum(kwords(q_) for q_ in keys[k_ + 1:]) + len(tail)   # what the way out skips: the keys after this, the tail
+        if len(key) == 2 and isinstance(key[1], (list, tuple)):  # any of the values: b.eq over the values after, b.ne out after the last
+            for i_, v_ in enumerate(key[1][:-1]):
+                keyw += mov3(16, v_) + [cmp_rr(key[0], 16), 0x54000000 | ((5 * (len(key[1]) - 1 - i_) + 1) << 5)]   # b.eq: over the values after it
+            keyw += mov3(16, key[1][-1]) + [cmp_rr(key[0], 16), b_ne(rest)]
+        elif len(key) == 2:
             keyw += mov3(16, key[1]) + [cmp_rr(key[0], 16), b_ne(rest)]
         else:
             keyw += [0x910003f1, 0xcb000000 | (17 << 16) | (key[0] << 5) | 17, movz(16, key[1] + 32, 0), cmp_rr(17, 16), b_ne(rest)]   # mov x17, sp ; sub x17, x<reg>, x17 ; mov x16, #off ; cmp
@@ -165,7 +181,7 @@ def main():
     base = int(args[0], 0)
     engine_dir = args[args.index("--engine") + 1] if "--engine" in args else next(
         (p for p in ("cap192/6814/engine", "/tmp/opencode/cap201/cap192/6814/engine") if os.path.isdir(p)), None)
-    if engine_dir is None:
+    if engine_dir is None and "--no-check" not in args:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
@@ -173,7 +189,7 @@ def main():
     at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38          # the call at which stub 2 goes in
     at3 = int(args[args.index("--at3") + 1], 0) if "--at3" in args else 3           # --at3 N: stubs 3a/3b go in at the N-th call
     cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF
-    for site_, w0_, w1_ in ((SITE1, SITE1_W0, SITE1_W1), (SITE2, SITE2_W0, SITE2_W1), (SITE3A, SITE3A_W0, SITE3A_W1), (SITE3B, SITE3B_W0, SITE3B_W1)):
+    for site_, w0_, w1_ in (() if "--no-check" in args else ((SITE1, SITE1_W0, SITE1_W1), (SITE2, SITE2_W0, SITE2_W1), (SITE3A, SITE3A_W0, SITE3A_W1), (SITE3B, SITE3B_W0, SITE3B_W1))):
         if words(engine_dir, site_, site_ + 4) != [w0_, w1_]:
             sys.exit("stub2.py: the words at E+0x%x are not those of 22 Dec 2026 (pid 6814's engine): another build" % site_)
     out = []
@@ -181,7 +197,7 @@ def main():
         body, place = dispatch_stub(CAVE1, SITE1_W0, SITE1_W1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
         out += ["--patch-at", "%d:0x%x:%s" % (at, CAVE1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, SITE1, pack(place))]
     if only in (None, 2):
-        body, place = site_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, ACC_KEYS, [], [(ACC_REG, 0xffffffffffffffff)], 0, cells + 12, before=True)
+        body, place = site_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, acc_keys(base), [], [(ACC_REG, 0xffffffffffffffff)], 0, cells + 12, before=True)
         out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
     if only in (None, 3):
         body, place = site_stub(CAVE3A, SITE3A, SITE3A_W0, SITE3A_W1, [(22, base + SEAL3A_STREAM), (30, SEAL_FRAME_OFF, True)], [(27, 0)], [], cells + 32, cells + 16)
