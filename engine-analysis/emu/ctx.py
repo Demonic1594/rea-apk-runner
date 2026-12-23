@@ -112,6 +112,7 @@ def main():
     ap.add_argument("--patch-at", action="append", default=[], help="N:OFF:HEXBYTES (hex): bytes put at E+OFF when the run makes its N-th call (through the table of imports or a system call) -- when is a change of the code first seen?")
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
+    ap.add_argument("--poke-abs-file", action="append", default=[], help="ADDR=FILE: a file's bytes written at ADDR before the run (ADDR below 2^32: from the engine's load address -- a whole data segment of another capture, the transplant of a session)")
     ap.add_argument("--poke-abs-at", action="append", default=[], help="N:ADDR=HEXBYTES (hex): bytes written at the absolute address ADDR when the run makes its N-th call (an experiment: what a stub's own writes below the stack pointer do)")
     ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
     ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
@@ -302,6 +303,12 @@ def main():
         k, v = pk.split("=")
         e.ensure(int(k, 16) & 0x0000FFFFFFFFFFFF)
         e.wr(int(k, 16), bytes.fromhex(v if len(v) % 2 == 0 else "0" + v))
+    for pk in o.poke_abs_file:                              # --poke-abs-file ADDR=FILE (below 2^32: from the engine's load address)
+        k, v = pk.split("=")
+        a_ = int(k, 0) + (base if int(k, 0) < 0x100000000 else 0)
+        e.ensure(a_)
+        e.wr(a_, open(v, "rb").read())
+        print("ctx: --poke-abs-file: %s written at 0x%x (%d byte(s))" % (v, a_, os.path.getsize(v)), flush=True)
     if ctx.get("tpidr_el0") and not o.call:            # the thread register of the thread that entered the native
         e.uc.reg_write(A.UC_ARM64_REG_TPIDR_EL0, int(ctx["tpidr_el0"], 16))
     if o.entry or o.call:
@@ -755,7 +762,7 @@ def main():
             if o.dump_abs_at:
                 for spec_ in o.dump_abs_at:
                     n_, a_, l_, file_ = spec_.split(":")
-                    dumps_abs.append([int(n_, 0), int(a_, 0), int(l_, 0), file_])
+                    dumps_abs.append([int(n_, 0), int(a_, 0) + (base if int(a_, 0) < 0x100000000 else 0), int(l_, 0), file_])
             dumps = []                                            # --dump-when ADDR:REG:VALUE:OFF:LEN:FILE
             if o.dump_when:
                 for spec_ in o.dump_when:
