@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--pairs-at", action="append", default=[], help="ADDR:REG1:REG2:FILE (ADDR engine-relative, hex): every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and the two registers' values (which stream position decoded to which opcode; which state led to which continuation)")
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
+    ap.add_argument("--dump-abs-at", action="append", default=[], help="N:ADDR:LEN:FILE (hex; N = 0: at the native's entry): in a sliced run, once instruction N is passed, the LEN bytes at the absolute address ADDR go to FILE (the engine's data segment as a native entered, to compare sessions)")
     ap.add_argument("--dump-when", action="append", default=[], help="ADDR:REG:VALUE:OFF:LEN:FILE (ADDR engine-relative; VALUE hex; OFF signed, from sp): in a sliced run, when the instruction at E+ADDR is about to run and the register is VALUE, the LEN bytes at sp+OFF go to FILE (once; the registers are printed) -- to compare the frames of two runs at one dispatch")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
     ap.add_argument("--unpatch-when", action="append", default=[], help="ADDR:DELAY:OFF:LEN[:GE] (hex): in a sliced run, the 8 bytes at the absolute address ADDR are read every 256 instructions (a stub's cell); when they stop being zero (the stub has acted), or are at least GE, DELAY instructions later the bytes E+OFF..E+OFF+LEN are what they were at the start (what the build's watching thread does: 22 Dec 2026, the engine CRCs its code in the native, and reads the dispatch's site 103.7 M instructions after the stub acted)")
@@ -711,6 +712,11 @@ def main():
                         regs_at[0] = None
                         print("ctx: regs at instruction %d: %s" % (e.icount, " ".join("x%d=%x" % (i_, e.reg(i_)) for i_ in range(31)) + " sp=%x" % e.uc.reg_read(emu.SP)), file=sys.__stderr__, flush=True)
                 flow[0] = (flow[0] * 1000003 + address) & 0xffffffffffff
+                for d_ in dumps_abs:                     # --dump-abs-at: once, at the first block past N
+                    if d_[0] >= 0 and e.icount >= d_[0]:
+                        open(d_[3], "wb").write(bytes(uc.mem_read(d_[1], d_[2])))
+                        print("ctx: --dump-abs-at: at instruction %d: %d byte(s) at 0x%x written to %s" % (e.icount, d_[2], d_[1], d_[3]), flush=True)
+                        d_[0] = -1
                 if budget[0] <= 0:                       # this block is not run: the slice ran what came before it
                     budget[1] = size // 4
                     uc.emu_stop()
@@ -745,6 +751,11 @@ def main():
                 for c_ in cats:
                     e.uc.hook_add(emu.UC_HOOK_CODE, on_count, begin=c_[0], end=c_[0] + 3)
             regs_at = [int(o.regs_at, 0)] if o.regs_at else [None]
+            dumps_abs = []                                       # --dump-abs-at N:ADDR:LEN:FILE
+            if o.dump_abs_at:
+                for spec_ in o.dump_abs_at:
+                    n_, a_, l_, file_ = spec_.split(":")
+                    dumps_abs.append([int(n_, 0), int(a_, 0), int(l_, 0), file_])
             dumps = []                                            # --dump-when ADDR:REG:VALUE:OFF:LEN:FILE
             if o.dump_when:
                 for spec_ in o.dump_when:
