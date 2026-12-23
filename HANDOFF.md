@@ -15,9 +15,11 @@ re-sign the vendor's APK with our own key, add our own Java classes (`NoKey*`) a
 licence check takes its accepted path. For the vendor's 1.9.4 this is DONE and the user runs it on their phone:
 sign-in without the vendor's server and scripts run with the network off. The build is fully automated on
 GitHub Actions from sealed inputs; the stubs are found by an emulator-driven pipeline, also on Actions.
-The vendor's 2.0.1 is IN PROGRESS (section 11): its Java side and build are done and checked, for "the licence
-only" (none of our extras, as the user asked); the engine's half (the capture hook, the stubs) waits for a dump
-of the decrypted engine from the user's phone.
+The vendor's 2.0.1: its Java side and build are done and checked, for "the licence only" (none of our extras, as
+the user asked), and the genuine sign-in works in our build; the licence WITHOUT the vendor's server is in progress
+(sections 19s-19v: a captured sign-in replayed as data, which needs the engine at one fixed address). The vendor's
+2.0.2 came on 23 Dec (section 19w): ported on its Java side in one pass, the capture build 33 on the phone; its
+engine's half waits for the capture.
 
 ## 2. Where everything lives
 
@@ -2323,3 +2325,62 @@ the check; the engine is given one fixed address (build 29 = fix34).**
   `begin` (E+0x138225c): x0 = 0x110010 (the challenge, two parts) after 21,780,683 instructions, 50 calls; `queue`: x0 = 0 after
   245,831,628, 54 calls (as 6814's); `authorize`, `beginauthorization` as before; no `authorizationvalid` (the late check had not
   run yet). The engine at 0x7a71855000: usable for study, not as a session.
+
+**19w. 23 Dec 2026, 16:10-19:40 UTC: build 32 on the phone stays on its splash; the vendor's 2.0.2 arrives; the port (fix39 = build 33), the
+capture build of 2.0.2.**
+- **Build 32 = fix38 on the phone (18:16-18:44 UTC, four launches; the user: "it doesn't get past the splash screen").** The hook is loaded
+  before the engine in every process (by the engine's own load, as designed) and the first arm sits on Roblox's start-up thread
+  (`AppStartupTaskManager-Tasks-N`); the engine's file is mapped 10-20 ms later where the kernel puts it (0x6e610d3000, 0x6e5c270000,
+  0x6e65667000 ...), and Java's `System.loadLibrary` returns 3.25 s after the arm with "no reservation of the engine came to the trap
+  (0 call(s) of the loader trapped)". In the real process of a launch the bootstrap's load arms the MAIN thread; `nativeBootstrap` is entered
+  (the engine's open of its APK goes to the copy 40 ms after "bootstrap-start") and then nothing is logged any more: the splash stays.
+- **So the filter of the fixed address, on the thread that runs the bootstrap, stops that bootstrap** -- without one trapped call during it (the
+  ticker wrote nothing after two mmaps the FIRST arm's thread made right as the load returned: 0x1a000 and 0x18000 bytes at explicit
+  addresses just below libc). Build 29, never armed (the scan's slip), went through in 75 ms and gave the recording 22541; build 31, armed,
+  ended. Why the bootstrap hangs is not known (the handler answers "made as it came"; the engine may look at the thread's filters, or the
+  trap may arrive where the engine's own code cannot take a signal).
+- **The first arm trapped nothing of the engine's load**: the file was mapped by a thread that is not the armed one, or not through a call
+  from the linker's or libc's code; Java's call then waited the 3.25 s of the constructor under the linker's lock. It is not another Java
+  site: all four go through `NoKey.loadEngine` and log, and classes3/classes4 hold no other (libroblox.so imports `dlopen` but names no
+  library). To find the thread: `mini/mapper.c` (build 34) reads every thread's current system call while the engine is not mapped.
+- **2.0.2 (the vendor's in-app update, 18:44 UTC): `/sdcard/apks/base.apk`, 209,968,254 bytes, sha256 `ddfc8d26fbc1fd65363dda6f843b60ace84cf41e990563785740b35f298f120c`**,
+  sealed as `base_202.apk` (public targets; clear on the private one). Against the vendor's 2.0.1: 742 of 744 entries the same (META-INF
+  and res aside); `classes4.dex` 3,356,624 -> 3,356,856 bytes; the engine 60,536,400 -> 63,131,248. **The engine:** the same 194 JNI
+  exports by name; the licence natives keep their sizes but `nativeBootstrap` (1568 -> 1632); every one 0x3a90 further
+  (`nativeAuthorize` 0x1386adc -> 0x138a56c, `nativeBeginAuthorization` 0x13842a0 -> 0x1387d30, `nativeAuthorizationValid` 0x1388b9c ->
+  0x138c62c, `nativeBeginExecution` 0x138225c -> 0x1385cec, `nativeQueue` 0x1382a24 -> 0x13864b4, `nativeBootstrap` 0x13896b4 -> 0x138d138,
+  `nativeInstall` 0x1380eec -> 0x138497c, suspend 0x1388f50 -> 0x138c9e0, revoke 0x1388fec -> 0x138ca7c); the LOADs: code 0x1e06098 ->
+  0x1fa92d4 bytes, the file-backed blob 0x375bc70 -> 0x39d3c70, the data at 0x7c60000 -> 0x8090000, the end 0x7ec4000 -> 0x82f5000. The
+  code is encrypted in the file (entropy 7.95 over the first 0x2500000 bytes): the unpacked engine exists in memory only -- a capture is
+  the only way to it. **classes4.dex:** 14,251 methods in both, 342 differ: 113 only in their encrypted string constants, the rest in the
+  vendor's string keys; the bridge's fields one letter on from j (a static AtomicReference j new -- the message of a lapsed authorisation
+  -- and a final instance AtomicReference B); new `KawaiiLuaRuntimeBridge.onNativeAuthorizationLapsed(String)`, `n2.a(Context; J)V`,
+  `n2.b()Z`, `n2.c()Z`; n2's lambdas renumbered; the method that drops the authorisation `n2.f()V` -> `n2.h()V`. The class names and the
+  member names are those of 2.0.1.
+- **`dex-smali.yml` (new):** one dex of a vendor APK disassembled on the runner and returned sealed (2 min): runs `51413191203` (2.0.2) and
+  `51413599126` (2.0.1); `cap201/dlsmali.sh RUN TAG DEST` opens it; the trees at `/tmp/opencode/v202/tree/{202,201}`. With them the patch is
+  tried at home in a second: **on both trees every anchor of `patch_nokey.py` holds but one.**
+- **The port (fix39):** `vendornames.py` (`SAME_AS` 2.0.2 -> 2.0.0 for the classes and the members; `RENAMED_FIELDS["2.0.2"]` gives the four
+  fields the patch reads their names of 1.9.2 back -- n, x, v, y --; `renamed_field` asks `RENAMED_FIELDS` first); `patch_nokey.py` (the
+  method of w2 that drops the authorisation is found by what it calls -- `BM("c")` --, not by its name; P10b for 2.0.2); the tables of
+  `build_nokey.py` (BASES, ROBLOX_DEX, ROBLOX_DEX2), `check_apks.py` (ROBLOX, ROBLOX_DEX, BLOCK_GUARD, P10b's check, vpath, the load sites
+  of 2.0.1 and 2.0.2), `patch_roblox_dex.py` (GUARD_DEX, BLOCK_GUARDS, the sites each dex must hold), `dalvik_lint.py` (ROBLOX) and
+  `kawaii-build.yml` (base_202.apk in its four cases; 2c for 2.0.2: Roblox's dex files are 2.0.1's, entry for entry).
+- **`KawaiiDebug/loadfix` (new flag, absent by default):** the arm and the preload of the hook before the engine only with the file. Without
+  it the engine is loaded as the application asked and the hook library comes from `NoKey.gadget` at NoKey's start-up, as in builds 24-31
+  (where the genuine sign-in worked); after a load the hook's state 2 is waited for whenever the hook library is in the process
+  (`sHookLoaded`). `stageOriginalApk` is synchronized (NoKey's start-up and the engine's first load both come to it at a first start).
+- **Build 33 = "33 (2.0.2)" / "33/202":** inputs `kawaii-build-inputs-fix39.tar.gz` (2084 entries, sha256 f0f6beaa...); run `51416541203`
+  (variant mini, signedin, key debug2, 2.0.2): success in 5 min -- STUBTEST, the notif, window, session and verdict tests, the library's
+  exports, the JVM test (73), Roblox's two dex files round-tripped (3460 and 8792 classes), check_apks ALL CHECKS PASSED. **Published:**
+  `Kawaii-2.0.2-session-b33.apk`, 209,485,089 bytes, sha256 `360c90f9d801d4a264aba08701c5877662a3ef9d11e6e4622db7d7e6a0fb43ef`, at
+  `/sdcard/apks/` (b32 removed; b24, b28, the vendor's 2.0.1 original and `base.apk` remain). Read back with androguard: only
+  `classes.dex`, `classes2.dex`, `classes4.dex` differ from the vendor's, besides the two files of the hook library; the engine is the
+  vendor's own; the manifest is the vendor's; the four load sites go through `NoKey.loadEngine` / `loadEngineFile`; `n2.h` calls
+  `NoKey.stateReset` first; the wrappers of `nativeAuthorize` and of the challenge are in; `NoKey.wrap` is in the three context stores
+  and in the challenge's `a$orig`.
+- **The phone at 19:24 UTC:** `KawaiiDebug/base-original.apk` is the vendor's 2.0.2; `capture-java` on; genuine mode; no `loadfix`. The user
+  is asked (19:25): uninstall the vendor's 2.0.2 (another signer), install b33, sign in with the key, one script, a minute.
+  `cap201/capwatch2.sh "build 33/202"` watches the logs for it.
+- Noted: `capture-out` on the phone is 8.4 GB (22541: 3.9 GB, 6814: 3.8 GB, 9811: 452 MB, 13295: 241 MB, and four `engine-*` of 133 MB);
+  47.9 GB free. The trees laid out at home hold only parts of them (`cap192/22541`: 10 files), so nothing was deleted.
