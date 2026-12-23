@@ -1970,3 +1970,38 @@ call) answers the engine's raw calls from the first sign-in on (`notif-world`); 
 renewals can stop (the block never expires under the frozen clock). The friend's phone: the same session files, and
 android_id.txt with the user's device id (the engine's device id is answered from it), if nothing else of the device is in
 the session -- to be seen on the phone.
+
+**19p. 23 Dec 2026, 04:25-05:05 UTC: what the authorisation needs of the world; the session as a file; build 25 = fix26.**
+**Run 139 (what of the world the natives need):** authorize with another tid: x0 = 1; queue faithful: null (accepted, 245,835,481
+instructions), with another tid: the same; with another pid: a String ("Authorization expired...") after 8.8 M -- queue needs the
+capture's pid; begin: null in all three. So the world answers getpid with the capture's pid for every native from the first
+sign-in on; the tid can stay real.
+**Run 140 (`perturb.py`: everything outside given ranges of the segment destroyed):** refused early with an unmapped read of a
+destroyed word (0x5555..556d from E+0x1387f8c) in all three variants, the 160-byte block with or without K: the native reads
+plain static data all over the segment (.data of the engine), not only the session's ranges. So the transplant is the whole
+segment -- minus the words that were POINTERS in the capture's process: they are left to the process (its engine lies
+elsewhere under ASLR, its heap is another). In the capture's segment at authorize's entry: 218,624 words, 5,344 of them
+pointers (by the capture's maps, the top byte aside).
+**The session's file (`engine-analysis/emu/mksession.py OUT DUMP MAPS LEASE ANSWER CTX.json`):** "KWSN1", the image (0x1ab000
+bytes), a bit per word "pointer in the capture", the lease, the answer, pid/tid/wall/boot, flags (getrandom real, gettid real),
+the capture's engine base and size (said). `mini/session.c` (included by window.c) reads it; `wSessionIn` at the native's first
+malloc writes the words (213,280 of 218,624) and sets the world (`notifWorldSet`: new in notif.c: getrandom and gettid can stay
+real); `windowArm` picks the session's window when the file is there, else the stubs'. Java: `session()` asks the hook
+(`windowSessionNative/LeaseNative/AnswerNative/WallNative`); `offlineAuthorize` then asks no challenge and makes no lease: it
+hands the captured lease and answer to the bridge, once every 12 h (the block never expires under the frozen clock); the
+permits of scripts use the frozen wall clock; the application's deadline a year ahead; `logAuthz` logs sizes and a SHA-256 tag
+only (the answer carries the seal). `mini/test/session_test.c` (stub_test.sh): the file read back, the words applied with the
+pointers' left, the refusals -- it found W_DATA_END one digit long (the probe's snapshot would have read 614 MB).
+**The artifact itself in the emulator (runs 141, 142; `--session-file`: applied as the hook applies it):** in the authorize's
+own context x0 = 1 after 1,390,962,578 instructions (the faithful count); in the challenge native's context: 141 refused at
+6.8 M because the emulator had not applied the world from the file (its options were read before; the stem's own clock, 62 s
+earlier: the clock's early refusal) -- fixed, 142 was running. `ses-own` is the proof that the file's image, mask, lease and
+answer are whole.
+**Sealed on the public targets (clear on the private one):** `kawaii-replay6814.tar.gz` (lease6814.bin, answer6814.bin),
+`kawaii-session6814.tar.gz` (session.bin: 1,776,783 bytes, sha256 9c225c36..), `kawaii-build-inputs-fix26.tar.gz`
+(2,204 entries; fix25 + mini/session.c, mini/test/session_test.c, window.c/notif.c/minihook.c/NoKey.java/README.md).
+**Build 25 = fix26** (run `51251981087`, dispatched 04:59:58 UTC): `kawaii-build.yml -f variant=mini -f patch_sets=signedin
+-f skip_test=false -f key=debug2 -f version=2.0.1 -f inputs_asset=kawaii-build-inputs-fix26.tar.gz`.
+**For the phone when it is published:** the capture's account id is the one account-id-shaped string in the capture's pieces
+(13 occurrences, one piece; sha256 f3a61d3b92c1..: the emulator's RESULT "message=" is that hash) -> account.txt;
+offline-auth, patch-engine, session/session.bin, notif-log, notif-probe stay; notif-snoop and notif-park-test out.
