@@ -1833,3 +1833,56 @@ the genuine seal and both stubs.
 `--java`/`--then-java` change nothing there; only `--tamper` does (region numbers count on across calls: the second
 call's answer is region 4). Background jobs started with a trailing `&` die with the shell here: the shell tool's
 `background: true` keeps them.
+
+**19m. 22 Dec 2026, 20:05 UTC - 23 Dec 2026, 01:00 UTC: the seal read out of a probe (stubs 3a/3b); a second call after a
+refused one runs whole once the engine's writable data is put back; the verdict is carried two ways (stub 2 v2 and v3 refuse).**
+- **The verdict (runs 117, 118; `emu117`, `emu118`, `v3z-live`):** with the genuine seal and a zero signature, forcing the
+  verifier's result at its COPY does nothing. v2 (x11 := 0 at the load `ldr x11, [x30]`, E+0x3b36c08) and v3 (both words 0 at
+  the copy loop's store `str x15, [x2]`, E+0x3680aa8, keyed on the stream place base+0x382c51c; it acts, both words are 0) are
+  refused all the same: x0 = 0 after 1,383,239,711 / 1,383,248,935 instructions, the dispatch after the conditional
+  (base+0x382c570) going to the refused place base+0x3dd16ab. The recording of v3 against the genuine one (`dfpart.py`: the two
+  runs row for row, the registers and the cells read compared): the copy's cells are equal now, but x17 differs BEFORE the load,
+  and cells of the frame that carry other copies of the verdict differ (frame+0xc8, +0x118, +0x108, +0x98, +0x68, +0x50, +0x130,
+  +0x128, +0x58, +0xa0, +0xa8, sp+0x10 ...), and at the parting (`br x30`, E+0x301aa58, 44,258 instructions after the load) MORE
+  registers differ than in the unforced run (x2, x6, x7, x16, x17, x18, x19, x30 and sp against x6, x7, x17, x19, x30): the two
+  ways disagreeing is not the honest "invalid" either. So the verdict has to be forced where it is MADE. `follow.py` from the
+  store of the result (`str x7, [x26]`, E+0x3d5e164): fourteen copies through cells (sp+0x10, frame+0x348, frame+0x340,
+  frame+0x1d0 = 0x76f0a1ce70, ...) back to a load from frame+0x1d0 at instruction 1,377,783,600, whose writer is before the
+  window. The result is (a 32-bit word sign-extended, all ones): an accumulated difference (OR of mismatched 32-bit words) and a
+  mask. Runs 120-122 look for the maker (`--watch-stack` on the value, `--watch` on the cell; 120 lacked stub 1 and was refused
+  at the seal, 121 had a zero seal and died at the NULL, 122 keeps the seal).
+- **The seal's compare, read again (run 113's recordings, `cap201/limbhit.py`: where the limbs of the capture's seal appear in
+  a --live file, values never printed):** two loops of the machine make the differences. The XOR loop (E+0x3f0d9e4) ends in
+  `str x27, [x30]` at E+0x3f0da38, at the stream place base+0x31147ed, twice (x30 = sp+0x340, then sp+0x348): the word at
+  sp+0x348 is 0 in the genuine run and the seal's FIRST 8 bytes with a zero answer (47,717,041). The NAND loop (E+0x3a413f4)
+  ends in `str x26, [x30]` at E+0x3a41418, at base+0x3114881, twice: the word at sp+0x348 is 0 genuine and the seal's LAST 8
+  bytes with a zero answer (47,721,991). Nothing of the first 8 bytes is in a register after that: the expected seal is never
+  one 128-bit value in the frame (19l's "from 47,721,650 on the machine carries the expected seal as a 128-bit value" was the
+  last 8 bytes twice). Run 119's stub 3 sat at a load keyed on a wrong place and never acted.
+- **Stubs 3a and 3b (`stub2.py --only 3`; validated on the box, `s3ab`):** at the two end stores (two words displaced: `str ;
+  subs`), keyed on the stream place AND on x30 = sp+0x348 (0x368 from the stub's own sp: it has pushed 32 bytes; `sub x17, x30,
+  x17` is 0xcb1103d1 -- a wrong Rn made it `neg` the first time): x27 goes to cell+0 (3a), x26 to cell+8 (3b), each writes its
+  acted cell. In at the 3rd call, out within 256 instructions (47,715,084 and 47,720,122; the engine's first CRC pass reads at
+  47.8 M). The 16 bytes at the cells ARE the capture's seal, in the answer's byte order. The cells moved to E+0x249ca40 (count
+  +0, acted +4 for stub 1; +8/+12 stub 2; +16/+20 3a/3b; the seal at +32..+47); the caves E+0x249c800, 0x249c8c0, 0x249c940,
+  0x249c9b0 (the natives' segment is zero from E+0x249c7e0 to its end at E+0x249d000).
+- **A second call after a refused one.** The refusal wipes the pending state: K2 (E+0x26e7e00, 16 bytes -> 0) and the flag at
+  E+0x26e71a0 (1 -> 0; `--peek-abs` before and after). A second call then makes 13 calls (the arrays read, the mutex, the clock,
+  malloc, free x2, unlock) and never reaches a dispatch: 2 milliard instructions in the machine's code and no return -- never to
+  be done on the phone as it is. `--then-restore LO:HI` now takes the bytes BEFORE the native (it took them after the first call,
+  which was useless) and puts them back before the `--then` call; with the engine's writable data (E+0x2550000..0x26fb000, the two
+  rw- pieces, 1,748,992 bytes) put back, the second call -- the GENUINE answer -- runs the accepted path whole: 82 calls, as many
+  instructions as a first accepted one (1,390,963,768), where the same call without the restore hangs (`tc-a`). So: a probe (a
+  refused call with a zero answer, stubs 3a/3b reading the seal out), the data put back, the second call with the seal. A
+  forked probe would not need the restore, but the child's getpid differs from the pid K was made with: the restore is the way.
+- **A genuine sign-in twice in a row works** (the old `two` run: the second accepted call returned x0 = 1): the renewals are
+  no problem for the engine.
+- `--tamper N:abs:LO:HI:ADDR`: the bytes LO..HI of a region become what lies at the absolute address ADDR when the region is
+  handed over (our cells); `--then` prints x0 and the pc at the end of each call (tc-a's second call stopped without the
+  emulator's "returned": its return is not seen when a call was refused before).
+- The instruction counts of a run depend a little on its slicing (the store of 3b at 47,719,774 in a 128 K-sliced run and at
+  47,721,991 in a 2 M-sliced one): places are found by stream place and frame offset, never by count, in a stub.
+- **Next:** the maker of the verdict (run 122) -> a stub there (all carriers agree) -> the whole flow in the emulator (`tc-b`:
+  probe, restore, the seal from the cells, the verdict forced -> x0 = 1) -> `mini/window.c`: the probe mode (3a/3b), the
+  snapshot and restore of the two rw- pieces, `windowProbeNative(lease, zeros)` -> the seal into `offlineAuthorize`'s answer
+  -> fix26 -> the build.
