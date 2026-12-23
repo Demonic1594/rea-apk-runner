@@ -204,6 +204,7 @@ def main():
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
     redirect = "--s2redirect" in args              # stub 2 as a redirect of the verdict's dispatch instead (the branch forced, its frame pointer taken back)
     thesum = "--s2sum" in args                    # ... or at the verification's last sum (23 Dec, HANDOFF 19n): the verdict itself made 0
+    cave2 = int(args[args.index("--cave2") + 1], 0) if "--cave2" in args else CAVE2   # --cave2 ADDR: another cave, when two variants of stub 2 go in together
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38          # the call at which stub 2 goes in
@@ -217,8 +218,8 @@ def main():
         body, place = dispatch_stub(CAVE1, SITE1_W0, SITE1_W1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
         out += ["--patch-at", "%d:0x%x:%s" % (at, CAVE1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, SITE1, pack(place))]
     if only in (None, 2) and thesum:
-        body, place = site_stub(CAVE2, SITE2S, SITE2S_W0, SITE2S_W1, [(12, base + SUM_PLACE)], [], [(19, 0)], 0, cells + 12, before=False, w0flags=True)
-        out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2S, pack(place))]
+        body, place = site_stub(cave2, SITE2S, SITE2S_W0, SITE2S_W1, [(12, base + SUM_PLACE)], [], [(19, 0)], 0, cells + 12, before=False, w0flags=True)
+        out += ["--patch-at", "%d:0x%x:%s" % (at2, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2S, pack(place))]
     elif only in (None, 2) and redirect:
         # the verdict's dispatch (HANDOFF 19k, run 104): when x22 is the refused place with the refused opcode, the three
         # registers of the genuine continuation, and x30 (the machine's frame pointer: 0x18 higher on the refused path, 23 Dec)
@@ -226,8 +227,8 @@ def main():
                                     [(22, base + VERDICT_GEN_PLACE), (23, GEN1), (24, VERDICT_GEN_STATE)], 0, 0, cells + 12,
                                     pre=(0xd1000000 | (0x18 << 10) | (30 << 5) | 30,))      # sub x30, x30, #0x18
     elif only in (None, 2):
-        body, place = site_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, acc_keys(base), [], [(ACC_REG, 0xffffffffffffffff)], 0, cells + 12, before=True)
-        out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
+        body, place = site_stub(cave2, SITE2, SITE2_W0, SITE2_W1, acc_keys(base), [], [(ACC_REG, 0xffffffffffffffff)], 0, cells + 12, before=True)
+        out += ["--patch-at", "%d:0x%x:%s" % (at2, cave2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
     if only in (None, 3):
         body, place = site_stub(CAVE3A, SITE3A, SITE3A_W0, SITE3A_W1, [(22, base + SEAL3A_STREAM), (30, SEAL_FRAME_OFF, True)], [(27, 0)], [], cells + 32, cells + 16)
         out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3A, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3A, pack(place))]
