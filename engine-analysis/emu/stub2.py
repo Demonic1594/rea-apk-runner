@@ -55,6 +55,14 @@ CONT1_PLACE, CONT1_STATE = 0x3114a00, 0xfc94bd6f   # the byte-79 branch's genuin
 # 2. the signature's compares: the accumulator's store
 SITE2, SITE2_W0, SITE2_W1 = 0x3f889d0, 0xf82e7847, 0x1a9f67f6     # str x7, [x2, x14, lsl #3] ; cset w22, vc
 ACC_PLACES = [0x2cb764e, 0x32559df, 0x3255f7f, 0x3256581]   # the compares a zero signature fails (run 124: at the other places this store puts ordinary data there)
+VERDICT_REFUSED_PLACE = 0x3dd16ab             # --s2redirect: the verdict's dispatch: the refused continuation IS this place (a genuine run never visits it)
+# --s2sum: the verification's last sum: `adc x19, x19, x2` at E+0x37eabb4 (x12, the stream pointer there, = base+0x3808232) adds the two
+# last partial verdicts with their carry; the sum is 0 for a genuine signature and 1670c7b for a zero one (one addend is
+# 3670c7b where the genuine run has 2000000, the other fffffffe000000 in both); it is copied through a dozen cells to x17,
+# which the conditional at the end reads (HANDOFF 19n). The stub makes x19 0 after the machine's own adc (its flags kept).
+SITE2S, SITE2S_W0, SITE2S_W1 = 0x37eabb4, 0x9a020273, 0x9ad52721     # adc x19, x19, x2 ; lsr x1, x25, x21
+SUM_PLACE = 0x3808232
+VERDICT_GEN_PLACE, VERDICT_GEN_STATE = 0x372664d, 0xfcf792a4   # ... and its genuine continuation: the place and the state
 ACC_REG = 7                                      # made all ones before the store
 
 
@@ -130,7 +138,7 @@ def pack(words_):
     return b"".join((w & 0xffffffff).to_bytes(4, "little") for w in words_).hex()
 
 
-def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
+def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=(), post=0):
     """a stub at the machine's dispatch E+0x3904210 (two words displaced): the count kept; `if <key_reg> == <key_val>
     [and <key2_reg> == <key2_val>] and the count == ordinal: the count into `acted`, then every register of `sets` set`;
     the flags and x16, x17 back; the displaced words; the way back to E+0x3904218.
@@ -143,12 +151,14 @@ def dispatch_stub(cave, w0, w1, key, key2, sets, ordinal, count, acted, pre=()):
         body += mov3(16, key2[1]) + [cmp_rr(key2[0], 16), b_ne(5 + len(tail))]
     body += mov3(16, max(ordinal, 0)) + [cmp_rr(17, 16) if ordinal > 0 else 0x6b11023f, b_ne(len(tail))] + tail   # ordinal 0: no count (cmp w17, w17)
     body += [LDR_NZCV, MSR16, w0 & 0xffffffff, w1 & 0xffffffff, LDP_16_17]
+    if post:
+        body.append(post)                    # a word after the pop (the stack pointer taken back, for a continuation that expects a frame)
     body.append(b_to(cave + 4 * len(body), SITE1 + 8))
     place = [STP_16_17, b_to(SITE1 + 4, cave)]
     return body, place
 
 
-def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False):
+def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False, w0flags=False):
     """a stub at a site where ONE instruction of the machine is intercepted (two words displaced: w0, w1): when every key
     holds -- (reg, value): the register is that value; (reg, [values]): the register is one of them; (reg, off, True): the
     register is sp+off (the stub's own sp is 32 lower: it has pushed 32 bytes) -- every (reg, value) of `sets` is put in its
@@ -176,6 +186,8 @@ def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False)
             keyw += [0x910003f1, 0xcb000000 | (17 << 16) | (key[0] << 5) | 17, movz(16, key[1] + 32, 0), cmp_rr(17, 16), b_ne(rest)]   # mov x17, sp ; sub x17, x<reg>, x17 ; mov x16, #off ; cmp
     if before:
         body = [MRS16, STR_NZCV] + keyw + tail + [LDR_NZCV, MSR16, w0, w1, LDP_16_17]   # the sets, the copies, the acted cell; then the flags of the machine and the two words
+    elif w0flags:                                               # w0 first, and ITS flags are what the machine keeps (the keys' compares come after the saving of them)
+        body = [MRS16, STR_NZCV, w0, MRS16, STR_NZCV] + keyw + tail + [LDR_NZCV, MSR16, w1, LDP_16_17]
     else:
         body = [MRS16, STR_NZCV, w0] + keyw + tail + [LDR_NZCV, MSR16, w1, LDP_16_17]                    # the suffix: the flags, the second word, the pop
     body.append(b_to(cave + 4 * len(body), site + 8))
@@ -190,6 +202,8 @@ def main():
     if engine_dir is None and "--no-check" not in args:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
+    redirect = "--s2redirect" in args              # stub 2 as a redirect of the verdict's dispatch instead (the branch forced, its frame pointer taken back)
+    thesum = "--s2sum" in args                    # ... or at the verification's last sum (23 Dec, HANDOFF 19n): the verdict itself made 0
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
     at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38          # the call at which stub 2 goes in
@@ -202,7 +216,16 @@ def main():
     if only in (None, 1):
         body, place = dispatch_stub(CAVE1, SITE1_W0, SITE1_W1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
         out += ["--patch-at", "%d:0x%x:%s" % (at, CAVE1, pack(body)), "--patch-at", "%d:0x%x:%s" % (at, SITE1, pack(place))]
-    if only in (None, 2):
+    if only in (None, 2) and thesum:
+        body, place = site_stub(CAVE2, SITE2S, SITE2S_W0, SITE2S_W1, [(12, base + SUM_PLACE)], [], [(19, 0)], 0, cells + 12, before=False, w0flags=True)
+        out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2S, pack(place))]
+    elif only in (None, 2) and redirect:
+        # the verdict's dispatch (HANDOFF 19k, run 104): when x22 is the refused place with the refused opcode, the three
+        # registers of the genuine continuation, and x30 (the machine's frame pointer: 0x18 higher on the refused path, 23 Dec)
+        body, place = dispatch_stub(CAVE2, SITE1_W0, SITE1_W1, (22, base + VERDICT_REFUSED_PLACE), (23, REFUSED),
+                                    [(22, base + VERDICT_GEN_PLACE), (23, GEN1), (24, VERDICT_GEN_STATE)], 0, 0, cells + 12,
+                                    pre=(0xd1000000 | (0x18 << 10) | (30 << 5) | 30,))      # sub x30, x30, #0x18
+    elif only in (None, 2):
         body, place = site_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, acc_keys(base), [], [(ACC_REG, 0xffffffffffffffff)], 0, cells + 12, before=True)
         out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
     if only in (None, 3):
