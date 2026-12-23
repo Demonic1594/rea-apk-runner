@@ -1929,3 +1929,44 @@ dispatch to try again with the frame.**
 - **Next:** the verdict's dispatch itself (the redirect of 19k's run 104, which died 306 instructions after: the refused exit
   has popped the frame): `--dump-when` takes the frame's 0x1800 bytes around sp at that dispatch in both runs, and the redirect
   stub puts back what differs (sp, x30) with the three registers of the genuine continuation.
+
+**19o. 23 Dec 2026, 03:30-04:25 UTC: the session is data -- a captured genuine sign-in transplanted into another context is
+accepted to the instruction (no stub, no change of the engine's code).**
+**The idea.** Every forcing inside the machine failed because the verdict is spread over too many cells. But the faithful replay
+accepts the captured lease and answer (x0 = 1) when the engine's DATA SEGMENT is the capture's -- so what if the segment
+itself is moved? On the phone: the engine's writable data (E+0x2550000..0x26fb0000, two rw- pieces, 1,748,992 bytes) as it was
+at the entry of the accepted `nativeAuthorize` of 21 Dec, written over the process's own segment right before the native's
+first read (the GOT hook on malloc: our code runs after the native's check of its code; nothing in the code changes, the
+watchdog needs no park); the lease and the answer of that sign-in handed over instead of a lease made at home; and the engine
+answered, through the existing SIGSYS filter in its world mode, with that call's pid, tid and clocks. The capability block the
+native then writes has its deadline on the frozen boottime clock: 120 s after a moment that never passes -- no renewal ever
+expires, and no stub for the seal or the signature is needed at all.
+**The emulator's proof (run 135).** `--dump-abs-at 0:0x2550000:0x1ab000:FILE` takes the segment at a native's entry (the
+packaging step drops *.bin: name it .dump). The context of ANOTHER native: the entry of the challenge native that preceded the
+sign-in (`cap-6814-1-beginauthorization`: another stack, the heap before the challenge's allocations, the thread as it was
+before), `--poke-abs-file 0x2550000=FILE` (the segment of the authorize's entry over it), the arrays of the emulator's own
+(`EMU_NO_KEEP_ARGS=1 --java x2=bytes:lease --java x3=bytes:answer`: with the capture's entry arguments kept, x2/x3 were the
+challenge native's and GetArrayLength answered 0 -- a refusal after 626,599 instructions), and the world of the call
+(`--self-pid --self-tid --wall-ns --boot-ns` from the authorize's ctx.json): **x0 = 1 after 1,390,962,578 instructions -- the
+faithful replay's count to the instruction** (the same arrays in the authorize's own context with the emulator's objects:
+x0 = 1, the same count). So authorize needs nothing of the process but: the data segment, the arrays, the pid, tid and clocks,
+and what the thread's own registers/TLS/stack frame provide. (21383's capture does not replay: an undefined instruction at
+0x6ec3d0a710 after 2 calls -- pieces missing; its stem was abandoned as the "other process".)
+**What the segment holds (run 135's dump, `cap201/ptrscan.py`):** 5,216 words that point into the engine (rebasable: the
+engine's load address is ASLR'd per process), 69 into the Java heap, 40 into the native heap (E+0x26f7368..0x26f7750),
+9 into libroblox.so, 6 into libc.so, 2 into anon r-x, 2 into the stack. So the whole segment must NOT be moved into another
+process as it is: only what the native needs. The challenge native's own writes (the entry of beginauthorization-1 against
+the entry of authorize-1): 216 bytes in 4 ranges -- E+0x26e70c8..0x26e718e (the stored string, with the challenge's boottime
+reading at E+0x26e7188), E+0x26e7190 (1 byte), E+0x26e71a0 (the pending flag), E+0x26e7e00..0x26e7e10 (K2). The session is
+bound to more (K at E+0x26e7cc8 in the 160-byte block, the word E+0x26e7d38): `engine-analysis/emu/perturb.py` makes an image
+of the segment with every word outside given ranges destroyed (pointers into the engine kept): run 138 -- A: the four ranges
+only; B: A + the 160-byte block and the word after it; C: B without K -- authorize in the challenge native's context.
+**The replay material (sealed, `kawaii-replay6814.tar.gz` on the public targets, clear on the private one): lease6814.bin (303
+bytes), answer6814.bin (80).** For a build: the session's files in KawaiiDebug/session (the ranges or the segment, the lease,
+the answer, the world), written by me, never in the repository.
+**On the phone, then:** Java (`offlineAuthorize`, session mode) hands the captured lease and answer to the bridge and arms the
+transplant; the hook writes the ranges at the native's first malloc; the world (pid 6814, its tid, the wall and boottime of the
+call) answers the engine's raw calls from the first sign-in on (`notif-world`); the permits for scripts carry the frozen time;
+renewals can stop (the block never expires under the frozen clock). The friend's phone: the same session files, and
+android_id.txt with the user's device id (the engine's device id is answered from it), if nothing else of the device is in
+the session -- to be seen on the phone.
