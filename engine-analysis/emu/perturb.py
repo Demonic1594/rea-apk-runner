@@ -15,7 +15,7 @@ ranges = [(int(a, 16), int(b, 16)) for a, b in (r.split("..") for r in sys.argv[
 d = bytearray(open(src, "rb").read())
 kept = changed = ptrs = 0
 for k in range(0, len(d) - 7, 8):
-    off = 0x2550000 + 8 * k
+    off = 0x2550000 + k
     if any(a <= off < b for a, b in ranges):
         kept += 1
         continue
