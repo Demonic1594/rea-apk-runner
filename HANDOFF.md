@@ -2585,3 +2585,86 @@ made true (two legs); build 38 = fix45.**
   Read back: the engine the vendor's, debug2, the gaps', the placeholder's and the linker's words in the library. **The phone
   at 22:08 UTC:** `loadfix` = 4, genuine mode, `capture-java` on; the user is told (22:08) to install b39.
   `cap201/capwatch2.sh "build 39/fix50"` watches.
+
+**19zb. 23 Dec 2026, 22:10-22:55 UTC: who maps the engine -- Roblox's own load, on the main thread; the kernel's allocation
+ceiling; builds 40 (fix51) and 41 (fix52), built and never published.**
+- **Who maps the engine.** Read again, the first way's lines of build 32 (minihook.log 18:16-18:44 UTC) with the hook's own:
+  in every process the thread that comes through `NoKey.loadEngine` (`AppStartupTaskManager-Tasks-1`, the patched
+  `NativeQuoteInterface.requestResponse`) armed, and its filter saw NO call of the loader while its call lasted 3.2-4.6 s; the
+  hook's init line says "the engine's library is not mapped yet" 14-20 ms before that arming, and the engine is in the maps
+  9 ms after it (pids 23932, 11456); and the MAIN thread's own log lines jump over exactly those seconds. So another thread's
+  loading maps the engine, and it begins with the armed thread's call. Found with androguard 4.1.4 (`/tmp/opencode/venv`;
+  `/tmp/opencode/dexsites.py APK [CLASS] [MORE-CALLEES...]`: every call site of System.loadLibrary / System.load /
+  Runtime.load0 / nativeLoad in classes*.dex; `/tmp/opencode/dexmeth.py APK DEX CLASS METHOD [FROM [TO]]`: one method's
+  instructions): the only site left that names the engine is **`Loj/d;->n(String)`** (classes.dex), Roblox's own native
+  library load: under the monitor of `Loj.d.f`, once a process, `System.loadLibrary(Loj.d.d)` -- in this vendor build the
+  engine's name; the argument only goes into its log line --, called at `RobloxApplication.onCreate` 0x9ae and 0xb3e
+  (`oj.d.n("main")`, right before the `KawaiiLuaBootstrap.initialize` the vendor added at the end) and from `oj.d.d`. That the
+  arming came first in five processes was a race won by 9 ms.
+- **fix52 (build 41, run `51456814292`, success, never published):** `oj/d.smali` in `ENGINE_LOADS` and in
+  `ENGINE_SITES_201["classes"]` (the site must be there), `check_apks.py` reads `Loj/d;->n` back (`[ok] ... goes through
+  NoKey.loadEngine`). The thread that maps the engine is thus the one that asks.
+- **fix51 (build 40, run `51455322043`, success, never published): the gaps shaped always** -- and two lessons from its test:
+  (1) the kernel's top-down allocator gives a mapping without an address the end of the highest gap that takes it BELOW ITS
+  OWN CEILING, `mm->mmap_base`, which `/proc/self/maps` does not show: on this box the ceiling is under the vvar/vdso and
+  125 GiB of the address space lie above it; a hole made at the top of the address space is never used (the small mappings
+  went by it into the place). (2) Two free ranges side by side are one gap to the kernel (the decoy had to be cut off the
+  place by a page). A guard page under the fixed address keeps greater mappings from covering the place from below.
+- **SELinux here:** `untrusted_app_34` may `mprotect` a private executable mapping of `/system/bin/app_process64`
+  (`u:object_r:zygote_exec:s0`) writable AND executable in this box (`/tmp/opencode/sealtest/`); `/apex` is not in the
+  guest's view. (The and-code process's linker is another build than the app's: its stub sits at +0x5ad44, the app's at
+  +0xbd44, its text 0x103000 against 0x113000 -- the hook finds the stub by its words, both have it.)
+
+**19zc. 23 Dec 2026, 22:54-23:45 UTC: the user ran build 39 -- the reservations at the fixed address, the engine not there,
+the genuine sign-in refused; build 42 = fix53.** The user woke and installed b39 (the only build published then) at 22:54.
+- **The log of pid 9733:** "the linker's mmap stub at linker+0xbd44 (0x7213514d44) branches to the jump in its padding" (the
+  kernel allowed the page to be written with its execute bit kept); "the engine's reservation (186642432 byte(s)) was made at
+  the fixed address 0x4000000000 by thread 9764 (19 call(s) came through the linker's mmap, 17 passed on)"; the calls: a
+  384 KiB arena, four reads of the engine's file through mmap (744 = ehdr + 11 phdrs, 7136, 6304, 21481 bytes), a
+  reservation of **137,621,504** byte(s) (passed for the engine's by fix50's range, made at T), then one of **186,642,432**
+  (made at T), then the first segment mapped with MAP_FIXED at **0x40000be000** (904 bytes, r-x: PT_LOAD 0, filesz 0x388).
+  "probe engine library: 7 mappings, first line: 40000be000-40000bf000". The engine lies 190 pages inside its reservation.
+- **Why (bionic, android17-release, `linker/linker_phdr.cpp`, `ReserveWithAlignmentPadding`; fetched to
+  `/tmp/opencode/bionic/`):** for a library larger than 2 MiB the loader reserves `S1 = align_up(size, 64 KiB) + 64 KiB -
+  page` (0x833f000), lets it go at once (it crosses a 2 MiB boundary), reserves `S2 = align_up(size + gap, 2 MiB) + 2 MiB -
+  page` with `gap = 2 MiB * (arc4random_uniform_or_zero(31) + 1)` (the log's 186,642,432: gap 22), and draws its position
+  `start = align_up(mmap_ptr, 2 MiB) + page * arc4random_uniform_or_zero((align_up(size, 2 MiB) - size) / page + 1)`: 266
+  positions for the engine; the 190th was drawn. `start_align` is the page (the ELF's p_align is not 2 MiB). So no shaping of
+  the gaps can place this engine: that leg of fix45-51 is gone.
+- **The genuine sign-in was refused:** `capture: beginauthorization -> 1 (1549 ms)`, `authz: nativeBeginAuthorization(key#b15a3a)
+  -> 2 part(s)`, `capture: authorize -> 1 (8623 ms)`, **`authz: nativeAuthorize -> false`** (build 33, pid 12872, the same
+  key: 11570 ms and true). In 9733 the hook had made the engine's slots for malloc and memset its own ("for a session's window
+  alone: stub 2 goes in at memset call number 3"), which build 33's hook could not. Two suspects: the engine looks at its
+  table of imports, or it dislikes its address. fix53 removes the first for a genuine sign-in.
+- **pid 9627** (the first process of b39) crashed at start: "CRASH: signal 11 (SIGSEGV): at address 0x721513f210, instruction
+  0x6e75836bd0, lr 0x6e75838ee8, sp 0x7fe64489c0, thread 9627" -- the main thread in the engine's code (at a 0x6e7... address:
+  mapped before the late arming, the race of the unpatched `oj.d.n`), before the hook's patch of the openat wrapper. Not
+  explained otherwise; fix52 removes the race.
+- **fix53 = build 42** (`mini/loaderfix.c` rewritten, third form; run `51463719920`, success, check_apks ALL CHECKS PASSED
+  with 104 checks): the stub ours and the place kept (the placeholder of fix50 again); `lfIsReservation`: between S1 and the
+  greatest S2 computed from the span (120 MiB-1 GiB when the span was not read); both reservations made at T; **after the
+  second, `lfTakeRandom`**: from the return address of that call the first `bl` is the loader's drawing function and the
+  three `bl` after it go to one address (its munmap) -- the function's two first words must be `cbz w0, ...` or `subs wzr,
+  w0, #2`, else nothing is written and the report says what was seen --; they become `mov w0, #0 ; ret` until the report
+  (`lfRandomRestore`). `lfReport`: "the engine's reservations (the first of A byte(s), let go of by the loader; the second
+  of B) were made at the fixed address ... and the engine's library lies at X -- at the fixed address | NOT at the fixed
+  address | nowhere"; `lfLastState` is "made" only when the engine lies at T. The file `KawaiiDebug/dumplinker` (there once):
+  the linker's mappings are written to `KawaiiDebug/linker/` at the arming (to read the loader's words at home if the
+  drawing is not found as described). `window.c`: for a session's window alone the slots are made ours only when
+  `KawaiiDebug/session/session.bin` is there. Test: `loaderfix_test.c` rebuilds the loader's sequence in its page (a first
+  reservation let go of, a second, `bl` the drawing, three `bl` of one address); take / refuse / nopad pass; "gaps" is gone.
+  **`Kawaii-2.0.2-session-b42.apk`: 209,493,281 bytes, sha256
+  `9f82490f9d238d0cafde0c7518e014581a765035adfd3a81ed1e7162e1708a2b`**, at `/sdcard/apks/` (b39 removed); read back: the
+  stamps, the drawing's and the reservations' words, the gaps' words gone, the session-only slots' words, the engine the
+  vendor's. The user is told (23:45) to update to b42, sign in genuinely, stop and say what the dialog said.
+- **The phone at 23:45 UTC:** `loadfix` = 8, `dumplinker` there (the hook takes it away), `capture-java` on, genuine mode;
+  `cap201/capwatch2.sh "build 42/fix53"` watches (15 min after the first process: aftercapture).
+- **capture-out: 83,955 entries** (39.8 GB free): among them the captures of pid 9733 (`cap-9733-1-*`: a REFUSED sign-in at
+  0x40000be000 -- useful only as the record of a refusal) and the old 2.0.1 ones; to tidy with the user's OK.
+- **Next:** the b42 launch: read `loadfix:` in minihook.log (two reservations made at T? the drawing taken? the engine at
+  0x4000000000?), `authz: nativeAuthorize -> true|false`. True: `aftercapture.sh <pid>` -> `newsession.sh <pid> <MAXI> 2.0.2
+  /tmp/opencode/priv/newT` -> `mode.sh bypass` -> a launch -> the bypass test (the slots are made ours then; if the engine
+  refuses WITH the session file, the engine does look at its table of imports: another way into the native's first malloc is
+  needed). False with the engine at T and its table untouched: the address is not the cause either -- compare with pid 12872's
+  accepted run (what differs in `beginauthorization`/`authorize`: the lease, the answer, the hwid line) before touching
+  anything.
