@@ -74,6 +74,8 @@ def acc_keys(base):
 # 3a, 3b: the seal read out of a probe
 SITE3A, SITE3A_W0, SITE3A_W1 = 0x3f0da38, 0xf90003db, 0xf1000508   # str x27, [x30] ; subs x8, x8, #1
 SITE3B, SITE3B_W0, SITE3B_W1 = 0x3a41418, 0xf90003da, 0xf1000400   # str x26, [x30] ; subs x0, x0, #1
+CAVEV, SITEV, SITEV_W0, SITEV_W1 = 0x249ca80, 0x328a804, 0x9a18010a, 0xab0200a2     # the verdict (23 Dec 2026): after `ldr x29, [x15, w28, uxtw]`: adc x10, x8, x24 ; adds x2, x5, x2
+CONT_REFUSED, CONT_GENUINE = 0x2ce2526, 0x2ce2479                         # the stream's next address on the refused side of the seal's comparison, and on the accepted side
 SEAL3A_STREAM, SEAL3B_STREAM = 0x31147ed, 0x3114881
 SEAL_FRAME_OFF = 0x348                          # the store's x30, from the machine's sp (the stub's own sp is 32 lower)
 
@@ -210,7 +212,7 @@ def main():
     at2 = int(args[args.index("--at2") + 1], 0) if "--at2" in args else 38          # the call at which stub 2 goes in
     at3 = int(args[args.index("--at3") + 1], 0) if "--at3" in args else 3           # --at3 N: stubs 3a/3b go in at the N-th call
     cells = int(args[args.index("--cells") + 1], 0) if "--cells" in args else base + CELLS_OFF
-    for site_, w0_, w1_ in (() if "--no-check" in args else ((SITE1, SITE1_W0, SITE1_W1), (SITE2, SITE2_W0, SITE2_W1), (SITE3A, SITE3A_W0, SITE3A_W1), (SITE3B, SITE3B_W0, SITE3B_W1))):
+    for site_, w0_, w1_ in (() if "--no-check" in args else ((SITE1, SITE1_W0, SITE1_W1), (SITE2, SITE2_W0, SITE2_W1), (SITE3A, SITE3A_W0, SITE3A_W1), (SITE3B, SITE3B_W0, SITE3B_W1), (SITEV, SITEV_W0, SITEV_W1))):
         if words(engine_dir, site_, site_ + 4) != [w0_, w1_]:
             sys.exit("stub2.py: the words at E+0x%x are not those of 22 Dec 2026 (pid 6814's engine): another build" % site_)
     out = []
@@ -234,6 +236,9 @@ def main():
         out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3A, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3A, pack(place))]
         body, place = site_stub(CAVE3B, SITE3B, SITE3B_W0, SITE3B_W1, [(22, base + SEAL3B_STREAM), (30, SEAL_FRAME_OFF, True)], [(26, 1)], [], cells + 32, cells + 20)
         out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3B, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3B, pack(place))]
+    if only == 5:                                           # --only 5: the verdict's stub of a session's window (mini/window.c: in at the native's first malloc, the watchdog held before; out when it acted)
+        body, place = site_stub(base + CAVEV, base + SITEV, SITEV_W0, SITEV_W1, [(29, base + CONT_REFUSED)], [], [(29, base + CONT_GENUINE)], 0, cells + 24, before=False)
+        out += ["--patch-at", "1:0x%x:%s" % (CAVEV, pack(body)), "--patch-at", "1:0x%x:%s" % (SITEV, pack(place))]
     print(" ".join(out))
 
 

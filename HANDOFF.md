@@ -2144,3 +2144,65 @@ one and at `/sdcard/apks/`. `session/session.bin` on the phone replaced by the f
   `--watch-value FROM:TO:@FILE:FILE`, `--regs-each ADDR:FILE[:CALL]`, `--blocks-from N:FILE[:regs]`, `--instr-log`, `--watch-slot`,
   `--force-reg`, `--dump-abs-end`, the cut `.idx` skipped. Local scripts: `/tmp/opencode/emuloc/{runs.py,run1.sh,chvar.sh,rdiff.py,
   rdiff2.py,kdis.py,objdiff.py}`.
+
+**19u. 23 Dec 2026, 12:15-14:05 UTC: the forced run is whole (queue accepts what it leaves); the stub as the hook writes it, validated;
+build 28 = fix32.**
+- `frP` (the phone's own state, `cap192/9811`, the session at the first malloc, the clock still, `--force-reg 0x328a804:29:0x2ce2526:0x2ce2479`):
+  **x0 = 1 after 1,390,962,578 instructions, 82 calls** -- the accepted run to the unit.
+- **What the forced run leaves, and `nativeQueue`.** End states dumped (`--dump-abs-end 0x2550000:0x1ab000:FILE`; `out/d/*.seg`):
+  accEnd (accepted), frWEnd (wrong pid + force, unmoved), mvForceEnd (engine moved + force). The forced wrong-pid end state against the
+  accepted one differs in 3 words only -- E+0x26e7d88..0x26e7d98, in the capability block's 64 "random" bytes; with the engine moved,
+  8 (E+0x26e7d60..0x26e7d98). Queue (`cap-6814-1-queue`) with a whole authorize end segment poked in: "The scheduler bridge is not
+  installed." at 5,086,205 -- an artefact: the poke wipes what the 106 s between authorize and queue (begin x3, the threads) had made.
+  With ONLY the block and the seal (E+0x26e7d40..0x26e7e10) of the forced end state poked into queue's own capture, the pid under the
+  world the same as authorize's (12345): **x0 = 0 after 245,835,439 instructions, 54 calls of 17 kinds -- the genuine run**; the same
+  with the accepted block under the capture's pid. With the pid changed between the two natives (the accepted block under 12345, the
+  forced block under the capture's): "Authorization expired. Sign in again before running scripts." at 8,814,735. So three words of
+  the block's secret are made from the pid the engine is answered with; on the phone the world answers the capture's pid to both
+  natives. **Queue needs nothing beyond the forced authorize.**
+- **The stub as the hook writes it** (`stub2.py --only 5` = `gStubV` of mini/window.c, 22 words; `/tmp/opencode/emuloc/frs.sh NAME N DELAY`):
+  in at call 36 (the getpid) -> x0 = 1 after 1,390,962,490; **in at call 3 (the native's first malloc) -> x0 = 1 after 1,390,963,384**
+  (806 instructions more: the handler at E+0x328a800 went through the detour about 80 times); **left in for 400 M instructions after it
+  acted -> x0 = 1** (1,390,964,103): as 19j's list says, its place is read as data only by the pass from E+0x3000000 (~596 M).
+- **The design of build 28** (`mini/window.c`, `mini/session.c`, the kbi README "Build 28"): IN on the engine's own thread in `wSessionIn`,
+  right after the data (instruction 2.4 M, +1.2 ms on the phone; the decision at 43.8 M, +21.9 ms), the watchdog held first
+  (`notifPark(1, 1500)`, as a lease's window does); NOT on a sign from the trapped getpid, which comes 2.6 M instructions (1.3 ms)
+  before the decision: no other thread can be counted on to run by then. OUT by the watching thread (microseconds to milliseconds:
+  500 M instructions of margin), which lets the watchdog go at once; `windowOut` zeroes the cave. A session's window counts as open
+  from the moment its data is in place and its world is on; `windowIn` opens once (`gWindowEntering`): during the park's wait another
+  thread's malloc would have entered again, found the place already stubbed, stopped the watcher and left the stub in with nothing
+  to take it out.
+- **Two older bugs, found by the new test.** (1) `wStubRemove`'s log line had 7 conversions and 6 arguments: every field after the
+  second printed the next one's value and the last `%s` read past the arguments (in the host test a SIGSEGV in the watching thread;
+  on the phone whatever x7 held -- the line ran at every stub taken out since 22 Dec). `mini/test/logfcheck.py`, run by stub_test.sh,
+  compares every logf's arguments with its format: now the only one is the definition. (2) The stubs' initializers had their last two
+  values one field too far on: the caves' lengths in `in` (which windowIn reset) and 0 in `zero`, so no cave was ever zeroed (the
+  engine reads none of them: harmless, but not what the code said).
+- **Tests:** `mini/test/verdict_test.c` (stub_test.sh, the host's compiler; a mapping of the test's stands for the engine, nothing
+  executed): the stub in by the calling thread with 2.0.1's words and not otherwise; out by the watcher within milliseconds of the
+  cell acting, the watchdog let go then and once; a stub that never acted taken out by windowOut; and the whole window through its
+  entry points with a session's file of the test's (the native's thread held in the park, another call of windowIn meanwhile opening
+  nothing). Passed on the box 20+ times and on the runner (x86-64).
+- **fix31 was dispatched with the default `patch_sets` (nokey signedin)**: run `51347854548` built both sets and died at check_apks
+  for the nokey one: `NameError: name 'fam' is not defined` (line 301 uses a name that only the signed-in block defines: the nokey set's
+  check is broken on 2.0.x; unrelated, not fixed). The inputs of the builds that work are those of run 51287500059: `variant=mini
+  patch_sets=signedin skip_test=false key=debug2 version=2.0.1`. **fix32** (`kawaii-build-inputs-fix32.tar.gz`: 2083 entries, sha256
+  c0f8c022..; fix31 + `windowIn` once + the test's sixth part; stamps "28 (fix32)" / "28/fix32"): **run `51349765344`, success** --
+  STUBTEST, the notif, window, session and verdict tests, logfcheck, the JVM test (73), check_apks: all passed.
+- **Published:** `Kawaii-2.0.1-session-b28.apk`, 206,998,817 bytes, sha256 `29b6bbcf244a9808357aebe29d511309e7115d6e0c8ede4ccf02c0594878fd24`,
+  sealed on the public targets, clear on the private one and at `/sdcard/apks/` (b24 and b27 beside it). The phone keeps the genuine
+  sign-in until the user says go: the bypass files are still in `KawaiiDebug/_session-mode/`.
+- **What the log should say with the bypass files back** (`/tmp/opencode/cap201/b28check.sh` prints it, ids masked): minihook.log
+  `init: build 28/fix32`, `session: a captured sign-in is there: ...`, `session: in place (malloc): 212613 of 218624 word(s) ... ; the
+  watchdog: held (...) ; the verdict's stub in ; all in N us` (N may be up to 1.5 s: the wait for the park), `session: the verdict came
+  ...: the stub out, the vendor's words back at engine+0x328a804, the watchdog let go` about 20 ms later, `session: the native is over
+  after ~700000 us (...); the verdict's stub turned the refused way to the accepted one`; nokey.log `authz: nativeAuthorize -> true`,
+  `session (at start): the captured sign-in was handed to the engine -> true`, and for a script `exec: a permit was made ...`,
+  `exec: nativeQueue ACCEPTED`. A refusal with the stub not acting: an earlier check (the clock, the lease's lines); with it acting:
+  something after the decision, to be captured (`capture-java`) and replayed.
+- **Careless once:** the id-shaped string an accepted queue returns went into this transcript through a RESULT line (the sed of the first
+  queue scripts let it through). `q.sh`/`qb.sh` now replace any message that is not an English sentence. Nothing written to files or commits.
+- Open: SESSION_EVERY_MS = 12 h hands the session over again inside a live process (the data segment put back to the capture's entry
+  state under running threads): untested; a next build makes it once per process. The duplicate `Roblox-Delta-2.750.2046-03-friend.apk`
+  in /sdcard/apks is byte for byte the same as `Roblox-Delta-2.750.2046-03.apk`.
+- Local: `/tmp/opencode/emuloc/{q.sh,qb.sh,frs.sh,capdiff.py}`, `/tmp/opencode/kbi-fix12/{packfix.py,logfcheck.py}`.
