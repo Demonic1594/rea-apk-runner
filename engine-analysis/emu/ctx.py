@@ -133,6 +133,7 @@ def main():
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
     ap.add_argument("--then", action="append", default=[], help="with --call: CALL:ARG, run after the native has returned, in the state it left (x0 = ARG, hex; CALL is engine-relative, or pthread:N for the start routine of the engine's N-th pthread_create): a thread the emulator never starts on its own")
     ap.add_argument("--then-restore", action="append", default=[], help="with --call and --then: LO:HI (absolute, hex): the bytes are taken at the start and written back before every --then call (what the hook does for a refused first authorize: the challenge's state put back so that the second call is a first one)")
+    ap.add_argument("--then-patch-at", action="append", default=[], help="with --call and --then: N:OFF:HEXBYTES (hex): as --patch-at, but for the FIRST --then call only (the second native of the flow: the stubs it alone needs)")
     ap.add_argument("--then-arg", action="append", default=[], help="with --call and --then: REG=VALUE (hex): before every --then call that register is set (the capture's own jobject handles, e.g.)")
     ap.add_argument("--then-java", action="append", default=[], help="with --call and --then: REG=bytes:FILE - before every --then call that register gets this Java byte array of the emulator (a second call of the native with other arguments: 22 Dec 2026, the seal of the answer read out of a refused first call and given to a second)")
     ap.add_argument("--then-budget", type=int, default=200000000, help="instructions each --then call may run at most (a thread's endless loop stops there)")
@@ -889,6 +890,17 @@ def main():
             e.setreg(2, 0)
             e.setreg(3, 0)
             for lo_ in sorted(restore_snapshot):               # --then-restore LO:HI: the state of before the native, back (as a forked child's memory would be)
+                now_ = bytes(e.uc.mem_read(lo_, len(restore_snapshot[lo_][2])))
+                if now_ != restore_snapshot[lo_][2]:             # what the native changed there: the ranges, not the values
+                    d_ = [i_ for i_ in range(len(now_)) if now_[i_] != restore_snapshot[lo_][2][i_]]
+                    ranges_, a_, prev_ = [], d_[0], d_[0]
+                    for i_ in d_[1:]:
+                        if i_ > prev_ + 8:                       # a gap of more than 8 bytes: another range
+                            ranges_.append((a_, prev_ + 1)); a_ = i_
+                        prev_ = i_
+                    ranges_.append((a_, prev_ + 1))
+                    print("ctx: --then-restore: since the start %d byte(s) changed in %d range(s) of 0x%x..0x%x: %s" % (len(d_), len(ranges_), lo_, restore_snapshot[lo_][1],
+                          " ".join("E+%x..%x" % (lo_ + a2 - base, lo_ + b2 - base) for a2, b2 in ranges_[:40]) + (" ..." if len(ranges_) > 40 else "")), flush=True)
                 e.wr(lo_, restore_snapshot[lo_][2])
                 print("ctx: --then-restore: 0x%x..0x%x put back as before the native (%d byte(s))" % (lo_, restore_snapshot[lo_][1], len(restore_snapshot[lo_][2])), flush=True)
             for a_ in o.then_arg:                             # --then-arg REG=VALUE
@@ -901,7 +913,9 @@ def main():
                 e.setreg(int(r_[1:]), e.jbytes(open(val_, "rb").read()))
             e.stopped = None
             e.calls = []
+            e.patch_at = sorted([(int(a_, 0), int(b_, 0), bytes.fromhex(h_)) for a_, b_, h_ in (x_.split(":") for x_ in o.then_patch_at)], key=lambda q_: q_[0]) if k_ == 0 else []
             ic0_ = e.icount
+            nd_ = len(emu.TAMPER.done) if emu.TAMPER is not None else 0
             e.uc.reg_write(A.UC_ARM64_REG_PC, pc2)
             then_live = None
             then_live_skip = 0
@@ -949,6 +963,13 @@ def main():
             then_hist = None
             print("ctx: --then: %s: %s" % (desc, e.stopped), flush=True)
             print("ctx: --then: %s: at its end x0 = 0x%x, pc E+0x%x, %d instruction(s) in this call" % (desc, e.reg(0), e.uc.reg_read(A.UC_ARM64_REG_PC) - base, e.icount - ic0_), flush=True)
+            if emu.TAMPER is not None:                         # what --tamper did in this call (the kinds' own lines: hashes, never the bytes)
+                for t_ in emu.TAMPER.done[nd_:]:
+                    print("ctx: " + t_, flush=True)
+                nd_ = len(emu.TAMPER.done)
+            for pk_ in o.peek_abs:                             # --peek-abs: after every --then call too (the cells a stub wrote)
+                a_, l_ = (int(x_, 0) for x_ in pk_.split(":"))
+                print("ctx: peek-abs 0x%x..0x%x: %s" % (a_, a_ + l_, bytes(e.uc.mem_read(a_, l_)).hex()), flush=True)
             log("ctx: --then: %s: %s" % (desc, e.stopped))
         if o.then:
             e.stopped = first_
