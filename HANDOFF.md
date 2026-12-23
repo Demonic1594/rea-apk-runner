@@ -2266,6 +2266,33 @@ the check; the engine is given one fixed address (build 29 = fix34).**
   material's bytes; the authorize replays accepted (1,390,962,578); mksession.py's file is the corrected session's to the byte
   (sha256 06285a6b..).
 - The emulator's big block logs of the day (`out/qd`, `out/ad`: 1.4 GB) are deleted; they are made again by the commands above.
+- **Build 31 on the phone (16:41-16:42 UTC, three starts: pids 9515, 9767, 9986; the user: "stayed on the splash screen, after a
+  while the app exited itself").** The scan works now (`loadfix: armed on thread <t>: the loader's mmap is trapped from
+  0x7df..6fe000, 0x7e0a0e0000..0x7e0a243000 ...`) and: `no reservation of the engine came to the trap (0 call(s) of the loader
+  trapped)` -- and the engine was at 0x7a72c7a000 etc. **The engine is loaded long before `NoKey.loadEngine` (the bridge's
+  bootstrap) runs**: the hook's init finds it mapped AND unpacked 25 ms after the hook library is loaded, in every build since
+  the first. Who loads it: the vendor hides the engine under zstd-jni's library name (`libzstd-jni-1.5.7-6.so`), and Roblox's
+  own start-up loads it -- with androguard (pip, in the box's venv): `com.github.luben.zstd.util.Native$1.run` (classes.dex:
+  `System.loadLibrary(val$libName)`), `Native$2.run` (classes2.dex: `System.load(val$libFileName)`), and
+  `com.roblox.engine/jni/NativeQuoteInterface.requestResponse` (classes2.dex: `const-string "zstd-jni-1.5.7-6"; invoke-static
+  System;->loadLibrary`). The bridge's m() is the fourth; its load is a no-op. (Our hook library has no DT_NEEDED on the engine:
+  the string in it is ENGINE's own.)
+  **And the process ended at the splash**: the armed thread's children inherit its filters; the engine's first new thread's
+  mmap (libc's code) was trapped and `nLoadFixCall` gave it to the handler that was there -- in the genuine mode there is none:
+  `signal(SIGSYS, SIG_DFL); tgkill` -> the process ended (no crash line: not a hooked signal). (The first process of every
+  launch, in every build, lives 3.5-6 s and ends by itself before that: Roblox's own doing, not ours.)
+- **Build 32 = fix37** (run `51392161154`): (1) every load site of the engine goes through `NoKey.loadEngine` /
+  `loadEngineFile` (same signatures as System.loadLibrary / load): patch_nokey (the bridge) and patch_roblox_dex.py
+  (`patch_engine_loads`: the sites found in the guard's dex -- 2.0.1: zstd's Native$1 in classes.dex -- and `loads-only` for
+  another of Roblox's dex files: kawaii-build.yml 2c disassembles, patches, assembles and round-trips classes2.dex of 2.0.1;
+  build_nokey.py puts it in (ROBLOX_DEX2); check_apks.py looks for the three). `NoKey.loadEngine` works before NoKey.startup:
+  the application's context through ActivityThread.currentApplication() when NoKey has none, the original APK staged and the
+  hook library loaded there when not done (`preloadHook`: then `gadget()` returns at once, READY not waited for), the arm,
+  the application's own call, the report. (2) `nLoadFixCall`: a call of another thread, or after the arm, is MADE as it came
+  (only a call from outside the loader's ranges goes to the handler that was there); the arm is once per process (the second
+  `loadFixArm` answers 2) and ends by itself after N_LOADFIX_MAXCALLS (512) calls of the loader. `mini/test/loadfix_test.c`
+  (stub_test.sh, aarch64 host): 26 checks. The phone at 17:20 UTC: `capture-java` off, the bypass files parked; the user asked
+  to put build 28 back (the last one that starts normally) until 32 is there.
 - **Build 29 on the phone (16:18 UTC, pid 22541; the user installed it before it was removed): `loadfix: the executable mapping of
   the linker, libc, not found in /proc/self/maps: nothing is trapped`** -- the engine at 0x7a71855000, where the kernel put it,
   and the recording of that run at a random address. The scan of the maps took the SECOND character of the permissions for the
