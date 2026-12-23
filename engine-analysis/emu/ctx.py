@@ -97,6 +97,10 @@ def main():
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
     ap.add_argument("--session-file", default=None, help="FILE: a session's file as the hook reads it (engine-analysis/emu/mksession.py: the data segment's image, the pointer mask, the lease, the answer, the world): applied as the hook applies it -- the words that were no pointers in the capture written over the segment before the native, the pid and the clocks answered -- with EMU_NO_KEEP_ARGS=1 the lease and the answer are the native's arrays (the emulator's own)")
+    ap.add_argument("--clock-still", action="store_true", help="with --wall-ns/--boot-ns the clocks do not move on with the instructions: the same reading at every call (as the hook's handler answers in the world of a session: build 26 on the phone, 23 Dec 2026)")
+    ap.add_argument("--session-at-malloc", type=int, default=0, help="K: with --session-file the words are written at the native's K-th call of malloc (the hook's moment: mini/session.c at the native's first call), not before the native (23 Dec 2026: build 26 on the phone)")
+    ap.add_argument("--session-pointers", default="keep", choices=["keep", "zero", "poison", "poison-all"], help="with --session-file: what the words that were pointers in the capture hold once the session is in place: keep = the context's (the capture's); zero = 0 (a process that has nothing there: a fresh one); poison = 0x5a0000000000 | 8k for those whose capture's value lies outside the engine (k = the word's index: a touch of one is answered with zeros and named at the end); poison-all = every one of them")
+    ap.add_argument("--seg-writes", default=None, help="FILE: with --session-at-malloc, every write into the engine's data segment (engine+0x2550000..0x26fb000) until the session is put in place is a line in FILE (what the native wrote itself between its entry and its first malloc: the hook's transplant undoes it)")
     ap.add_argument("--dump-abs-at", action="append", default=[], help="N:ADDR:LEN:FILE (hex; N = 0: at the native's entry): in a sliced run, once instruction N is passed, the LEN bytes at the absolute address ADDR go to FILE (the engine's data segment as a native entered, to compare sessions)")
     ap.add_argument("--dump-when", action="append", default=[], help="ADDR:REG:VALUE:OFF:LEN:FILE (ADDR engine-relative; VALUE hex; OFF signed, from sp): in a sliced run, when the instruction at E+ADDR is about to run and the register is VALUE, the LEN bytes at sp+OFF go to FILE (once; the registers are printed) -- to compare the frames of two runs at one dispatch")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
@@ -203,6 +207,7 @@ def main():
     t.patch_at = sorted([(int(a, 0), int(b, 0), bytes.fromhex(h)) for a, b, h in (x.split(":") for x in o.patch_at)], key=lambda q: q[0])
     t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
     t.wall_ns, t.boot_ns = o.wall_ns, o.boot_ns
+    t.clock_still = o.clock_still                   # --clock-still
     # (before 22 Dec 2026 the raw gettid answered like getpid and the imported one the thread of the capture: as it stays without --self-tid)
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
@@ -328,15 +333,16 @@ def main():
         if o.boot_ns is None:
             o.boot_ns = boot_ns_
             t.boot_ns = boot_ns_
-        n_words, n_ptr, n_w = image_len // 8, 0, 0
-        for k_ in range(n_words):
-            if mask_[k_ >> 3] & (1 << (k_ & 7)):
-                n_ptr += 1
-                continue
-            e.wr(base + 0x2550000 + 8 * k_, image_[8 * k_:8 * k_ + 8])
-            n_w += 1
-        print("ctx: --session-file: %d word(s) written over the engine's data (engine+0x2550000..), %d left as they were (pointers in the capture); the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
-            n_w, n_ptr, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
+        if o.session_at_malloc > 0:                        # --session-at-malloc: the hook's moment (mini/session.c: the native's first call of malloc)
+            e.session_pending = {"k": o.session_at_malloc, "n": 0, "base": base, "image": image_, "mask": mask_, "mode": o.session_pointers}
+            print("ctx: --session-file: %d word(s) are to be written over the engine's data (engine+0x2550000..) at the native's call number %d of malloc, the pointer words '%s'; the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
+                image_len // 8, o.session_at_malloc, o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
+            if o.seg_writes:
+                e.segw_open(o.seg_writes)
+        else:
+            e.session_put({"base": base, "image": image_, "mask": mask_, "mode": o.session_pointers})
+            print("ctx: --session-file: %d word(s) written over the engine's data (engine+0x2550000..), %d left as they were (pointers in the capture, '%s'); the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
+                e.session_stats[0], e.session_stats[1], o.session_pointers, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
     for pk in o.poke_abs_file:                              # --poke-abs-file ADDR=FILE (below 2^32: from the engine's load address)
         k, v = pk.split("=")
         a_ = int(k, 0) + (base if int(k, 0) < 0x100000000 else 0)
@@ -1189,6 +1195,23 @@ def main():
             len(e.lazyloaded), sum(w[1] for w in e.lazyloaded) >> 20, len(need), " ".join(need[:14]), " ..." if len(need) > 14 else ""))
     if e.faked:
         log("ctx: memory that was not saved, read with zeros (%d time(s)): %s" % (len(e.faked), " ".join("E+0x%x->0x%x" % (f[0], f[1]) for f in e.faked[:12])))
+    if getattr(e, "session_poison", None):
+        # --session-pointers poison: which words that were pointers in the capture were touched, and from where
+        seen, lines_ = set(), []
+        for pc_, ad_, ac_, sz_ in e.poison_touches:
+            k_ = ((ad_ & 0x0000FFFFFFFFFFFF) - 0x5A0000000000) >> 3
+            key_ = (k_, pc_, ac_ & 0xF)
+            if key_ in seen:
+                continue
+            seen.add(key_)
+            lines_.append("E+0x%x(w%d,%s,%d)@E+0x%x" % (0x2550000 + 8 * k_, k_, emu.ACCESS.get(ac_, str(ac_)), sz_, pc_))
+        words_ = sorted(set(int(x.split("(w")[1].split(",")[0]) for x in lines_))
+        log("ctx: --session-pointers poison: %d word(s) of %d poisoned were touched (%d time(s)): %s%s" % (
+            len(words_), e.session_poison, len(e.poison_touches), " ".join(lines_[:40]), " ..." if len(lines_) > 40 else ""))
+        with open(o.stem + ".poison.txt", "w") as pf_:
+            pf_.write("# --session-pointers poison: the words of the engine's data that were pointers in the capture and were touched: offset, word, access, size, from (engine-relative)\n")
+            for x in lines_:
+                pf_.write(x + "\n")
     if state["out"]:
         state["out"].close()
     data.close()

@@ -38,7 +38,7 @@ import sys
 import time
 
 from unicorn import (Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR,
-                     UC_HOOK_MEM_UNMAPPED, UC_PROT_ALL, UC_MEM_READ_UNMAPPED, UC_MEM_WRITE_UNMAPPED, UC_MEM_FETCH_UNMAPPED, UcError)
+                     UC_HOOK_MEM_UNMAPPED, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_PROT_ALL, UC_MEM_READ_UNMAPPED, UC_MEM_WRITE_UNMAPPED, UC_MEM_FETCH_UNMAPPED, UcError)
 ACCESS = {UC_MEM_READ_UNMAPPED: "read", UC_MEM_WRITE_UNMAPPED: "write", UC_MEM_FETCH_UNMAPPED: "fetch", 16: "read", 17: "write", 18: "fetch"}
 from unicorn import arm64_const as A
 
@@ -641,6 +641,15 @@ class Emu:
             a = address & ~(PAGE - 1)
             uc.mem_map(a, ((address + size + PAGE - 1) & ~(PAGE - 1)) - a)
             return True
+        if getattr(self, "session_poison", None) and self.POISON <= (address & 0x0000FFFFFFFFFFFF) < self.POISON + 0x100000:
+            # --session-pointers poison: a word of the engine's data that was a pointer in the capture (the hook leaves those to the
+            # process; here it is an address nothing maps): named, and the page answered with zeros
+            self.poison_touches.append((pc, address & 0x0000FFFFFFFFFFFF, access, size))
+            try:
+                uc.mem_map(address & ~(PAGE - 1), PAGE)
+            except UcError:
+                pass
+            return True
         if self.lazy and self.lazy_load(address, access):
             return True
         plain = address & 0x0000FFFFFFFFFFFF
@@ -773,6 +782,12 @@ class Emu:
             return
         args = [self.reg(i) for i in range(8)]
         self.calls.append((name, args[:6]))
+        sp_ = getattr(self, "session_pending", None)          # --session-at-malloc: the session goes in at the native's K-th call of malloc
+        if sp_ is not None and name == "malloc":
+            sp_["n"] += 1
+            if sp_["n"] >= sp_["k"]:
+                self.session_pending = None
+                self.session_put(sp_)
         if self.note_call(uc.reg_read(LR) - BASE):
             return
         try:
@@ -889,6 +904,60 @@ class Emu:
             self.uc.emu_stop()
             return True
         return False
+
+    # ------------------------------------------------------------ the session (the transplant of mini/session.c, 23 Dec 2026)
+    POISON = 0x5A0000000000                               # --session-pointers poison: 0x5a0000000000 | 8k, k = the word's index
+
+    def session_put(self, sp):
+        """--session-file: the words that were no pointers in the capture go over the engine's data (engine+0x2550000..),
+        the pointer words as --session-pointers says (ctx.py). `sp`: base (the capture's engine base: the image's pointers
+        are at it), image, mask, mode. --seg-writes' list is closed here: the native's own writes until now are in it"""
+        base, image_, mask_, mode = sp["base"], sp["image"], sp["mask"], sp["mode"]
+        n_words, n_ptr, n_w, n_pois = len(image_) // 8, 0, 0, 0
+        for k_ in range(n_words):
+            if not (mask_[k_ >> 3] & (1 << (k_ & 7))):
+                self.wr(BASE + 0x2550000 + 8 * k_, image_[8 * k_:8 * k_ + 8])
+                n_w += 1
+                continue
+            n_ptr += 1
+            v_ = struct.unpack_from("<Q", image_, 8 * k_)[0] & 0x0000FFFFFFFFFFFF
+            if mode == "zero":
+                self.wr(BASE + 0x2550000 + 8 * k_, bytes(8))
+            elif mode == "poison-all" or (mode == "poison" and not (base <= v_ < base + ENGINE_SIZE)):
+                self.wr(BASE + 0x2550000 + 8 * k_, struct.pack("<Q", self.POISON | 8 * k_))
+                n_pois += 1
+        self.session_stats = (n_w, n_ptr)
+        if n_pois:
+            self.poison_touches = []
+            self.session_poison = n_pois
+            self.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_poison, begin=self.POISON, end=self.POISON + 0x100000)
+        sw = getattr(self, "segw", None)
+        if sw:
+            n_sw = self.segw_n
+            self.uc.hook_del(sw)
+            self.segw = None
+            self.segw_file.close()
+        else:
+            n_sw = 0
+        calls_ = getattr(self, "calls", None)
+        log("emu: the session is in place%s: %d word(s) written, %d pointer word(s) left, %d of them poisoned; --seg-writes: %d write(s) before it" % (
+            "" if not calls_ else " at call %d (%s)" % (len(calls_), calls_[-1][0]), n_w, n_ptr, n_pois, n_sw))
+
+    def on_poison(self, uc, access, address, size, value, ud):
+        if len(self.poison_touches) < 20000:                 # a touch of a page mapped already (the first touch of a page: on_unmapped)
+            self.poison_touches.append((uc.reg_read(PC) - BASE, address & 0x0000FFFFFFFFFFFF, access, size))
+
+    def segw_open(self, path):
+        """--seg-writes: every write into the engine's data segment is a line in the file until the session is put in place"""
+        self.segw_file = open(path, "w")
+        self.segw_n = 0
+        self.segw_file.write("# the native's writes into the engine's data before the session is put in place: the call count, where from, the offset (engine-relative), the size, the value\n")
+        self.segw = self.uc.hook_add(UC_HOOK_MEM_WRITE, self.on_segw, begin=BASE + 0x2550000, end=BASE + 0x26fb000)
+
+    def on_segw(self, uc, access, address, size, value, ud):
+        self.segw_n += 1
+        if self.segw_n <= 200000:
+            self.segw_file.write("%d E+0x%x E+0x%x %d 0x%x\n" % (len(self.calls), uc.reg_read(PC) - BASE, address - BASE, size, value & ((1 << (8 * size)) - 1)))
 
     # ------------------------------------------------------------ raw system calls
     def on_intr(self, uc, intno, ud):
@@ -1521,12 +1590,13 @@ def sys_clock(e, a):
     """clock_gettime: clock 0 is the wall clock, clocks 1 and 7 (monotonic, boottime) count from the phone's boot"""
     sec = e.time()
     boot = getattr(e.o, "boot_epoch", None)
+    still = 0 if getattr(e.o, "clock_still", False) else e.icount // 2     # --clock-still: the handler of the hook (mini/notif.c) answers the same reading every time
     if getattr(e.o, "boot_ns", None) is not None and a[0] in (1, 7):     # --boot-ns: the exact nanoseconds of the boottime clock
-        t = e.o.boot_ns + e.icount // 2
+        t = e.o.boot_ns + still
         e.wr(a[1], struct.pack("<qq", t // 1000000000, t % 1000000000))
         return 0
     if getattr(e.o, "wall_ns", None) is not None and a[0] not in (1, 7):
-        t = e.o.wall_ns + e.icount // 2
+        t = e.o.wall_ns + still
         e.wr(a[1], struct.pack("<qq", t // 1000000000, t % 1000000000))
         return 0
     if a[0] in (1, 7) and boot is not None:
