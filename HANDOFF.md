@@ -2100,3 +2100,47 @@ one and at `/sdcard/apks/`. `session/session.bin` on the phone replaced by the f
 - **Careless once:** the values of K and K2 (E+0x26e7cc8, E+0x26e7e00) were printed into this chat's transcript by a read-log listing on
   23 Dec 2026 (the lines of the reads at those offsets). They are the capture's session keys: nothing was written to any file or commit;
   a new genuine capture makes others.
+
+**19t. 23 Dec 2026, 09:45-12:15 UTC: the phone's own state replays; the seal is bound to the engine's address; where the verdict is made.**
+- **Build 27 + the corrected file (pid 2676, 09:43; pid 12426, 09:55, captured whole: `cap192/9811`, `cap192/12426` (12426 deleted
+  from the phone again)): no crash; refused as before.** `session: in place (malloc): 212613 of 218624 word(s)`.
+- **The complete capture of the phone replays: `ph3` (9811, the session at the first malloc, the clock still) -> x0 = 0 after
+  49,382,068 instructions -- the wrong-pid figure to the unit.** So the refusal needs no other thread and nothing outside what was
+  saved: it is in the single-threaded path, at the pid check.
+- **What differs between the accepted run and the phone's replay before the decision: 17 reads, all of them POINTERS (the veneer
+  table's function addresses, the packer's GOT (libc), ctxA's address, the capability block's address), and -- with the stack and
+  TLS read too (`--allreads` 49.35 M: 1.87 M reads against 1.40 M) -- only the stack guard (111 reads: the protector's checks), the
+  JNIEnv's address, and stack addresses.** Not one value differs.
+- **`--engine-base 0x7641efa000` (the engine moved: setup() relocates the image's own pointers, every saved word that points into it
+  and the registers follow, the lazy pieces as they come: emu.lazy_load): the genuine capture refuses at 49,382,068.** The seal is bound
+  to the engine's load address (ASLR) as well as to the pid. Not to: the capability block's pointer (kept at the capture's address with
+  `--keep-pointer 0x254d290 --mirror-page 0x26e7000`: refused), the veneer entries the calls go through (`--keep-pointer` of the seven
+  read, their pages mirrored: refused), the stack guard (the thread's TLS slot poked to the phone's: accepted). So it is an address the
+  VM computes itself (adrp: on its stack sit the engine's base and page addresses -- `--stack-addrs`), or the return addresses.
+- **The challenge re-run (`cap-6814-1-beginauthorization`, 466,503,205 instructions, ~3 min on the box, `chvar.sh TAG args`): the
+  stored challenge (lines 2, 3, 6 of the lease as text at E+0x26e70c8) is reproduced only with the right ANDROID ID: line 3 moves
+  with it (`--android-id`), and `cap192/android-id.txt` (tag 7abd40adea) is NOT the id of 21 Dec -- the device's own as the hook
+  logs it (tag 293cec6b81, `/tmp/opencode/priv/aid-B.txt`) is: with it line 3 is the capture's.** Nothing moves with the uid
+  (10683), the SDK (37: the phone IS SDK 37), the 32 random bytes (`--random`: two different ones, the same segment), the virtual
+  counter (`--cntvct counter`: 130 sites of `mrs Xn, CNTVCT_EL0`, the same segment). Line 6 moves with the pid, the boottime (to
+  the nanosecond), the WALL time at about a millisecond (the libc `clock_gettime(0)` x2: on the phone the vDSO, no system call) and
+  with the engine's address (`vAidBmv`: moved). So the server's lease is bound to the capture's process twice over.
+- The challenge's calls: openat/lseek/pread64 x3/close (its APK: the central directory and the signing block), dladdr, the JNI
+  (getPackageName, getPackageManager, getPackageInfo, Build.VERSION.SDK_INT, applicationInfo.uid, signingInfo,
+  hasMultipleSigners, getSigningCertificateHistory (1359 bytes = kawaii-signer.der), Signature.toByteArray, MessageDigest
+  SHA-256 of 71 bytes (the key) and of 30), `__open_2`/`__read_chk` 32 bytes/closed, clock_gettime(0) x2, getpid, gettid, then the raw
+  getrandom(32), getpid, clock_gettime(7) (= T_ch), getpid. A local challenge (unmoved, the right id) under the captured lease:
+  refused at 21,771,644 (au1), with the engine moved from its end state: 16,716,346 (auM).
+- **Where the verdict is made (wrong pid against right, block by block: `--blocks-from 36:FILE:regs`, then `--instr-log
+  36:292480:292650:FILE`): the VM's stack slot sp-0xe50 receives the hash of the pid (0x49f19e67fe.. against 0x670eefb7..) at
+  instruction 43,780,411, a second transform at 43,786,257, and at 43,795,489 (E+0x3df37ec) the next VM address: E+0x2ce2479 (right)
+  against E+0x2ce2526 (refused). `ldr x29, [x15, w28, uxtw]` at E+0x328a800 takes it at 43,799,028.** No register differs in between:
+  the comparison happens on the VM's stack.
+- **`--force-reg 0x328a804:29:0x2ce2526:0x2ce2479` (the refused continuation turned to the genuine one at that load): the wrong-pid run
+  goes past 70 M with the accepted run's 36 calls.** The full run and the phone's replay with it: 19u. (A stub on the phone would be
+  the window machinery's site stub: key x29 == E+0x2ce2526, set x29 = E+0x2ce2479, the displaced `adc x10, x8, x24`, the flags kept.)
+- The phone was put back to the genuine sign-in for the user at 11:50 UTC (the bypass files in `KawaiiDebug/_session-mode/`).
+- New in ctx.py/emu.py: `--engine-base`, `--keep-pointer`, `--mirror-page`, `--cntvct[=counter|HEX]`, `--cntvct-step`, `--stack-addrs`,
+  `--watch-value FROM:TO:@FILE:FILE`, `--regs-each ADDR:FILE[:CALL]`, `--blocks-from N:FILE[:regs]`, `--instr-log`, `--watch-slot`,
+  `--force-reg`, `--dump-abs-end`, the cut `.idx` skipped. Local scripts: `/tmp/opencode/emuloc/{runs.py,run1.sh,chvar.sh,rdiff.py,
+  rdiff2.py,kdis.py,objdiff.py}`.

@@ -609,7 +609,11 @@ class Emu:
     def on_traceblock(self, uc, address, size, ud):
         self.trace_n += 1
         if self.trace_n <= 30000000:
-            self.trace_fh.write("%x %d\n" % (address - BASE, size))
+            if getattr(self, "trace_regs", False):        # --blocks-from N:FILE:regs: every register too (two runs compared block by block)
+                self.trace_fh.write("%x %d %d %s %x\n" % (address - BASE, size, self.icount, " ".join("%x" % self.reg(i) for i in range(31)),
+                                                            uc.reg_read(A.UC_ARM64_REG_NZCV) & 0xf0000000))
+            else:
+                self.trace_fh.write("%x %d\n" % (address - BASE, size))
 
     def on_block(self, uc, address, size, ud):
         self.icount += size // 4
@@ -732,6 +736,15 @@ class Emu:
                     data = f.read(b - a)
                 if len(data) < b - a:                    # a file shorter than its mapping (the bss beyond it): what there is, then zeros
                     data = data + bytes(b - a - len(data))
+                rc_ = getattr(self.o, "reloc", None)     # ctx.py --engine-base: the words of the saved memory that point into the engine follow it
+                if rc_:
+                    import numpy
+                    cut_ = len(data) - len(data) % 8
+                    arr_ = numpy.frombuffer(data[:cut_], dtype="<u8").copy()
+                    m_ = (arr_ >= numpy.uint64(rc_[0])) & (arr_ < numpy.uint64(rc_[1]))
+                    if m_.any():
+                        arr_[m_] += numpy.uint64(rc_[2] & 0xffffffffffffffff)
+                        data = arr_.tobytes() + data[cut_:]
                 buf = mmap.mmap(-1, b - a)
                 buf[:len(data)] = data
                 self.lazybuf[a] = (buf, ctypes.addressof(ctypes.c_char.from_buffer(buf)), b - a)
@@ -908,6 +921,7 @@ class Emu:
         if tf_ and not getattr(self, "trace_fh", None) and len(self.calls) >= tf_[0]:
             self.trace_fh = open(tf_[1], "w")
             self.trace_n = 0
+            self.trace_regs = len(tf_) > 2 and tf_[2] == "regs"
             self.uc.hook_add(UC_HOOK_BLOCK, self.on_traceblock)
             try:                                                  # what was translated before the hook was added would run without it
                 self.uc.ctl_flush_tb()

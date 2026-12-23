@@ -98,6 +98,17 @@ def main():
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
     ap.add_argument("--session-file", default=None, help="FILE: a session's file as the hook reads it (engine-analysis/emu/mksession.py: the data segment's image, the pointer mask, the lease, the answer, the world): applied as the hook applies it -- the words that were no pointers in the capture written over the segment before the native, the pid and the clocks answered -- with EMU_NO_KEEP_ARGS=1 the lease and the answer are the native's arrays (the emulator's own)")
     ap.add_argument("--clock-still", action="store_true", help="with --wall-ns/--boot-ns the clocks do not move on with the instructions: the same reading at every call (as the hook's handler answers in the world of a session: build 26 on the phone, 23 Dec 2026)")
+    ap.add_argument("--cntvct", default=None, help="MODE: what every `mrs Xn, CNTVCT_EL0` of the engine answers (Unicorn's own answer is 0): \"counter\" = a tick counter that goes on with every read (N per read: --cntvct-step), \"HEX\" = that value always. The emulator reads the system counter itself nowhere else (23 Dec 2026: does the challenge's nonce depend on it?)")
+    ap.add_argument("--cntvct-step", type=lambda v: int(v, 0), default=19200, help="ticks per read for --cntvct counter (19200 at 24 MHz: a read every 0.8 ms as an obfuscated handler would)")
+    ap.add_argument("--force-reg", action="append", default=[], help="ADDR:REG:FROM:TO (engine-relative, hex): every time the instruction at E+ADDR is about to run, if the register holds base+FROM it is made base+TO -- an experiment on one decision (a jump to a known continuation), before a stub does it on the phone")
+    ap.add_argument("--watch-slot", action="append", default=[], help="CALL:OFF:FILE: from the CALL-th call through the import table or a system call on, at every block's start the 8 bytes at sp+OFF are read: each change is a line in FILE (the block's ordinal since the call, the instruction count, the instruction, the old and the new value) -- two runs compared: the first change that differs is where their ways part (23 Dec 2026)")
+    ap.add_argument("--instr-log", default=None, help="CALL:BLOCK0:BLOCK1:FILE: from the CALL-th call through the import table or a system call on, the blocks are counted; between block BLOCK0 and block BLOCK1 every instruction is a line in FILE with all registers and the flags as it is about to run (the block's ordinal first) -- two runs are compared instruction by instruction: where their ways part")
+    ap.add_argument("--watch-value", action="append", default=[], help="FROM:TO:HEX[,HEX...]:FILE: between instructions FROM and TO, every write onto the thread's stack (sp-0x10000 .. sp+0x1000) whose value is one of HEX is a line in FILE (where and when it was put), and from then on every read of those very 8 bytes is a line too (where and when it was taken, with the registers) -- how a value the engine loads flows through its VM (23 Dec 2026)")
+    ap.add_argument("--stack-addrs", default=None, help="N:FILE: from the N-th call through the import table or a system call on, every 1000th block, the thread's stack (sp-0x8000 .. sp+0x2000) is looked through for words that are addresses inside the engine: each distinct one, with where on the stack it was seen and how often, is a line in FILE at the end (23 Dec 2026: which address does the last check mix in?)")
+    ap.add_argument("--keep-pointer", action="append", default=[], help="OFF[:OFF...] (hex, engine-relative): with --engine-base: after the relocation these words of the engine are put back to the address they had at the capture's base (which --mirror-page may still answer at) -- which pointer a computation is bound to (23 Dec 2026)")
+    ap.add_argument("--mirror-page", action="append", default=[], help="OFF[:OFF...] (hex, engine-relative, page-aligned): with --engine-base: the page is also mapped, a copy, at its address of the capture's base")
+    ap.add_argument("--dump-abs-end", action="append", default=[], help="ADDR:LEN:FILE (hex; ADDR below 2^32 is from the engine's load address): at the end of the run the LEN bytes at ADDR go to FILE (what a native left in the engine's data: the state another native is to start from)")
+    ap.add_argument("--engine-base", default=None, help="0xADDR: the engine is put at another load address than it had on the phone (ASLR): the image's own pointers, every saved word that points into it, and the context's registers move with it; with --eager-heap the saved memory is relocated too (23 Dec 2026: is the authorisation's last check bound to the engine's address?)")
     ap.add_argument("--blocks-from", default=None, help="N:FILE: from the N-th call through the import table or a system call on, every block's place (engine-relative) and size is a line in FILE -- two runs that differ in one answer (the pid, the clock) are compared from there: the first block where their ways part (23 Dec 2026)")
     ap.add_argument("--find-value", action="append", default=[], help="HEX:FILE: before the native runs, every place in the memory of this state that holds the value (as 4 and as 8 little-endian bytes: the mapped memory, and the saved pieces not mapped yet) is a line in FILE: where (E+off inside the engine, else the address and its mapping), the size, what lies around (23 Dec 2026: where the engine keeps a copy of its pid beside the data segment)")
     ap.add_argument("--session-at-malloc", type=int, default=0, help="K: with --session-file the words are written at the native's K-th call of malloc (the hook's moment: mini/session.c at the native's first call), not before the native (23 Dec 2026: build 26 on the phone)")
@@ -175,20 +186,32 @@ def main():
     if o.blockhash and not o.fetchlog:                   # --blockhash counts the fetches through the field log
         o.fetchlog, o.fetch_light = os.devnull, True
     ctx = json.load(open(o.stem + ".ctx.json"))
-    base = int(ctx["base"], 16)
+    old_base = int(ctx["base"], 16)
+    base = int(o.engine_base, 0) if o.engine_base else old_base
+    moved = base - old_base                            # --engine-base: how far the engine is moved
     emu.BASE = base                                    # the engine sits where it sat on the device
     captured = "native" in ctx                         # a state of the capture build
     if captured:                                       # its registers: pc, sp and nzcv are outside "regs", the clock is the time of the capture
         for k in ("pc", "sp"):
             ctx["regs"].setdefault(k, ctx[k])
         ctx["regs"].setdefault("nzcv", ctx.get("nzcv", "0"))
+        if moved:                                      # the registers that point into the engine (pc among them) follow it
+            for k_ in list(ctx["regs"]):
+                if k_ == "nzcv":
+                    continue
+                try:
+                    x_ = int(ctx["regs"][k_], 16)
+                except (ValueError, TypeError):
+                    continue
+                if old_base <= x_ < old_base + 0x8000000:
+                    ctx["regs"][k_] = "%x" % (x_ + moved)
         if o.clock == ap.get_default("clock"):
             o.clock = int(float(ctx["time"]))
         o.clock += int(o.time_shift)
     if o.profile != "1.9.1" or captured:
         emu.use_profile(o.profile)
         emu.use_tamper(o.tamper)
-        emu.OLD["b4"] = base                           # the image came from this very run: its pointers are at this base
+        emu.OLD["b4"] = old_base                            # the image came from this very run: its pointers are at this base
         extent = emu.image_extent(o.dumps)
         if extent:
             emu.ENGINE_SIZE = max(extent, emu.P["size"])
@@ -210,13 +233,36 @@ def main():
     t.self_pid = o.self_pid if o.self_pid is not None else ctx.get("pid")
     t.wall_ns, t.boot_ns = o.wall_ns, o.boot_ns
     t.clock_still = o.clock_still                   # --clock-still
-    t.blocks_from = (int(o.blocks_from.split(":", 1)[0], 0), o.blocks_from.split(":", 1)[1]) if o.blocks_from else None   # --blocks-from
+    t.blocks_from = ((int(o.blocks_from.split(":", 1)[0], 0),) + tuple((o.blocks_from.split(":", 1)[1].split(":") + [""])[:2])) if o.blocks_from else None   # --blocks-from N:FILE[:regs]
     # (before 22 Dec 2026 the raw gettid answered like getpid and the imported one the thread of the capture: as it stays without --self-tid)
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
     e = emu.Emu(t)
     emu.READ_MEM = e.uc.mem_read                        # --tamper N:abs:LO:HI:ADDR reads what a stub copied into our cells
+    cnt_sites = 0
+    if o.cntvct:                                        # --cntvct: every `mrs Xn, CNTVCT_EL0` of the engine's image answers what is said
+        import numpy
+        cnt_state = [0]
+
+        def on_cntvct(uc, address, size, ud):
+            w_ = int.from_bytes(bytes(uc.mem_read(address, 4)), "little")
+            uc.reg_write(A.UC_ARM64_REG_X0 + (w_ & 0x1F), cnt_state[0] & 0xFFFFFFFFFFFFFFFF)
+            cnt_state[0] += o.cntvct_step
+        for f_ in sorted(glob.glob(os.path.join(o.dumps, "dump-b4", "zstd.*.r-x.*.bin"))):
+            q_ = os.path.basename(f_).split(".")
+            try:
+                off_, ln_ = int(q_[1], 16), int(q_[3], 16)
+            except (ValueError, IndexError):
+                continue
+            arr_ = numpy.fromfile(f_, dtype="<u4")
+            for i_ in numpy.nonzero((arr_ >= 0xD53BE040) & (arr_ <= 0xD53BE04F))[0]:
+                e.uc.hook_add(emu.UC_HOOK_CODE, on_cntvct, begin=base + off_ + 4 * int(i_), end=base + off_ + 4 * int(i_))
+                cnt_sites += 1
+        if o.cntvct.startswith("0x"):
+            cnt_state[0] = int(o.cntvct, 0)
+            o.cntvct_step = 0
+        log("ctx: --cntvct %s: %d place(s) of `mrs Xn, CNTVCT_EL0` in the engine answer it" % (o.cntvct, cnt_sites))
     result = {}
     if captured and P["javavm"] is None and o.maps:
         set_javavm(e, base, P, o.maps)
@@ -261,6 +307,43 @@ def main():
     for a, n, data in overlay:                          # the thread's stack among it: what the later snapshot holds there wins
         e.map(a, n)
         e.wr(a, data[:n])
+    if moved:                                           # --engine-base: every word of the saved memory that points into the engine follows it
+        import numpy
+        e.o.reloc = (old_base, old_base + 0x8000000, moved)   # the pieces that come in a window at a time: relocated as they come (emu.lazy_load)
+        n_moved = n_reg = 0
+        for lo_, hi_, pr_ in list(e.uc.mem_regions()):
+            if 0x3000000000 <= lo_ < 0x5000000000:
+                continue                               # the emulator's own tables
+            try:
+                d_ = bytes(e.uc.mem_read(lo_, hi_ - lo_ + 1))
+            except UcError:
+                continue
+            arr = numpy.frombuffer(d_, dtype="<u8", count=len(d_) // 8)
+            m_ = (arr >= numpy.uint64(old_base)) & (arr < numpy.uint64(old_base + 0x8000000))
+            if m_.any():
+                arr = arr.copy()
+                arr[m_] += numpy.uint64(moved & 0xffffffffffffffff)
+                e.uc.mem_write(lo_, arr.tobytes())
+                n_moved += int(m_.sum())
+                n_reg += 1
+        log("ctx: --engine-base: the engine moved from 0x%x to 0x%x: %d word(s) of %d mapping(s) that pointed into it moved" % (old_base, base, n_moved, n_reg))
+        for spec_ in o.mirror_page:                      # --mirror-page: a copy of the page at the capture's address
+            for x_ in spec_.split(":"):
+                pg_ = int(x_, 0) & ~0xfff
+                try:
+                    e.map(old_base + pg_, 0x1000)
+                    e.wr(old_base + pg_, bytes(e.uc.mem_read(base + pg_, 0x1000)))
+                    log("ctx: --mirror-page: E+0x%x is also mapped at 0x%x (a copy as it is now)" % (pg_, old_base + pg_))
+                except Exception as ex:
+                    log("ctx: --mirror-page: E+0x%x could not be mapped at 0x%x: %s" % (pg_, old_base + pg_, ex))
+        for spec_ in o.keep_pointer:                     # --keep-pointer: the word keeps the capture's address
+            for x_ in spec_.split(":"):
+                w_ = struct.unpack("<Q", bytes(e.uc.mem_read(base + int(x_, 0), 8)))[0]
+                if base <= w_ < base + 0x8000000:
+                    e.wr(base + int(x_, 0), struct.pack("<Q", w_ - moved))
+                    log("ctx: --keep-pointer: E+0x%x holds the capture's address again (0x%x)" % (int(x_, 0), w_ - moved))
+                else:
+                    log("ctx: --keep-pointer: E+0x%x holds 0x%x: not an address inside the engine, left as it is" % (int(x_, 0), w_))
     if overlay:
         log("ctx: %d piece(s) of the full snapshot lie over the stack or the data pieces: the full snapshot's copy is used there (it was taken later)" % len(overlay))
     e.lazy.sort()
@@ -460,6 +543,79 @@ def main():
                 e.setreg(int(r_[1:]), e.jnew(("class", val)))
             else:
                 raise SystemExit("--java: %s is not bytes, string or class" % kind)
+    for spec_ in o.force_reg:                           # --force-reg ADDR:REG:FROM:TO
+        fr_a_, fr_r_, fr_f_, fr_t_ = spec_.split(":")
+        fr_ = [base + int(fr_a_, 0), int(fr_r_), base + int(fr_f_, 0), base + int(fr_t_, 0), 0]
+
+        def on_fr(uc, address, size, ud, f_=fr_):
+            if e.reg(f_[1]) == f_[2]:
+                e.setreg(f_[1], f_[3])
+                f_[4] += 1
+        e.uc.hook_add(emu.UC_HOOK_CODE, on_fr, begin=fr_[0], end=fr_[0] + 3)
+        o.force_reg_hits = getattr(o, "force_reg_hits", []) + [fr_]
+    for spec_ in o.watch_slot:                          # --watch-slot CALL:OFF:FILE
+        ws_call_, ws_off_, ws_path_ = spec_.split(":", 2)
+        ws_call_, ws_off_ = int(ws_call_, 0), int(ws_off_, 0)
+        ws_fh_ = open(ws_path_, "w")
+        ws_st_ = [0, None, ws_fh_, ws_call_, ws_off_]
+
+        def on_ws_block(uc, address, size, ud, st_=ws_st_):
+            if len(getattr(e, "calls", ())) < st_[3]:
+                return
+            st_[0] += 1
+            v_ = int.from_bytes(bytes(uc.mem_read(sp + st_[4], 8)), "little")
+            if v_ != st_[1]:
+                f_ = lambda x_: ("E+0x%x" % (x_ - base)) if base <= x_ < base + emu.ENGINE_SIZE else ("%#x" % x_)
+                st_[2].write("%d %d E+%x %s %s\n" % (st_[0], e.icount, address - base, f_(st_[1]) if st_[1] is not None else "-", f_(v_)))
+                st_[1] = v_
+        e.uc.hook_add(UC_HOOK_BLOCK, on_ws_block)
+    if o.instr_log:                                      # --instr-log CALL:BLOCK0:BLOCK1:FILE
+        il_call_, il_b0_, il_b1_, il_path_ = o.instr_log.split(":", 3)
+        il_call_, il_b0_, il_b1_ = int(il_call_, 0), int(il_b0_, 0), int(il_b1_, 0)
+        il_fh_ = open(il_path_, "w")
+        il_h_ = [None, 0, False]                         # the code hook, the block count since the call, started
+
+        def on_il_code(uc, address, size, ud):
+            il_fh_.write("%d E+%x %s %x\n" % (il_h_[1], address - base, " ".join("%x" % e.reg(i_) for i_ in range(31)), uc.reg_read(A.UC_ARM64_REG_NZCV) & 0xffffffff))
+
+        def on_il_block(uc, address, size, ud):
+            if len(getattr(e, "calls", ())) < il_call_:
+                return
+            il_h_[1] += 1
+            if not il_h_[2] and il_h_[1] >= il_b0_:
+                il_h_[2] = True
+                try:
+                    uc.ctl_flush_tb()
+                except Exception:
+                    pass
+                il_h_[0] = uc.hook_add(emu.UC_HOOK_CODE, on_il_code, begin=base, end=base + emu.ENGINE_SIZE - 1)
+            elif il_h_[2] and il_h_[1] > il_b1_ and il_h_[0] is not None:
+                uc.hook_del(il_h_[0])
+                il_h_[0] = None
+                il_fh_.close()
+        e.uc.hook_add(UC_HOOK_BLOCK, on_il_block)
+    if o.stack_addrs:                                    # --stack-addrs N:FILE
+        sa_n_, sa_path_ = o.stack_addrs.split(":", 1)
+        sa_from_ = int(sa_n_, 0)
+        sa_state_ = {"n": 0, "seen": {}}
+
+        def on_sa_block(uc, address, size, ud):
+            sa_state_["n"] += 1
+            if sa_state_["n"] % 1000 or len(getattr(e, "calls", ())) < sa_from_:
+                return
+            sp_ = uc.reg_read(emu.SP)
+            try:
+                d_ = bytes(uc.mem_read(sp_ - 0x8000, 0xa000))
+            except UcError:
+                return
+            for i_ in range(0, len(d_) - 7, 8):
+                w_ = struct.unpack_from("<Q", d_, i_)[0] & 0x0000ffffffffffff
+                if base <= w_ < base + emu.ENGINE_SIZE:
+                    k_ = (w_, (i_ - 0x8000) & ~0xf)
+                    e_ = sa_state_["seen"].setdefault(k_, [0, sa_state_["n"], sa_state_["n"]])
+                    e_[0] += 1
+                    e_[2] = sa_state_["n"]
+        e.uc.hook_add(UC_HOOK_BLOCK, on_sa_block)
     e.uc.reg_write(emu.SP, sp)
     try:
         e.uc.reg_write(A.UC_ARM64_REG_NZCV, int(ctx["regs"].get("nzcv", "0"), 16))
@@ -909,15 +1065,38 @@ def main():
             eachs = []
             if o.regs_each:                                            # --regs-each ADDR:FILE
                 for spec_ in o.regs_each:
-                    a_, file_ = spec_.split(":")
-                    eachs.append([base + int(a_, 0), open(file_, "w"), [0]])
+                    a_, file_, from_ = (spec_.split(":") + ["0"])[:3]    # ADDR:FILE[:CALL]: from the CALL-th call through the import table or a system call on
+                    eachs.append([base + int(a_, 0), open(file_, "w"), [0], int(from_, 0)])
                 def on_each(uc, address, size, ud):
                     for p_ in eachs:
-                        if address == p_[0]:
+                        if address == p_[0] and len(getattr(e, "calls", ())) >= p_[3]:
                             p_[2][0] += 1
                             p_[1].write("%d %d %s\n" % (e.icount, p_[2][0], " ".join("%x" % e.reg(i_) for i_ in range(31))))
                 for p_ in eachs:
                     e.uc.hook_add(emu.UC_HOOK_CODE, on_each, begin=p_[0], end=p_[0] + 3)
+            wvs = []                                                  # --watch-value FROM:TO:HEX,...:FILE
+            if o.watch_value:
+                for spec_ in o.watch_value:
+                    f_, t_, hx_, file_ = spec_.split(":", 3)
+                    hs_ = " ".join(open(hx_[1:]).read().split()) if hx_.startswith("@") else hx_     # @FILE: the values are in a file (not on the command line of the log)
+                    wvs.append({"from": int(f_, 0), "to": int(t_, 0), "vals": [int(x_, 0) for x_ in hs_.replace(",", " ").split()], "fh": open(file_, "w"), "slots": {}, "n": 0})
+                def on_wv_write(uc, access, address, size, value, ud):
+                    ic_ = e.icount
+                    for w_ in wvs:
+                        if not (w_["from"] <= ic_ <= w_["to"]) or size != 8:
+                            continue
+                        v_ = value & 0xffffffffffffffff
+                        if v_ in w_["vals"] and address not in w_["slots"] and w_["n"] < 40:
+                            w_["n"] += 1
+                            w_["slots"][address] = v_
+                            w_["fh"].write("W %d E+0x%x addr 0x%x sp%+#x val#%d\n" % (ic_, uc.reg_read(A.UC_ARM64_REG_PC) - base, address, address - sp, w_["vals"].index(v_)))
+                            def mk_rd(ad_, wv_):
+                                def on_wv_read(uc2, access2, address2, size2, value2, ud2):
+                                    wv_["fh"].write("R %d E+0x%x addr 0x%x sp%+#x val 0x%x regs %s\n" % (e.icount, uc2.reg_read(A.UC_ARM64_REG_PC) - base, ad_, ad_ - sp, value2 & 0xffffffffffffffff, " ".join("%x" % e.reg(i_) for i_ in range(31))))
+                                return on_wv_read
+                            e.uc.hook_add(emu.UC_HOOK_MEM_READ, mk_rd(address, w_), begin=address, end=address + 7)
+                for w_ in wvs:
+                    e.uc.hook_add(emu.UC_HOOK_MEM_WRITE, on_wv_write, begin=sp - 0x10000, end=sp + 0xfff)
             rds = []
             if o.reads_at:                                            # --reads-at ADDR:LEN:FILE: a read hook on E+ADDR..E+ADDR+LEN only
                 def mk_reads(f_):
@@ -1235,6 +1414,26 @@ def main():
         lo_, hi_ = (int(x, 0) for x in part.split(":"))
         hi_ = min(hi_, lo_ + 1024)
         print("ctx: peek E+0x%x..0x%x: %s" % (lo_, hi_, bytes(e.uc.mem_read(base + lo_, hi_ - lo_)).hex()), flush=True)
+    for fr_ in getattr(o, "force_reg_hits", []):         # --force-reg: how often it acted
+        log("ctx: --force-reg at E+0x%x (register %d): acted %d time(s)" % (fr_[0] - base, fr_[1], fr_[4]))
+    if o.stack_addrs:                                    # --stack-addrs: the report
+        with open(sa_path_, "w") as sf_:
+            sf_.write("# engine addresses seen on the thread's stack from call %d on (every 1000th block): E+off, where on the stack (sp-relative, 16-byte bins), times seen, first/last scan\n" % sa_from_)
+            for (w_, off_), e_ in sorted(sa_state_["seen"].items(), key=lambda q_: q_[0][0]):
+                sf_.write("E+0x%07x  sp%+#7x  %6d  %d..%d\n" % (w_ - base, off_, e_[0], e_[1], e_[2]))
+        code_ = sum(1 for (w_, off_) in sa_state_["seen"] if w_ - base < 0x249c000 or 0x26fc000 <= w_ - base < 0x4503000 or w_ - base >= 0x4504000)
+        log("ctx: --stack-addrs: %d distinct engine address(es) on the stack (%d in code ranges)" % (len(sa_state_["seen"]), code_))
+    for dk_ in o.dump_abs_end:                          # --dump-abs-end ADDR:LEN:FILE
+        da_, dl_, df_ = dk_.split(":", 2)
+        da_ = int(da_, 0)
+        da_ = da_ + base if da_ < 0x100000000 else da_
+        dl_ = int(dl_, 0)
+        try:
+            with open(df_, "wb") as dfh:
+                dfh.write(bytes(e.uc.mem_read(da_, dl_)))
+            print("ctx: --dump-abs-end: 0x%x (%d byte(s)) written to %s" % (da_, dl_, os.path.basename(df_)), flush=True)
+        except Exception as ex:
+            print("ctx: --dump-abs-end: 0x%x could not be read: %s" % (da_, ex), flush=True)
     for pk_ in o.peek_abs:
         a_, l_ = (int(x_, 0) for x_ in pk_.split(":"))
         print("ctx: peek-abs 0x%x..0x%x: %s" % (a_, a_ + l_, bytes(e.uc.mem_read(a_, l_)).hex()), flush=True)
