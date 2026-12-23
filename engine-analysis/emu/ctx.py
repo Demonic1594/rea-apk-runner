@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--pairs-at", action="append", default=[], help="ADDR:REG1:REG2:FILE (ADDR engine-relative, hex): every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and the two registers' values (which stream position decoded to which opcode; which state led to which continuation)")
     ap.add_argument("--regs-each", action="append", default=[], help="ADDR:FILE (ADDR engine-relative, hex): in a sliced run, every time the instruction at E+ADDR is about to run, a line in FILE: the instruction count and x0..x30, sp (to find a register whose value tells one execution of a handler from all others)")
     ap.add_argument("--regs-at", default=None, help="N: in a sliced run (--call-pos), all registers printed once when instruction N is passed")
+    ap.add_argument("--session-file", default=None, help="FILE: a session's file as the hook reads it (engine-analysis/emu/mksession.py: the data segment's image, the pointer mask, the lease, the answer, the world): applied as the hook applies it -- the words that were no pointers in the capture written over the segment before the native, the pid and the clocks answered -- with EMU_NO_KEEP_ARGS=1 the lease and the answer are the native's arrays (the emulator's own)")
     ap.add_argument("--dump-abs-at", action="append", default=[], help="N:ADDR:LEN:FILE (hex; N = 0: at the native's entry): in a sliced run, once instruction N is passed, the LEN bytes at the absolute address ADDR go to FILE (the engine's data segment as a native entered, to compare sessions)")
     ap.add_argument("--dump-when", action="append", default=[], help="ADDR:REG:VALUE:OFF:LEN:FILE (ADDR engine-relative; VALUE hex; OFF signed, from sp): in a sliced run, when the instruction at E+ADDR is about to run and the register is VALUE, the LEN bytes at sp+OFF go to FILE (once; the registers are printed) -- to compare the frames of two runs at one dispatch")
     ap.add_argument("--reads-at", action="append", default=[], help="ADDR:LEN:FILE (ADDR engine-relative, hex): in a sliced run (--call-pos), every read of the bytes E+ADDR..E+ADDR+LEN is a line in FILE: the instruction, the pc, the size, the value read, x0..x30 (what reads the engine's code as data, and when: 22 Dec 2026, the engine refuses a native in which its code changed)")
@@ -303,6 +304,36 @@ def main():
         k, v = pk.split("=")
         e.ensure(int(k, 16) & 0x0000FFFFFFFFFFFF)
         e.wr(int(k, 16), bytes.fromhex(v if len(v) % 2 == 0 else "0" + v))
+    session_ = None
+    if o.session_file:                                      # --session-file: as the hook applies it (mini/session.c)
+        import io
+        sf_ = open(o.session_file, "rb").read()
+        if sf_[:5] != b"KWSN1" or len(sf_) < 0x50:
+            sys.exit("ctx: --session-file: not a session's file")
+        image_len, mask_len, lease_len, answer_len, pid_, tid_, nsec_, flags_ = struct.unpack_from("<8I", sf_, 8)
+        wall_sec_, boot_ns_, base_, _ = struct.unpack_from("<3QI", sf_, 40)
+        image_ = sf_[0x50:0x50 + image_len]
+        mask_ = sf_[0x50 + image_len:0x50 + image_len + mask_len]
+        lease_ = sf_[0x50 + image_len + mask_len:0x50 + image_len + mask_len + lease_len]
+        answer_ = sf_[0x50 + image_len + mask_len + lease_len:0x50 + image_len + mask_len + lease_len + answer_len]
+        if len(answer_) != answer_len:
+            sys.exit("ctx: --session-file: cut")
+        session_ = {"lease": lease_, "answer": answer_}
+        if o.self_pid is None:
+            o.self_pid = pid_
+        if o.wall_ns is None:
+            o.wall_ns = wall_sec_ * 1000000000 + nsec_
+        if o.boot_ns is None:
+            o.boot_ns = boot_ns_
+        n_words, n_ptr, n_w = image_len // 8, 0, 0
+        for k_ in range(n_words):
+            if mask_[k_ >> 3] & (1 << (k_ & 7)):
+                n_ptr += 1
+                continue
+            e.wr(base + 0x2550000 + 8 * k_, image_[8 * k_:8 * k_ + 8])
+            n_w += 1
+        print("ctx: --session-file: %d word(s) written over the engine's data (engine+0x2550000..), %d left as they were (pointers in the capture); the world: pid %d, wall %d.%09d, boot %d ns; flags %#x" % (
+            n_w, n_ptr, pid_, wall_sec_, nsec_, boot_ns_, flags_), flush=True)
     for pk in o.poke_abs_file:                              # --poke-abs-file ADDR=FILE (below 2^32: from the engine's load address)
         k, v = pk.split("=")
         a_ = int(k, 0) + (base if int(k, 0) < 0x100000000 else 0)
@@ -334,6 +365,9 @@ def main():
             e.setreg(int(r_[1:], 16) if r_[1:].isdigit() else int(r_[1:]), int(v_, 16))
         result_entry_lr = e.reg(30) if o.real_lr else sp + 0x300000     # where the call returns to: as on the phone, or an address in the mapped part of the stack
         e.setreg(30, result_entry_lr)
+        if session_ is not None and not os.environ.get("EMU_KEEP_ARGS"):   # --session-file with EMU_NO_KEEP_ARGS=1: the captured lease and answer are the native's
+            e.setreg(2, e.jbytes(session_["lease"]))
+            e.setreg(3, e.jbytes(session_["answer"]))
         for j_ in o.java:                                  # Java arguments: byte arrays and strings of this emulator
             r_, rest = j_.split("=", 1)
             kind, _, val = rest.partition(":")
