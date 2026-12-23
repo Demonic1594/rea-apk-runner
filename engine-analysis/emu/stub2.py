@@ -169,7 +169,7 @@ def site_stub(cave, site, w0, w1, keys, copies, sets, cell, acted, before=False)
         else:
             keyw += [0x910003f1, 0xcb000000 | (17 << 16) | (key[0] << 5) | 17, movz(16, key[1] + 32, 0), cmp_rr(17, 16), b_ne(rest)]   # mov x17, sp ; sub x17, x<reg>, x17 ; mov x16, #off ; cmp
     if before:
-        body = [MRS16, STR_NZCV] + keyw + tail + [MSR16, w0, w1, LDP_16_17]      # the sets, the copies, the acted cell; then the flags of the machine and the two words
+        body = [MRS16, STR_NZCV] + keyw + tail + [LDR_NZCV, MSR16, w0, w1, LDP_16_17]   # the sets, the copies, the acted cell; then the flags of the machine and the two words
     else:
         body = [MRS16, STR_NZCV, w0] + keyw + tail + [LDR_NZCV, MSR16, w1, LDP_16_17]                    # the suffix: the flags, the second word, the pop
     body.append(b_to(cave + 4 * len(body), site + 8))
