@@ -2493,3 +2493,20 @@ recording at the fixed address.**
   `session: in place ... the engine lies where the capture's did, so the data fits: no stub, no park` -> `authz: nativeAuthorize ->
   true` -> a script (`exec: nativeBeginExecution ... -> 2 part(s)`, `nativeQueue ... -> null`) -> leaving a game (`authorisation
   valid: true`). The lines that say a refusal, and where it stopped, are in minihook.log (`session: ...`) and nokey.log.
+
+**19z. 23 Dec 2026, 20:50-21:10 UTC: the pointer words do not matter (the emulator); the night's state.**
+- **The pointer words of a session's segment (6010 of 218,112 in the capture 12872) are never read through by the authorize that
+  decides:** with every one of them ZEROED (`--session-pointers zero`) the run is x0 = 1 after 1,331,412,586 instructions, the
+  faithful count; with every one POISONED (`--session-pointers poison`: 0x5a0000000000 | 8k) the same answer and **not one poisoned word
+  touched**. So what another process has in those slots (its own heap, its own objects) cannot change the decision: the transplant is
+  sound across processes as far as the emulator can see; what it cannot see is the address (elsewhere: refused, `s202-moved` x0 = 0 at
+  58,417,350) and the process itself.
+- **The night's state (21:10 UTC):** on the phone build 37 (`/sdcard/apks/Kawaii-2.0.2-session-b37.apk`), genuine mode, `capture-java`
+  on, `KawaiiDebug/loadfix` = 4, `base-original.apk` = the vendor's 2.0.2, `_session-mode/account.txt` = the key of the sign-in on
+  2.0.2; `cap201/capwatch2.sh "build 37/fix43"` watches the logs (12 h). nokey.log on the phone holds no id in clear any more.
+  The emulator's profile, `replay.py`, `newsession.sh`, `runs202.py`, `aftercapture.sh` and `mode.sh` are ready for the recording at
+  the fixed address; the private scratch of the evening is `/tmp/opencode/priv/new202` (the study session of the capture 12872, not for
+  the phone) and `/tmp/opencode/v202` (the two smali trees, the engines, the pickled diff).
+- **Not done, on purpose:** the places of a verdict stub for 2.0.2 (2.0.1's: 19t-19u). They are wanted only if the sign-in at the fixed
+  address is refused on the phone; then the refused call is captured (`capture-java` stays on in the bypass mode too) and hunted as
+  19t did (wrong against right, block by block with `--blocks-from`, then `--instr-log`, then `--force-reg`).
