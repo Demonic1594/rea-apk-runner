@@ -2034,3 +2034,21 @@ offline-auth, patch-engine, session/session.bin, notif-log, notif-probe stay; no
   native reads through that the mask left to this process, or state outside the segment. Then: the nokey/minihook logs, and a
   capture of that refused call on the phone (the capture hook is still in the build: `KawaiiDebug/capture-java`), replayed
   with `--session-file` beside the faithful one.
+
+**19r. 23 Dec 2026, 06:10-06:40 UTC: build 25 on the phone refused in 30 ms -- a check of mine; build 26 = fix27.**
+The sign-in dialog "authorization is unavailable", the toast "nativeAuthorize refused the lease that was made here". nokey.log:
+`session: a captured sign-in is there ...`, `authz: lease 303 bytes | answer 80 bytes`, `nativeAuthorize -> false`, `session (at
+start): ... -> false (the window armed; 31 ms)`. minihook.log: **`session: not put in place (malloc): the engine's data
+(engine+0x2550000..0x26fb000) is not all writable mapping of the engine`** -- twice (the renewal too). The gate had passed
+(notif-probe 13/13, the filter on the threads); the session's file was read; the transplant never ran: `wDataWritable`
+required the engine's path on every mapping, and on the phone the data of the shared library is TWO mappings -- the file's
+rw- page (engine+0x2550000, 0x1000) and the anonymous `.bss` beside it (`[anon:.bss]`, engine+0x2551000..0x26fb000: the
+capture's maps, lines 841-842). Now `wDataWalk`: any writable mapping that holds the next address; the session test walks the
+capture's real maps (`mini/test/maps-201.txt`, the install directory's name taken out). Also fixed: with a session armed,
+`wMemset` no longer counts toward stub 2 (it would have been put in at the 3rd memset and a session's window takes nothing
+out: the stub would have stayed in the code); `wDataSave` (the probe) uses the same walk; the session's flags are 3 (getrandom
+AND gettid real: one tid for every thread could confuse a per-thread table); `windowOut` no longer says the block is there
+whatever the native answered.
+**Build 26 = fix27** (run `51266042104`, success, ALL CHECKS PASSED): `Kawaii-2.0.1-session-b26.apk`, 206,998,817 bytes,
+sha256 `e3fa2d563024046a894777e2e1b94a731f21fef74762d97ba6a5af646b917b74`, on the public targets sealed, clear on the private
+one and at `/sdcard/apks/`. `session/session.bin` on the phone replaced by the flags-3 file (same image, lease, answer).
