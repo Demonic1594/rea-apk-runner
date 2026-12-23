@@ -2005,3 +2005,32 @@ answer are whole.
 **For the phone when it is published:** the capture's account id is the one account-id-shaped string in the capture's pieces
 (13 occurrences, one piece; sha256 f3a61d3b92c1..: the emulator's RESULT "message=" is that hash) -> account.txt;
 offline-auth, patch-engine, session/session.bin, notif-log, notif-probe stay; notif-snoop and notif-park-test out.
+
+**19q. 23 Dec 2026, 05:00-05:20 UTC: build 25 = fix26 published; the session's file validated as the hook applies it.**
+- Build run `51251981087` failed at javac: `NoKey.java:1558: split("\\s+")` -- `\\s` is an escape of Java 15 (javac: "text blocks are
+  not supported in -source 8"); the line came with the window-ordinals code of 22 Dec, never compiled before. Now
+  `split("[\\\\s]+")`. **Run `51252877729`: success** -- STUBTEST, the notif test, the window test, the session test, the JVM
+  test, `check_apks`: ALL CHECKS PASSED; the library in the APK (librs_utils_jni.so, 111 KB) carries the session's natives.
+- **Run 142: the session's file in the challenge native's context, the world from the file: x0 = 1 after 1,390,962,578
+  instructions** -- the faithful count, as with the whole segment (run 135). 213,280 of 218,624 words written, 5,344 left.
+  (In that test the "own" pointers were the capture's: the same process. The phone is the first cross-process run.)
+- **Published:** `Kawaii-2.0.1-session-b25.apk`, 206,998,817 bytes, sha256
+  `3adff9a2bbc4a8e456329adda7f6251f5ec6caa2d60ef9ea7f3e66295c4bed87`, sealed as `.apk.enc` on the public targets, clear on
+  the private one and at `/sdcard/apks/`. Build 24 (`Kawaii-2.0.1-notif-b24.apk`) stays beside it.
+- **KawaiiDebug at 05:15 UTC:** `session/session.bin` (1,776,783 bytes, sha256 9c225c36.., the validated file), `account.txt`
+  (the capture's account id: the one id-shaped string in the capture's pieces), `offline-auth`, `patch-engine`, `notif-log`,
+  `notif-probe` kept; `notif-snoop` and `notif-park-test` removed; `proxy.txt` and `warp.conf` renamed `.off` (no server is
+  contacted; without them the application does not start a tunnel). Until build 25 is installed, build 24 with these files
+  would refuse its offline sign-in (zeros for an answer): harmless.
+- **What the first run should say:** minihook.log `session: a captured sign-in is there: the engine's data as it was
+  (1748992 byte(s)), a lease of 303 byte(s), an answer of 80 byte(s), the world of pid 6814 ...`, then at the native's first
+  malloc `session: in place (malloc): 213280 of 218624 word(s) of a captured sign-in written ...`, about 20 s later `session:
+  the native is over after ... us`; nokey.log `session: a captured sign-in is there: ...`, `authz: nativeAuthorize -> true`,
+  `session (at start): the captured sign-in was handed to the engine -> true`, `sign-in (at start): returned; the application
+  considers the session authorised: true`. A refusal: the dialog/toast of the vendor, and the lines above say where it stopped.
+- **Back to build 24's free windows:** remove `offline-auth`, `patch-engine`, `session/`; `account.txt` with the account to use;
+  `proxy.txt.off` -> `proxy.txt`, `warp.conf.off` -> `warp.conf`.
+- **If it refuses on the phone:** the difference from the emulator is the process (ASLR, another heap): a pointer word the
+  native reads through that the mask left to this process, or state outside the segment. Then: the nokey/minihook logs, and a
+  capture of that refused call on the phone (the capture hook is still in the build: `KawaiiDebug/capture-java`), replayed
+  with `--session-file` beside the faithful one.
