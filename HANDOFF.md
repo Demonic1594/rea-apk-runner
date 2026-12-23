@@ -2460,3 +2460,36 @@ capture build of 2.0.2.**
   emulator (own, chal, moved) -> the bypass's files back in place (`offline-auth`, `patch-engine`, `session/`, `account.txt`;
   `loadfix` empty) -> the test. The sampler of every thread's system call (to learn who maps the engine) was written, tested and
   dropped: the second way does not need to know.
+
+**19y. 23 Dec 2026, 20:20-20:50 UTC: the script natives under the world; the log says no id; build 37 = fix43; what waits for the
+recording at the fixed address.**
+- **The script natives of 2.0.2 in the emulator (the capture 12872, the truth at its own address):** `begin` (E+0x1385cec) x0 = 0x110010
+  after 21,408,923 instructions, 50 calls; `queue` (E+0x13864b4) x0 = 0 after 277,407,161, 54 calls (22541's: 21,780,683 and 245,831,628).
+  **Under the world's clocks frozen at the sign-in's** (nothing transplanted): 21,416,051 and 277,406,245, the same answers -- a
+  script's natives do not mind the frozen clock. The segment as the accepted sign-in left it (`--dump-abs-end`: `after.dump`,
+  725 words of it differ from what the process has 35 s later at the entry of `begin`, 733 at `queue`'s) transplanted OVER a later
+  moment's state makes both refuse (`s202a-begin` x0 = 0 at 13,250,034; `s202a-queue` "A fresh execution permit is required"):
+  as it should be -- the hook transplants at nativeAuthorize alone, and what the application writes afterwards stays.
+  `emuloc/runs202.py` takes CTX (the capture whose context runs), RUN (the native run in it), NOSESSION (the truth), WORLDONLY (the
+  truth under the world's clocks).
+- **The log said the device's id.** `NoKey.androidId` wrote the device's own ANDROID_ID into nokey.log (`hwid: the device's own
+  ANDROID_ID as this build reads it: ...`: 38 lines on the phone since 14 Dec) and four hex of a file's id; the null case of the
+  challenge wrote the account id in clear (`authz: nativeBeginAuthorization(<id>) -> null`). Against the user's rule (HANDOFF 3:
+  no account id, device id, key, seal or password is ever printed, logged or committed). Now `NoKey.hwTag` (`id#` and twelve hex of
+  the SHA-256) and `keyTag` say them. **The 38 lines on the phone were overwritten in place** with the tags (same length; the
+  application may have been appending: nothing lost). minihook.log and HOW-TO.txt held none.
+- **Build 37 = fix43** (run `51433293346`, success: all checks): build 36 + those tags. **`Kawaii-2.0.2-session-b37.apk`,
+  209,489,185 bytes, sha256 `2ffda7eb9d3f38a1035c01078923b716c721a73008fcbdbba351c5650bb9c8b0`**, at `/sdcard/apks/` (b36 removed).
+  The phone at 20:48 UTC: `loadfix` = 4, genuine mode, `capture-java` on; the user is told (20:48) to install b37.
+- **Ready for the recording at the fixed address:** `cap201/aftercapture.sh [PID]` -- the newest capture whose engine lies at
+  0x4000000000 (`engine-<pid>/maps.txt`), `layout.py`, `newsession.sh PID 1400000000 2.0.2 /tmp/opencode/priv/newT` (the authorize
+  replayed whole: must be accepted), the file validated in the emulator (`ownT` accepted, `chalT` accepted, `movedT` refused), then
+  copied to `KawaiiDebug/_session-mode/session/session.bin` (the one of 2.0.1 kept as `session-201.bin`).
+  `cap201/mode.sh genuine|bypass`: genuine parks `offline-auth`, `patch-engine`, `notif-log`, `notif-probe`, `account.txt`,
+  `session/` in `_session-mode/` and writes `loadfix` = 4; bypass puts them back and empties `loadfix`. With no argument it says
+  what is where.
+- **What the bypass test on 2.0.2 is:** `mode.sh bypass` (the session of the recording at the fixed address; `capture-java` left on
+  so that a refusal is captured), the application restarted: `NoKey.signIn` -> `sessionAuthorize` -> the native's first malloc ->
+  `session: in place ... the engine lies where the capture's did, so the data fits: no stub, no park` -> `authz: nativeAuthorize ->
+  true` -> a script (`exec: nativeBeginExecution ... -> 2 part(s)`, `nativeQueue ... -> null`) -> leaving a game (`authorisation
+  valid: true`). The lines that say a refusal, and where it stopped, are in minihook.log (`session: ...`) and nokey.log.
