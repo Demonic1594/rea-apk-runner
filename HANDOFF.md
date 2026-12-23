@@ -2510,3 +2510,7 @@ recording at the fixed address.**
 - **Not done, on purpose:** the places of a verdict stub for 2.0.2 (2.0.1's: 19t-19u). They are wanted only if the sign-in at the fixed
   address is refused on the phone; then the refused call is captured (`capture-java` stays on in the bypass mode too) and hunted as
   19t did (wrong against right, block by block with `--blocks-from`, then `--instr-log`, then `--force-reg`).
+- **The no-key set of `check_apks.py` is whole again (fix44, run `51438023448`: 2.0.2, nokey alone, ALL CHECKS PASSED):** it died
+  since 2.0.x with `NameError: name 'fam' is not defined` (a name made in the signed-in block only; the default `patch_sets` of
+  the workflow, `nokey signedin`, failed there -- fix31). The check of `initialize` asks `NoKey.watchCrashes` of the class directly.
+  The APK of fix44 is the one of build 37: the stamps stay "37 (fix43)" / "37/fix43"; the next build takes fix45.
