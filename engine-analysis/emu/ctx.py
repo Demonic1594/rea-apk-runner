@@ -319,12 +319,15 @@ def main():
         if len(answer_) != answer_len:
             sys.exit("ctx: --session-file: cut")
         session_ = {"lease": lease_, "answer": answer_}
-        if o.self_pid is None:
+        if o.self_pid is None:                              # the world of the session, as the hook sets it (the emulator's options were read already: they are set again)
             o.self_pid = pid_
+            t.self_pid = pid_
         if o.wall_ns is None:
             o.wall_ns = wall_sec_ * 1000000000 + nsec_
+            t.wall_ns = o.wall_ns
         if o.boot_ns is None:
             o.boot_ns = boot_ns_
+            t.boot_ns = boot_ns_
         n_words, n_ptr, n_w = image_len // 8, 0, 0
         for k_ in range(n_words):
             if mask_[k_ >> 3] & (1 << (k_ & 7)):
