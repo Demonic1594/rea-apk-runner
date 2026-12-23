@@ -22,10 +22,11 @@ of the place alone: 22 Dec 2026, HANDOFF 19j).
 The stubs must leave the engine's code again at once: the engine CRCs its code inside the native (the dispatch's site
 is read 103.7 M instructions after the stub acted: HANDOFF 19j) -- in the emulator --unpatch-when on the count cells
 (CELLS_OFF: stub 1's count at +0, its acted cell at +4; stub 2's at +8 and +12); in the build a watching thread.
-The caves: the zeroed tail of the natives' segment (E+0x249c800, E+0x249c8c0). x16 and x17 are the stubs' scratch.
+The caves: the zeroed tail of the natives' segment (E+0x249c800, E+0x249c8c0, E+0x249c940, E+0x249c9b0). x16 and x17 are the stubs' scratch.
 
-NOT enough by themselves (HANDOFF 19k): the answer's last 16 bytes (the seal) are a key the engine needs -- per
-session, from the vendor's server -- and with any other value the machine dereferences garbage at 1,188,383,692.
+NOT enough by themselves (HANDOFF 19k): the answer's last 16 bytes (the seal) are a value the engine computes itself
+per session (the vendor's server returns the same value); with any other value the machine dereferences garbage at
+1,188,383,692. Stubs 3a/3b (--only 3) read it out of a probe (a refused call with a zero answer).
 """
 import os
 import re
@@ -33,8 +34,9 @@ import struct
 import sys
 
 
-CELLS_OFF = 0x249c9c0                          # the stubs' cells: in the tail of the natives' segment, past both caves: stub 1's count at +0,
-                                                # the count again once it has acted at +4; stub 2's at +8 and +12
+CELLS_OFF = 0x249ca40                          # the stubs' cells: in the tail of the natives' segment, past both caves: stub 1's count at +0,
+                                                # the count again once it has acted at +4; stub 2's at +8 and +12; 3a's and 3b's acted cells at +16 and +20;
+                                                 # the 16 bytes of the seal a probe copies out at +32..+47
 SITE1, SITE2, CAVE1, CAVE2 = 0x3904210, 0x1554bd4, 0x249c800, 0x249c8c0
 REFUSED = 0xffa9b488                             # the opcode the machine dispatches on a refused branch
 GEN1 = 0xffe90fe0
@@ -140,27 +142,35 @@ def load_stub(cave, site, w0, w1, stream, cells):
     return body, [STP_16_17, b_to(site + 4, cave)]
 
 
-# ---- stub 3: the seal read out of a probe -------------------------------------------------------------------
-# The expected seal is the machine's own value: with a zero answer it lies complete in the frame from 47,721,650 on
-# (the 128-bit value at sp+0x628: low limb = the seal's last 8 bytes, high limb = its first 8). The machine's own
-# load `ldr x0, [x30, #8]` (E+0x39dfa34, after `ldr x28, [x30]`) at the stream place base+0x2d1e891 reads both limbs
-# (x28 = low, x0 = high) into registers: stub 3 sits there and, when x22 is base+0x2d1e891, copies them out:
-# x0 to cell+8 (the seal's first 8 bytes), x28 to cell+0 (its last 8), and writes 1 to cell+16.
-# The build forks a probe for this: the child runs nativeAuthorize with a zero answer and this stub, puts the 16
-# bytes in a page it shares with the parent, and exits; the parent never runs that refused call.
-CAVE3 = 0x249c940
-SITE3, SITE3_W0, SITE3_W1 = 0x39dfa34, 0xf94007c0, 0x910023de   # ldr x0, [x30, #8] ; add x30, x30, #8
-SEAL_STREAM = 0x2d1e891
+# ---- stubs 3a and 3b: the expected seal read out of a probe ----------------------------------------------------------------------
+# The seal (the answer's last 16 bytes) is compared without a branch in the data: two loops of the machine make the
+# differences -- for its first 8 bytes an XOR loop, for its last 8 a NAND loop -- each ending in a two-word store into
+# the frame (sp+0x340, then sp+0x348): with the genuine seal the word at sp+0x348 is 0, with a zero answer it is the
+# expected 8 bytes themselves (HANDOFF 19m). So a probe -- nativeAuthorize with a zero answer -- shows the seal:
+#   3a  at E+0x3f0da38 `str x27, [x30]` (after `and x27, x27, x19`), when the stream pointer x22 is base+0x31147ed and
+#       x30 is sp+0x348: x27 (the seal's first 8 bytes) is copied to cell+0;
+#   3b  at E+0x3a41418 `str x26, [x30]` (after `mvn x26, x26`), when x22 is base+0x3114881 and x30 is sp+0x348:
+#       x26 (its last 8 bytes) is copied to cell+8. Each writes 1 to its own acted cell when it has.
+# The probe is refused 4.9 M instructions later (the signature): in the build the hook runs it as a forked child (the
+# parent's memory untouched) or puts the engine's writable data back afterwards; the second call carries the seal.
+CAVE3A, CAVE3B = 0x249c940, 0x249c9b0
+SITE3A, SITE3A_W0, SITE3A_W1 = 0x3f0da38, 0xf90003db, 0xf1000508   # str x27, [x30] ; subs x8, x8, #1
+SITE3B, SITE3B_W0, SITE3B_W1 = 0x3a41418, 0xf90003da, 0xf1000400   # str x26, [x30] ; subs x0, x0, #1
+SEAL3A_STREAM, SEAL3B_STREAM = 0x31147ed, 0x3114881
+SEAL_FRAME_OFF = 0x348                      # the store's x30, from the machine's sp (the stub has pushed 32 bytes: 0x368 from its own)
 
 
-def seal_stub(cave, site, w0, w1, stream, cell):
-    """stub 3: at the machine's two-word load (two words displaced): when x22 is `stream`, the two registers are
-    copied to `cell` (x0 first, then x28) and 1 is written to cell+16"""
-    body = [MRS16, STR_NZCV, w0, movz(16, stream & 0xffff), movz(16, (stream >> 16) & 0xffff, 16), movz(16, (stream >> 32) & 0xffff, 32),
-            cmp_rr(22, 16), b_ne(7)] + mov3(16, cell) + [str_imm(0, 16, 0),        # str x0, [x16]          (the seal's first 8 bytes)
-                                                       str_imm(28, 16, 8),       # str x28, [x16, #8]     (its last 8)
-                                                       movz(17, 1, 0), str_imm(17, 16, 16, 32),   # mov w17, #1 ; str w17, [x16, #16]  (written)
-                                                       LDR_NZCV, MSR16, w1, LDP_16_17]
+def capture_stub(cave, site, w0, w1, stream, cell, acted, reg, slot):
+    """stubs 3a/3b: at the end of one of the two loops (two words displaced): when the stream pointer x22 is `stream` and
+    the store's x30 is sp+0x348 (0x368 from the stub's own sp: it has pushed 32 bytes), `reg` is copied to `cell+slot`
+    and 1 is written to `acted`"""
+    skip = 5 + 3 + 1 + 3 + 2                    # the words between the first b.ne and the suffix (the flags, the two words, the pop, the way back)
+    body = [MRS16, STR_NZCV, w0] + mov3(16, stream) + [cmp_rr(22, 16), b_ne(skip),                    # not the instruction: on with the store
+             0x910003f1,                                                                                   # mov x17, sp
+             0xcb1103d1,                                                                                   # sub x17, x30, x17
+             movz(16, SEAL_FRAME_OFF + 32, 0), cmp_rr(17, 16), b_ne(skip - 5)] + mov3(16, cell) + [str_imm(reg, 16, slot)]   # the copy
+    body += mov3(16, acted) + [movz(17, 1, 0), STR_W17,                                                     # acted
+             LDR_NZCV, MSR16, w1, LDP_16_17]
     body.append(b_to(cave + 4 * len(body), site + 8))
     return body, [STP_16_17, b_to(site + 4, cave)]
 
@@ -173,7 +183,7 @@ def main():
     if engine_dir is None:
         sys.exit("stub2.py: the engine's image is not found (cap192/<pid>/engine): --engine DIR")
     only = int(args[args.index("--only") + 1]) if "--only" in args else None
-    at3 = int(args[args.index("--at3") + 1], 0) if "--at3" in args else 3        # --at3 N: stub 3 (the seal read out) goes in at the N-th call
+    at3 = int(args[args.index("--at3") + 1], 0) if "--at3" in args else 3        # --at3 N: stubs 3a/3b (the seal read out) go in at the N-th call
     ord1 = int(args[args.index("--stub1") + 1], 0) if "--stub1" in args else 140     # the native's 143rd dispatch: three come before the 3rd call
     ord2 = int(args[args.index("--stub2") + 1], 0) if "--stub2" in args else 0       # 0: the key (a place a genuine run never visits) is enough
     at = int(args[args.index("--at") + 1], 0) if "--at" in args else 3
@@ -186,9 +196,9 @@ def main():
     v0, v1 = words(engine_dir, SITE2, SITE2 + 4)
     if (v0, v1) != (SITE2_W0, SITE2_W1):
         sys.exit("stub2.py: the words at the verdict's store are not those of 22 Dec 2026 (pid 6814's engine): another build")
-    u0, u1 = words(engine_dir, SITE3, SITE3 + 4)
-    if (u0, u1) != (SITE3_W0, SITE3_W1):
-        sys.exit("stub2.py: the words at the seal's load are not those of 22 Dec 2026 (pid 6814's engine): another build")
+    for site_, w0_, w1_ in ((SITE3A, SITE3A_W0, SITE3A_W1), (SITE3B, SITE3B_W0, SITE3B_W1)):
+        if words(engine_dir, site_, site_ + 4) != [w0_, w1_]:
+            sys.exit("stub2.py: the words at E+0x%x (the seal's probe) are not those of 22 Dec 2026 (pid 6814's engine): another build" % site_)
     out = []
     if only in (None, 1):
         body, place = dispatch_stub(CAVE1, w0, w1, (23, REFUSED), None, [(23, GEN1), (22, base + CONT1_PLACE), (24, CONT1_STATE)], ord1, cells, cells + 4)
@@ -196,9 +206,11 @@ def main():
     if only in (None, 2):
         body, place = load_stub(CAVE2, SITE2, SITE2_W0, SITE2_W1, base + VERDICT_STREAM, cells)
         out += ["--patch-at", "%d:0x%x:%s" % (at2, CAVE2, pack(body)), "--patch-at", "%d:0x%x:%s" % (at2, SITE2, pack(place))]
-    if only == 3:
-        body, place = seal_stub(CAVE3, SITE3, SITE3_W0, SITE3_W1, base + SEAL_STREAM, cells + 16)
-        out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3, pack(place))]
+    if only in (None, 3):
+        body, place = capture_stub(CAVE3A, SITE3A, SITE3A_W0, SITE3A_W1, base + SEAL3A_STREAM, cells + 32, cells + 16, 27, 0)
+        out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3A, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3A, pack(place))]
+        body, place = capture_stub(CAVE3B, SITE3B, SITE3B_W0, SITE3B_W1, base + SEAL3B_STREAM, cells + 32, cells + 20, 26, 8)
+        out += ["--patch-at", "%d:0x%x:%s" % (at3, CAVE3B, pack(body)), "--patch-at", "%d:0x%x:%s" % (at3, SITE3B, pack(place))]
     print(" ".join(out))
 
 

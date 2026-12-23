@@ -203,6 +203,7 @@ def main():
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
     e = emu.Emu(t)
+    emu.READ_MEM = e.uc.mem_read                        # --tamper N:abs:LO:HI:ADDR reads what a stub copied into our cells
     result = {}
     if captured and P["javavm"] is None and o.maps:
         set_javavm(e, base, P, o.maps)
@@ -783,6 +784,11 @@ def main():
                     a_, d_, off_, len_ = f_[:4]
                     unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_, 0, f_[4] if len(f_) > 4 else None])
                 print("ctx: --unpatch-when: the cell 0x%x read for the bytes E+0x%x..+0x%x" % (unp[0][0], unp[0][2], unp[0][2] + unp[0][6]), flush=True)
+            restore_snapshot = {}                                # --then-restore: the bytes as they are before the native runs (what a forked child would still hold)
+            for rg_ in o.then_restore:
+                lo_, hi_ = (int(x_, 0) for x_ in rg_.split(":"))
+                restore_snapshot[lo_] = (lo_, hi_, bytes(e.uc.mem_read(lo_, hi_ - lo_)))
+                print("ctx: --then-restore: 0x%x..0x%x taken as it is before the native (%d byte(s))" % (lo_, hi_, hi_ - lo_), flush=True)
             t_left = lambda: max(1, 4 * 3600 * 1000000 - int((time.time() - t0) * 1000000))
             while e.stopped is None:
                 if o.trace_from is not None and live is None and n0 - done <= 200000:
@@ -874,7 +880,6 @@ def main():
                 pc2, arg_ = base + int(c_, 16), e.env if g_ == "env" else (int(g_, 16) if g_ else 0)     # x0 = env: this emulator's JNIEnv, as a native gets it
                 desc = "E+0x%s" % c_
             first_ = e.stopped
-            saved_restore = []
             print("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_), flush=True)
             log("ctx: --then: %s (E+0x%x) with x0 = 0x%x, after: %s" % (desc, pc2 - base, arg_, first_))
             e.uc.reg_write(emu.SP, sp)
@@ -883,12 +888,9 @@ def main():
             e.setreg(1, 0)
             e.setreg(2, 0)
             e.setreg(3, 0)
-            for rg_ in o.then_restore:                          # --then-restore LO:HI: the state of the start, back
-                lo_, hi_ = (int(x_, 0) for x_ in rg_.split(":"))
-                if not any(r_[0] == lo_ for r_ in saved_restore):
-                    saved_restore.append([lo_, bytes(e.uc.mem_read(lo_, hi_ - lo_))])
-                e.wr(lo_, dict(saved_restore)[lo_])
-                print("ctx: --then-restore: 0x%x..0x%x put back (%d byte(s))" % (lo_, hi_, len(dict(saved_restore)[lo_])), flush=True)
+            for lo_ in sorted(restore_snapshot):               # --then-restore LO:HI: the state of before the native, back (as a forked child's memory would be)
+                e.wr(lo_, restore_snapshot[lo_][2])
+                print("ctx: --then-restore: 0x%x..0x%x put back as before the native (%d byte(s))" % (lo_, restore_snapshot[lo_][1], len(restore_snapshot[lo_][2])), flush=True)
             for a_ in o.then_arg:                             # --then-arg REG=VALUE
                 r_, v_ = a_.split("=")
                 e.setreg(int(r_[1:]), int(v_, 16))
@@ -899,6 +901,7 @@ def main():
                 e.setreg(int(r_[1:]), e.jbytes(open(val_, "rb").read()))
             e.stopped = None
             e.calls = []
+            ic0_ = e.icount
             e.uc.reg_write(A.UC_ARM64_REG_PC, pc2)
             then_live = None
             then_live_skip = 0
@@ -945,6 +948,7 @@ def main():
                 print("ctx: --then: %d block(s) in %d different 16 KiB of code" % (sum(then_hist.values()), len(then_hist)), flush=True)
             then_hist = None
             print("ctx: --then: %s: %s" % (desc, e.stopped), flush=True)
+            print("ctx: --then: %s: at its end x0 = 0x%x, pc E+0x%x, %d instruction(s) in this call" % (desc, e.reg(0), e.uc.reg_read(A.UC_ARM64_REG_PC) - base, e.icount - ic0_), flush=True)
             log("ctx: --then: %s: %s" % (desc, e.stopped))
         if o.then:
             e.stopped = first_

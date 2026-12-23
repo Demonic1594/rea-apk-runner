@@ -153,7 +153,7 @@ class Tamper:
 
     def __init__(self, spec):
         self.only = {}
-        self.spec, self.fill, self.show, self.hexy, self.but, self.hashs, self.files, self.rands, self.n, self.done = {}, {}, {}, {}, {}, {}, {}, {}, 0, []
+        self.spec, self.fill, self.show, self.hexy, self.but, self.hashs, self.files, self.rands, self.absol, self.n, self.done = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0, []
         self.count = {}                                     # how often each region was handed over so far (a spec ending in #K is for its K-th time only)
         for part in spec.split(","):
             if part.strip():
@@ -176,6 +176,8 @@ class Tamper:
                     self.hashs.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0)))
                 elif b in ("zerobut", "randbut"):              # N:zerobut:LO:HI - all bytes zero but LO..HI (kept); N:randbut:LO:HI:SEED - all bytes
                     self.but[int(a)] = (b, int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0) if b == "randbut" else 0)   # pseudo-random ones)
+                elif b == "abs":                               # N:abs:LO:HI:ADDR - the bytes LO..HI become what lies at the absolute (guest) address ADDR when the region is handed over (our cells)
+                    self.absol.setdefault(int(a), []).append((int(c, 0), int(part.split(":")[3], 0), int(part.split(":")[4], 0)))
                 elif b == "show":                              # N:show:0 - the region as text in the log
                     self.show[int(a)] = int(c, 0)
                 else:
@@ -183,7 +185,13 @@ class Tamper:
 
     def apply(self, data):
         self.n += 1
-        self.count[self.n] = self.count.get(self.n, 0) + 1
+        self._apply(data, self.n)
+        for lo_, hi_, addr_ in self.absol.get(self.n, []):  # N:abs:LO:HI:ADDR comes last, over whatever the other kinds made of the region
+            data[lo_:hi_] = bytes(READ_MEM(addr_, hi_ - lo_))
+            self.done.append("tamper: byte-array region %d: the bytes %d..%d are what lies at 0x%x (sha256 %s..)" % (self.n, lo_, hi_, addr_, hashlib.sha256(bytes(data[lo_:hi_])).hexdigest()[:16]))
+
+    def _apply(self, data, n_hand):
+        self.count[n_hand] = self.count.get(n_hand, 0) + 1
         if any(k[0] == self.n and v != self.count[self.n] for k, v in getattr(self, "only", {}).items()):
             self.done.append("tamper: byte-array region %d: left as it is (the changes asked for are for its other hand-overs)" % self.n)
             return
@@ -227,6 +235,7 @@ class Tamper:
 
 
 TAMPER = None
+READ_MEM = None                                          # set by ctx.py: uc.mem_read, for the "abs" kind
 
 
 def use_tamper(spec):
