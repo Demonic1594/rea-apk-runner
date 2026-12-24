@@ -3028,3 +3028,53 @@ whatever the world's clock does; build 50 = fix64 puts the engine's libc clock o
   from a copy taken after the accepted sign-in).
 - **Noted:** the 2.0.2 tree at home (`v202/tree/202`) is classes4 alone (598 files): the scene's classes (GlassScene, c5, f3, g3,
   e3) are in another dex of 2.0.2 and are read here as 2.0.1's (`kbi/smali.orig`). The diag of 50 reads them on the phone.
+
+**19zo. 24 Dec 2026, 08:27-09:45 UTC: build 50 on the phone -- the clock hook had not been installed; the overlay is there, its tab is
+hidden; a game's start ends the process; build 51 = fix65.**
+- **Build 50 published at 08:29** (`Kawaii-2.0.2-session-b50.apk`, 209,505,569 bytes, sha256 `b8f0021a363015edb3b9ce8b770085a18b3bbf35f7871d3439463dc6ce020552`;
+  removed since). The phone had been REBOOTED between 07:36 and 08:17 (the linker lies elsewhere now: its mmap stub at 0x79b05abd44, the
+  drawing at 0x79b05d3ff4); the first launch after it (20860, build 49, 08:17:33) ended right after the engine's load, as 16087 did
+  (Roblox's own restart of a first process; the user opened again later).
+- **Two launches of 50 (27708 at 08:57:27, 30394 at 09:01:12): the sign-in accepted; `engine valid true` at +10 .. +60 s and false from
+  +70 s** -- exactly as 49, because **the libc clock hook was never installed**: no "window: the engine's clock_gettime of libc" line.
+  `gSessionAlone` is not set on 2.0.2's engine (its `windowReady` answers yes once its code is whole: none of the bypass logs has the
+  "for a session's window alone" suffix), so `if (gSessionAlone) wClockSlotsOurs(base)` never held. The libc clock is UNTRIED.
+- **The screen, read for the first time** (the main activity from the lifecycle callbacks): `ActivityNativeMain: overlay u2 visibility
+  visible shown true 1440x3120 alpha 100 children 3 g2(hidden,1440x3120) flags{} KawaiiNativeUi(shown,1440x3120) flags{aG,ak,al,am}
+  z3(hidden,0x0) flags{v=LEFT} | overlay's words: no words shown | screen's words: no words shown | other windows: not readable
+  (NoSuchMethodException)`: the vendor's overlay (2.0.2 names: u2 is 2.0.1's f3) is in the decor view, visible, full screen; its native
+  UI (KawaiiNativeUi, the "native UI of the C++ workspace") is shown full screen; a view z3 with an enum edge LEFT is hidden and 0x0;
+  g2 (full size) is hidden. No TextView has text (Roblox draws its own). The user sees no tab: the overlay's drawing side does not bring
+  the tab up. Nothing changed in these lines between +10 s and +121 s (also not at the lapse).
+- **Both joins of a game ended the process** ("insta crashed or exited"): 27708 at +215 s (lapsed), 30394 at +11 s (valid; `autoexec:
+  scripts handed to native = 1` at +9 s). In both, on an RBX worker, right after NoKey.loadEngine's "engine: loaded; the fixed address
+  was tried in this process already; the hook has the engine's redirect in place": `CRASH: signal 11 (SIGSEGV): at address 0x0` (27708)
+  / `0x4` (30394), instruction 0x76ceb32398 / 0x76ceb323f0, lr 0x76ceb32904 (Android's runtime: the region of libart), x0 0, x1 = x19
+  0x3df2, x2 0x712192a0, x4 "Manager;", x5 = x6 the byte-reversed "Manager;", x7 engine+0x41ca04, thread 27893 / 30574. The JNI signature
+  "()Landroid/content/pm/PackageManager;" ends at engine+0x41ca04 (its string table there: "java/io/File", "getAbsolutePath", "<init>",
+  "org/json/JSONObject", "(I)Lorg/json/JSONObject;", "getNotAfter", the OID 1.2.840.10045.2.1): the engine asks Java for the package
+  manager when a game starts (the certificate's check). In 14090 (build 48), which did not crash, `[ RBX Worker A] probe engine-asked`
+  and `signer: getPackageInfo package = com.roblox.client` followed 25 ms after that same line. In 50 nothing follows it. Not
+  explained: 50 differs from 49 only in the diagnostics (the screen read on the main thread every 10 s, the activity kept from the
+  callbacks, a reflection on the class e3 that finds nothing in 2.0.2) and the inert clock code; the phone had been rebooted. libart's
+  code is in no capture (file-backed system mappings were not saved) and /apex is not in the box: the faulting function cannot be read
+  here.
+- **Ruled out on the way:** stale JNI handles in the transplanted segment. The capture's data segment at the authorize's entry holds
+  no word that looks like a 32-bit handle (4 words with the high half 0 and the low half in [0x60000000, 0x80000000): "S %p", "tive",
+  " 23m", ...: text). The engine's JNI strings are few; its other Java traffic is registered in its stream.
+- **The vendor's callbacks (2.0.2's bridge, by name):** onNativeUiBootstrap()[B, onNativeUiPoll(I)[B, onNativeUiRequest([BJ)I,
+  onNativeUiReset()V, onNativeDrawing(IJ[B[BZ)V, onNativeGetHwid()[B, onNativeIsRbxActive()Z, onNativeOutput, onNativeAutoexec,
+  onNativeResult(Z String), onNativeAuthorizationLapsed, onNativeHttpRequest, onNativeCrypto, onNativeMessageBox / CustomMessageBox /
+  FileDialog / Filesystem / WebSocket, onNativePurchase* ...; natives: nativeSetLuaUiEnabled(Z), nativeSuspendExpiredAuthorization()Z
+  (called by `Bridge.f()`, which only `Bridge.a(String)` calls: the follow-up of a lapse the engine ANNOUNCED -- not our case: j stayed
+  null), nativeGameStallMs()J, nativeFarmer*. `Bridge.d()` wraps nativeAuthorizationValid and is called from n2 (line 5644).
+- **Build 51 = fix65** (run `51555922476` failed on the JVM test: I had put the thread's id into every line of nokey.log through
+  `android.os.Process.myTid()`, whose stand-in in that test answers "Stub!", so four checks found no lines; taken back: inputs fix66 =
+  fix65 without it; run `51556917367`, success, ALL CHECKS PASSED): **`Kawaii-2.0.2-session-b51.apk`, 209,505,569 bytes, sha256
+  `fd901507ca92a5e3d99846a7ffecc1aca294d080f6cf20545b823d9e74f8a835`**. (1) The libc clock hook is installed when the file
+  `KawaiiDebug/libc-clock` is there (on the phone for the test; `world-rate` 1000 and `diag` stay). (2) The crash line says more
+  (`nCrashSay` in minihook.c): the thread's name (`/proc/self/task/<tid>/comm`), the mapping of the instruction and of the return
+  address (the last word of the path, the offset in the file), the words of code from pc-32 to pc and from lr-8 to lr+4, and the chain
+  of frame records (x29) with each return address's mapping -- memory through process_vm_readv of our own process, the maps by raw
+  calls, so that a second fault cannot end the handler. Stamps "51 (fix65)" / "51/fix65". The user is told (09:43) to install it and
+  test: 90 s on the home page, a minute in a game, `print("hi")` if the tab is there.
