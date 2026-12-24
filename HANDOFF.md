@@ -3255,3 +3255,44 @@ on the agent's invisible display: the native UI starts and draws its dock; build
   before 36 into the tool output -- lines of the hook's own "jni:" diagnostics of that time, which wrote the device's ANDROID_ID in
   clear (the rule of 14 Dec closed that from build 36 on). They are in the phone's minihook.log still (history, not this build's
   writing); every grep of that file since is by a launch's line or with today's date. Nothing of it went into the repository.
+
+**19zr. 24 Dec 2026, 15:20-16:55 UTC: build 61 on the user's display -- the dock, the workspace, the vendor's "device clock" line (in
+both paces); the DUI asks Java for nothing; the trace of the engine's calls into Java (builds 62, 63).**
+- The other chat's whole transcript is at `/sdcard/Download/andcode-kawaii.md` (46 MB, 144 turns): everything of 19v-19zq is in it.
+- **Build 61 (fix75) on the user's display (15:21:08 UTC, pid 26121):** the sign-in accepted (514 ms), `engine valid true` from +20 s
+  past +151 s, the dock; the user opened the workspace: Editor, Files, Scripts and AI each a spinner without end, and the console's
+  line "...integrity check. Executor access is suspended."
+- **That line is the vendor's "The device clock failed an integrity check. Executor access is suspended."** (its changelog of 1.9.3:
+  `Fixed "The device clock failed an integrity check. Executor access is suspended."`; among the gate messages read in plaintext in the
+  2.0.0 engine on 20 Dec: "Authorization lease {... is expired or the device clock is incorrect.}", "A fresh execution permit is
+  required."). In 2.0.2's image it is not in plaintext.
+- **On the agent's display (the Android bridge: `android_launch_app`, `android_adb_screenshot`, `android_ui_action`; a screenshot is
+  1440x3120; the dock's tab at about (1412, 1537)):**
+  - build 61, `world-rate` 1 (15:55 UTC): `engine valid true` to +110 s and false from +121 s (the lease's two minutes); the workspace
+    opened at +95 s: the console EMPTY, the Editor's spinner turning at +101 s and at +158 s.
+  - build 62 (16:34 UTC, `world-rate` 1000; 16:40 UTC, `world-rate` 1): the console shows `01:40:21  The device clock failed an
+    integrity check. Executor access is suspended.` in BOTH. The engine prints it 9-10 s after the sign-in (`onNativeOutput(string(5),
+    string(73))`), whether or not the workspace is open. **So the check fails at the real pace of the clock too**: the first reading
+    ("only with the slowed clock", told to the user at 16:13) was wrong; why the launch of 15:55 showed nothing is not known.
+  - The spinner turns between screenshots 1.25 s apart: the DUI's frames do not run on the world's clock.
+- **The DUI asks Java for nothing** (`uitrace`, build 62: the `onNative*` callbacks): the engine took the ids of all 28 at its load,
+  and in five minutes called three: `onNativePurchaseState(2)` (+0.5 s), `onNativePurchaseState(-1)` and `onNativeOutput` (+9 s). Not
+  one `onNativeUiPoll`, `onNativeUiBootstrap`, `onNativeUiRequest`, `onNativeFilesystem`, `onNativeDrawing`. The tabs' waiting is
+  inside the engine.
+- **Java's side (patch_nokey P22):** `ui: the workspace is told the runtime is connected («Attached»)` four times in the first second
+  and again at every attach; the native "connected" byte (E+0x26fc4a0) reads 0 at every look, in every launch. Its writer
+  (E+0x15979f4, `strb w0`) has no reader of +0x4a0 in the UI's code (`cap201/uiflagxref.py`): perhaps nothing reads it.
+- **The engine's imports are not used through the PLT:** stubs exist for clock_gettime (slot E+0x80900e8), time (+0x8090188),
+  nanosleep (+0x8090898), pthread_cond_timedwait (+0x8090908), gettimeofday (+0x8090a88), malloc (+0x80901e8), and NOT ONE `bl`/`b`
+  goes to any of them -- nor a load of the slots besides the stubs' own (`cap201/clockxref.py`, `gotxref.py`) -- while the hook's
+  malloc stands in the engine's slot and the window opens through it at every sign-in: the engine calls through copies of the slots
+  made at its load. `mrs Xn, CNTVCT_EL0`: 224 sites in the engine, none in the native UI's range.
+- **Build 62 = fix76** (run `51624634575`, success): `mini/uitrace.c` (the file `KawaiiDebug/ui-trace`: the Java function table's
+  static-call entries are the hook's; every method the engine asks for is remembered; each call from the engine is a line with the
+  arguments and the answer BY SHAPE) and P22; `Kawaii-2.0.2-session-b62.apk`, 209,517,857 bytes. **Build 63 = fix77** (run
+  `51628462019`): the trace takes every static method the engine asks for (by the ask's return address lying in the engine's mappings;
+  class, name, signature), not the `onNative*` alone -- to see whether the engine asks Java for the time (a real-paced source beside
+  the raw clock, which is the world's). Installed by the bridge (`android_adb_install_apk`).
+- **Battery:** 5% at 16:12 UTC, not charging (the user was told; 36% at 16:36, charging). Kawaii stopped between the tests.
+- **A slip:** a listing of nokey.log printed the device's ANDROID_ID into the chat (an old line of the vendor's flow, "hwid: ...
+  as this build reads it: id#..."; the mask did not cover an id with a `#` in it). The filters mask `id#...` since. Nothing written.
