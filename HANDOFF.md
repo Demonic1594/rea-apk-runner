@@ -2752,3 +2752,33 @@ imports is made ours"). **And the genuine sign-in was refused again**: `authz: n
   replay: too slow to drive the search -- the user offered phone tests instead; it stays as a cross-check, log
   `/tmp/opencode/emuloc/hunt1.log`, output `/tmp/opencode/emuloc/out/ref24210.out`).
 - **capture-out: 113,296 entries** (34.0 GB free): b39's, b42's and b44's captures are all refused sign-ins.
+
+**19zf. 24 Dec 2026, 00:59-01:15 UTC: build 45 on the phone -- the hook library's being there before the engine is enough for
+the refusal; build 46 = fix57 (the start-up of the hook library waits).**
+- **Launch 1 (the fixed address, the linker's words put back before the engine's start-up code; no crash):** "...
+  the engine's library lies at 0x4000000000 -- at the fixed address; the drawing taken: ...; the linker's words were put back
+  as soon as the engine's last segment was mapped, before its own start-up code ran (18 call(s) came through the linker's
+  mmap ...)"; `authz: nativeAuthorize -> false`. So the loader's words are not the cause (C is out).
+- **Launch 2 ("preload": only the hook library before the engine, the loader untouched, the engine where the kernel puts it
+  -- 0x6e6...):** `nativeAuthorize -> false` too. **So the hook library's being loaded before the engine (with its start-up at
+  once: six signal handlers taken, a watching thread, files written) is enough.** In build 33 it came after the engine's load
+  (NoKey.gadget at NoKey's start-up) and the sign-in was accepted. The emulator's replay (started 00:37) had no result at 01:15:
+  too slow to drive the search; a static comparison instead (`/tmp/opencode/emuloc/cmp/engdiff.py PID_A PID_B`: the engine's
+  mappings of two captures compared word by word, pointers into the engine normalised): **at the authorize entry the engine's
+  CODE is identical in the refused run (24210, at the fixed address) and the accepted one (12872, build 33)** -- the generated
+  code (38 MB), the decrypted file segments, every mapping -- and its writable data differs in 58 words without a high pointer
+  on either side, all allocator/Java-object noise. So the engine reaches the same state; the refusal comes out of the call.
+- **fix57 (build 46, run `51479685708`, success, ALL CHECKS PASSED):** `minihookInit`, finding the engine's library not
+  mapped (the library is in first), defers what the engine's start-up could see: `startUpSig` (the crash handlers) and
+  `startUpPatch` (the openat patch, its watching thread, the state file) run from `NoKey.engineUpNative`, called in
+  `loadEngineAt`'s finally as soon as the first `System.loadLibrary` of the engine has returned (after its constructors and
+  JNI_OnLoad: build 33's timing); loaded after the engine, the constructor runs everything as before. The file's second line
+  can put one part back at the load, to try which one the engine sees: "sigearly", "patchearly".
+- **Build 46:** `Kawaii-2.0.2-session-b46.apk`, 209,497,377 bytes, sha256
+  `82a62cf9d265b9d4a5349954da393e5c4919872ebd50f75840ee9a11f371b3a0` (b45 removed). The phone at 01:15 UTC: `loadfix` = 6
+  (launch 3: the fixed address with the waiting start-up), `capture-java` on, genuine; `capwatch2.sh "build 46/fix57"`
+  watches. The user is told (01:14) to install b46 and do launch 3.
+- **If launch 3 is refused:** the engine objects to the library's presence (maps, `dl_iterate_phdr`) at its start: the next try
+  is the hook library loaded from the app's data directory (`System.load(path)`: its line in the maps is not in the APK's lib
+  directory; the classloader namespace permits the app's data dir), which needs the file copied there at a start before.
+  If accepted: "sigearly" / "patchearly" say which part of the start-up it saw, and the fixed address stands with it.
