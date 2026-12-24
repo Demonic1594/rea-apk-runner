@@ -3078,3 +3078,110 @@ hidden; a game's start ends the process; build 51 = fix65.**
   of frame records (x29) with each return address's mapping -- memory through process_vm_readv of our own process, the maps by raw
   calls, so that a second fault cannot end the handler. Stamps "51 (fix65)" / "51/fix65". The user is told (09:43) to install it and
   test: 90 s on the home page, a minute in a game, `print("hi")` if the tab is there.
+
+**19zp. 24 Dec 2026, 10:45-13:40 UTC: adb over the phone's own wireless debugging; build 54 survives a game's start (a transplanted JNI
+handle was the cause); the dock's absence found in the capture's image (the native UI's "started" came over with the sign-in); builds 55
+and 56 put words back after the sign-in -- "all" makes the engine say the authorisation is invalid.**
+- **adb (the user's offer at 10:45: "can you automate some of the work if I give u adb access"):** pairing with the code the user reads off
+  Developer options -> Wireless debugging (pairing code), the port found by `cap201/adbscan.py LO HI` (an asyncio scan of the loopback
+  for adb's "CNXN" answer), `adb pair 127.0.0.1:<port> CODE`, `adb connect 127.0.0.1:<port>` (that day 37829: `cap201/adbport.txt`;
+  the port goes when wireless debugging is toggled: `cap201/adbpair.sh CODE` scans, pairs and connects again). The device: a Galaxy S25
+  Ultra (SCG32, docomo JP), Android 17 (SDK 37), adb 35.0.2 at /usr/bin/adb. `cap201/adt.sh shot|tap|swipe|text|key|back|home|launch|
+  stop|logs [-c]|crash|sh`: a screenshot is `/tmp/opencode/priv/shot-NAME.png` (readable with the read tool); logcat's buffers are
+  readable; the app's own two logs are read from the box directly (`/sdcard/KawaiiDebug/` is the phone's storage: `lastlaunch.py` reads
+  it; `/proc/<pid>/task/*/comm` gives the thread names). Not readable: `/proc/<pid>/maps` and `mem` (the app is not debuggable:
+  `run-as` refuses), so the engine's data cannot be looked at from outside: the hook's own diagnostics (windowSessionWatchNative, and
+  from build 56 windowSessionPeekNative) are the way. `dumpsys power` (mWakefulness) and `dumpsys window policy` (showing=) tell
+  whether the screen is on and the keyguard away: the sign-in comes only when the application is in the foreground, so a test needs the
+  screen on and the phone unlocked (the lock is on: `locksettings get-disabled` says false, and it is not mine to lift). An install
+  (`adb install -r`) ends the running application. A deep link (`am start -a android.intent.action.VIEW -d
+  roblox://experienceLaunch?placeId=... com.roblox.client`) does NOT join a game while the application is up ("rbx.externallaunch:
+  onCreate() activity on existing stack - checking to launch data", then "GameManager: Error: Try to end but no game session exists"):
+  a game is joined through the screen. `cap201/jointest.sh TAG` (stop, launch, the deep link, screenshots at set times, the crash
+  buffer and logcat), `cap201/bdp.sh RUN NN` (wait for a build's run, download with retries, publish, drop the older session APKs from
+  /sdcard/apks), `cap201/waitawake.sh [MIN]` (waits until the screen is on and the keyguard away).
+- **Strict JNI (`setprop debug.checkjni 1`, adb; off again after the test):** the application dies at +8 s in nativeInstall: "JNI DETECTED
+  ERROR IN APPLICATION: can't call static void ...KawaiiLuaRuntimeBridge.onNativePurchaseState(int) with class
+  java.lang.Class<dalvik.system.PathClassLoader>" -- the engine keeps JNI handles past the frames they were made in (harmless without
+  CheckJNI: ART takes a static method by its id). libart (in /tmp/opencode/libs with libroblox.so, pulled by adb) at 0x332398:
+  `InvokeVirtualOrInterfaceWithVarArgs` decodes a receiver whose handle has bit 1 through its PLT entry 0xaa0f30.
+- **The cause of the game's crash: a JNI handle is a tagged INDEX on this Android, not an address.** The image holds E+0x26fa8e8 =
+  0x3df2 (the context the engine keeps: the tombstone's receiver), unmasked (no pointer by the capture's maps), with E+0x26f6db0 = 0x3f46
+  and E+0x26fc470 = 0x5cba: the only words of the image in 0x1000..2^32 with tag bits that are handles (the other 74 such words are
+  below 0x100: counters). In this process the same word held 0x373a on 24 Dec: after the reboot the index was nobody's, and
+  `getPackageManager()` on it died. **fix68 (build 54, run `51574641319`, success): `Kawaii-2.0.2-session-b54.apk`, 209,509,665 bytes,
+  sha256 `cc4e576ee9b6c9ac278cba31d362e36f764cc37b021c339a111acd6597867810`** (removed since): `wSessionApply` leaves a word as this
+  process has it when its image is 0x1000..2^32 with tag bits and this process holds a small number in it too (76 words in practice:
+  3 handles and constants that are equal on both sides); `wSessionDiffAt` never counts them. Also: a stretched sleep's remainder (a
+  request of a day or more) is not stretched again (build 52 made 499849 s into 49984900000 s at a game's start). **On the phone
+  (11:33 UTC, pid 15817): the user joined a game by hand at +2.4 min and it ran for minutes** (`engine valid true` at +251 s, the
+  crash buffer empty).
+- **The vendor's way to the dock in 2.0.2 (the smali of classes4, `cap201/dumpsmali.py FILE SIG..`: the methods without the noise, the
+  encoded strings decoded by trying the key of c ^ K ^ (i % 0xffff); `cap201/dk.sh CLASS SIG..`):** `KawaiiLuaBootstrap.attach`:
+  `Bridge.j()` (H: released), `Bridge.a(activity)` (the singleton n), the overlay posted; the gates `c3.a`, `m2.a`, `b(activity)`;
+  `n2.c(ctx)` false and `n2.e(ctx)` true -> mode 2, else mode 1 (after `Bridge.k()`); mode 1: `Bridge.a(activity, scene)` = `v2.a(ctx,
+  scene)` then `scene.a(k(), "")`; mode 2: `Bridge.b` = `scene.a(false, "You're out of free and paid time...")`. The scene is
+  `NativeWorkspace` (the interface b3): `a(connected, msg)` = `y = connected; (a message when not connected) ; KawaiiNativeUi.a(connected,
+  msg)` (static P; posted -> `a(null, connected, msg)`: aD the overview, aF the boolean, aH the message, then A(): the licence JSON of
+  `q2$b0.a(ctx, aD, aF, aH, now)` is sent as event 10 when it changed). The overview: `s2.a(ctx, force)` fetches every 5 minutes unless
+  forced (timeouts 30 s and 60 s), keeps d (the overview r2), e (busy), f (the word) and tells its listeners `s2$a0.changed(r2, busy, word)`
+  -- KawaiiNativeUi's listener V (Lambda9) -> `a(r2, busy, word)`: so aF is "busy", not "connected". The licence of 24 Dec as its JSON
+  says: `{"title":"Global trial active","source":"Global trial active","subtitle":"","remaining":"10d 2h 57m","showKeysystem":true,
+  "keysystemNote":"Complete it for 12 free hours.","keysystemStatus":"","keysystemProblem":false,"refreshLabel":"Refresh",
+  "refreshEnabled":true,"showDetails":true,"loading":false,"error":"","keysystemUrl":"https://lua.paramore.su/account/keysystem",
+  "keysystemHours":12}` and r2{a=now,b=10285670,c..f=0,g=1798051537,h=0,i=2,j=8,k=12,l=3600,m="global_trial",n="",s=1798761600}. The
+  overlay `u2` (2.0.1's f3): g2 (hidden), KawaiiNativeUi (a TextureView, or a SurfaceView in the streamproof mode; shown when
+  `KawaiiNativeUi.d() && !u2.i && NativeWorkspace.l()`), and z3 -- NOT the dock: z3 is the PC-keyboard handle ("Move PC keyboard. Drag to
+  reposition.", shown only with the pref `pcKeyboardEnabled` of kawaii-workspace: z3.j()). The native UI starts in `KawaiiNativeUi.a()Z`
+  (`nativeStart(assets, filesDir, density, 3 pref JSONs)`; then L = true, events 8 and 9, the overview listener registered and the first
+  fetch, `p()` = nativeSurface(ac, ad, ae)), called from `e()` (KawaiiLuaOverlay.a -> u2.b() -> e(); there the view is not attached
+  yet), from u2.onAttachedToWindow and from n() while a start is pending (aj). In 50-54 that all ran: the flags of the view were
+  {aG,ak,al,am} (ak: the start was entered and did not throw).
+- **The native UI's engine side (capstone, the capture's engine; its symtab is in the piece 0x8094000: 772 symbols, the JNI ones
+  named):** nativeStart 0x156a7cc (1580 bytes), nativeStop 0x156aeac, nativeSurface 0x156aeec, nativeTouch 0x156af38, nativeKey
+  0x156afe4, nativeText 0x156b0a8, nativeContains 0x156b1a0, nativeOwnsBack 0x156b1b8, nativeEvent 0x156b1d0 (500), nativeImage
+  0x156b3c4, nativeConsole 0x156b54c, nativeConsoleClear 0x156b618, nativeHideFromCapture 0x158ef44. nativeEvent takes the types 0..14
+  and maps them by the byte table at E+0x5528c8 to the types of its records (0x70 bytes each; 0->7, 1->8, 2->9 (a <= 2), 3->11, 4->12,
+  5->13, 6->14, 7->15, 8->16, 9->17, 10->19, 11->20, 12->21, 13->22, 14->24); the frame function 0x156bfe0 (0x2298 bytes, no direct
+  caller: it is reached through a pointer) walks the records and dispatches by the table at E+0x5528f8: 17 (Java's 9, connected) ->
+  0x15979d4: the byte at E+0x26fc4a0, and when not connected the message; 19 (Java's 10, the licence JSON) -> 0x156cd5c ->
+  0x158d3c4(a, b, c, &json); 22 (Java's 13, a named JSON) -> 0x156cc98. The dock's grip is drawn by 0x1597c74 ("##grip", "##tab",
+  "lockWindow"; the licence panel by 0x1599000: "showKeysystem", "keysystemNote"), called at 0x156e278 when 0x1573e7c of the singleton
+  (0x1574f78: a once-flag at E+0x26fca38, the object at E+0x26fca40, its amount the float at +0x78) is over 0.005; the DUI context is
+  E+0x2567210 (the getter 0x158f4a0). **nativeStart answers at once when E+0x26fc4e0 has bit 0** (0x156eb4c) -- "started".
+- **The dock's absence, found (12:30 UTC): THE IMAGE HOLDS THE CAPTURE'S NATIVE UI STATE.** The image is the capture's segment at the
+  authorize's entry, and that process had its UI up (the dock is drawn before the sign-in dialog): E+0x26fc4e0 = 01 ("started"),
+  E+0x26fc4e5 = 01 ("initialised"), E+0x26fca38 = 01 (the singleton's once-flag), and the licence's words with them
+  ("Global trial active" / "10d 12h 32m" at E+0x26fd619: 10 d 12 h 32 m before 01:33 UTC is the "10d 2h 57m" of 11:08). All unmasked:
+  they went over at every sign-in of builds 48-54. The UI starts in this process AFTER the sign-in (the overlay comes with the first
+  activity): it read "started" and started nothing. (The diag of 50 had read z3 as the dock: it is the PC-keyboard handle.)
+- **fix69 (build 55, run `51587265612`, success): `Kawaii-2.0.2-session-b55.apk`, 209,509,665 bytes, sha256
+  `8531f34c5f6fe0aa9182513a07155d114fe0ca16486424430c0292429571ad2b`** (removed since): `wSessionIn` keeps a copy of this process's
+  segment from right before the write (`gSession.before`) and says which words of the image differ from it; after the native
+  (`wSessionDiff`) the words go back to this process's own except those the native changed (neither the image's nor this process's:
+  the sign-in's block) -- all, or those of ranges, as the file `KawaiiDebug/session-restore` says (without the file nothing goes back).
+  **On the phone (12:49 UTC, pid 12069), the footprint of the transplant: 394 word(s) in 102 range(s)** (the first 28: E+0x2566978(3),
+  E+0x2566f50(4), E+0x2566f78(5), E+0x2566fa8(1), E+0x2566fc8(2), E+0x2566fe0(1), E+0x2567000(1), E+0x2567020(3), E+0x25670e8(3),
+  E+0x2567150(1), E+0x25671a8(1), E+0x2567200(1), E+0x2567210(12), E+0x256df40(4), E+0x256dfb0(1), E+0x256e370(3), E+0x26f9d38(26),
+  E+0x26f9e10(1), E+0x26fa9e8(20), E+0x26fab50(2), E+0x26fc4d0(1), E+0x26fc4e0(1), E+0x26fc4f8(2), E+0x26fc520(2), E+0x26fc538(1),
+  E+0x26fc548(1), E+0x26fc600(1), E+0x26fc630(1), ...), the native's own 61 in 16 ranges, of which 32 were left. **With "all": the
+  sign-in is accepted (`nativeAuthorize -> true`) and the application says at once "the session authorised: false"; `engine valid
+  false` from +10 s to +80 s.** So nativeAuthorizationValid reads words of the capture's state that the native does not write -- not
+  the begin's: in the capture the begin (cap-8072-1-beginauthorization, 4 s before the sign-in) had changed 29 words of the segment,
+  E+0x26f9d38(26), E+0x26f9e10(1), E+0x26fab50(2), which the authorize writes again. (The engine file on disk has no data for the
+  segment: the LOADs behind the first are filesz 0 -- it is packed; and the bypass capture of 12872 (23 Dec, 19:32) is no "before": its
+  UI was up too. The image against it: 80 words in 39 ranges, among them E+0x26fca38(1) and the licence's words at E+0x26fd618.. and
+  E+0x2709498..0x270bf80.) The natives are virtualised (nativeAuthorizationValid = a constant and a branch into the VM at 0x3845d38):
+  what the check reads cannot be read off the code.
+- **fix70 (build 56, run `51593759848`, success): `Kawaii-2.0.2-session-b56.apk`, 209,509,665 bytes, sha256
+  `dd41bd89b89101948de8995b2097680e74f8df0b9cc89a04fcbb2400f5ceecab`**: (1) the footprint is said whole, every range with the KIND of
+  each word on either side (before the write: z zero / n; the image: z / s under 0x10000 / m 32 bits / L more; never a value);
+  (2) `except:start-end` (or `-start-end`) in session-restore: never put back; (3) `windowSessionPeekNative(off, len)`: bytes of the
+  engine's data as hex for the diag, asked for the native UI's flags only (single bytes, two, a float: the word at E+0x26fc4d8 that the
+  sign-in's native writes is asked for its first byte only) -> "diag ui: 0x26fc4a0 .. | 0x26fc4d8 .. | 0x26fc4e0..e7 .. | 0x26fc690 ..
+  | 0x26fca38 .. | 0x26fcab8 .." every 10 s. The session test has "all", a range, an except range, the file's two ways of writing an
+  exception, and that asking again changes nothing. Installed by adb at 13:29 UTC while the phone was dozing; on it for the first
+  narrowed test the file session-restore says `26fc000-26fd000`. The kbi README is written through fix69 (it lives in /tmp/opencode/kbi).
+- **Open at 13:40 UTC:** which words of the footprint the check needs (the narrowed tests on the phone, each a relaunch: the flag page
+  first), then the put-back that leaves both the authorisation and the UI whole, as the default of the next build (the friend's phone
+  is to need no file); then the tab looked at in a game (the join, `print("hi")`).
