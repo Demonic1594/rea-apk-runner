@@ -2668,3 +2668,42 @@ the genuine sign-in refused; build 42 = fix53.** The user woke and installed b39
   needed). False with the engine at T and its table untouched: the address is not the cause either -- compare with pid 12872's
   accepted run (what differs in `beginauthorization`/`authorize`: the lease, the answer, the hwid line) before touching
   anything.
+
+**19zd. 24 Dec 2026, 00:05-00:20 UTC: build 42 on the phone -- three crashes, a refusal; the loader's real words; build 44 = fix55.**
+The user installed b42 at 23:54 (b43 = fix54 was built, run `51467354056`, never published: its signs were right, its look
+was in a straight line).
+- **The loader's words** (`KawaiiDebug/dumplinker`: the hook wrote the linker's four mappings to `KawaiiDebug/linker/`; copies in
+  `/tmp/opencode/b42x/`, disassembled with capstone 5.0.7 of the venv). After the second reservation's call (0x721353ba7c
+  -> `bl 0x7213514d40`; return 0x721353ba80): `cmn x0, #1 ; b.eq err ; add x25, x0, x21 ; cmp w22, #0 ; and x8, x25,
+  #0xffffffffffe00000 ; csel x22, x8, x25, ne ; b 0x721353b930` -- the drawing is BEFORE the call's own address, behind that
+  branch: `sub x26, x22, x24 ; add x8, x0, x23 ; mov x23, x0 ; sub x8, x8, #1 ; and x9, x26, x28 ; and x19, x8, x28 ;
+  sub x8, x9, x20 ; sub x8, x8, x19 ; udiv x8, x8, x27 ; add w0, w8, #1 ; bl 0x721353cff4 ; mov w8, w0 ; mov x0, x23 ;
+  madd x21, x27, x8, x19 ; sub x1, x21, x23 ; bl 0x7213514100 (munmap) ; add x0, x21, x20 ; sub x1, x26, x0 ; bl munmap ;
+  cmp x22, x25 ; b.ne 0x721353ba9c` (a third, conditional, there). The drawing function 0x721353cff4:
+  `paciasp ; stp x29, x30, [sp, #-0x20]! ; str x19, [sp, #0x10] ; mov x29, sp ; mov w19, w0 ; bl 0x721353246c ; tbz w0, #0,
+  +0x14 ; mov w0, w19 ; ldr x19, [sp, #0x10] ; ldp x29, x30, [sp], #0x20 ; autiasp ; b 0x72135397d4 ; mov w0, wzr ; ... ;
+  autiasp ; ret` = bionic's `__libc_arc4random_uniform_or_zero` (`libc/bionic/bionic_arc4random.cpp`: `ready() ?
+  arc4random_uniform(upper_bound) : 0`). The gap's call is before the second reservation: `mov w0, #0x1f ; bl 0x721353cff4 ;
+  add w22, w0, #1 ; ubfiz x24, x22, #21`.
+- **fix55 (build 44, run `51469786641`, success, ALL CHECKS PASSED):** `lfTakeRandom` follows the code from the return
+  address (unconditional `b` followed: 8 hops, 128 instructions) to the first `bl`; signs: the word before is `add w0, wN, #1`,
+  a `madd`/`msub` within eight instructions after, two of the calls after of one address; then the function's two first words
+  (`paciasp ; stp`) become `mov w0, #0 ; ret` until the report. Checked against the dump in Python: the call at 0x721353b958,
+  16 instructions and one branch from 0x721353ba80. `lfLastState`: a reservation made while the engine lies elsewhere is
+  "not again" (b42: three arms in one process). The test's sequence has the branch and two munmaps.
+- **The crashes (3 of b42's 6 processes):** "CRASH: signal 11 (SIGSEGV): at address 0x0, instruction <minihook_stub + 0x7aec>
+  (= wGotSlot + 0x20), lr <minihook_stub + 0x78ec> (windowHook)" on the main thread: `wEngineBase()` answered 0 while
+  `windowReady()` answered 1 from its cache. `windowHook` returns at a NULL base now.
+- **The refusal in b42 went through the 2.0.1 path:** the slots were made ours with no "session's window alone" in the line:
+  `windowReady()` became 1 -- the engine of 2.0.2 answers "the places are 2.0.1's and the caves zero" once its code is whole
+  (the "no window" lines are from the first second). So 2.0.2's engine has 2.0.1's words at the five places (worth knowing
+  for the stubs), and the genuine sign-in was refused with the slots ours by that road too. `windowHook`: for the engine of
+  2.0.2 nothing is hooked without `KawaiiDebug/session/session.bin`, whichever road.
+- **In b42 the engine lay at T + 0x54000, 0x7b000, 0xfc000, 0xa5000, 0xc2000, 0xb7000** (six processes: the 266 positions),
+  and the loading thread was Tasks-1 itself in pid 4723 ("by thread 4752": `oj.d.n` goes through NoKey too since fix52, so
+  whichever of the two sites calls System.loadLibrary first loads).
+- **Build 44:** `Kawaii-2.0.2-session-b44.apk`, 209,493,281 bytes, sha256
+  `039e8a0fb3e31b8ce9da6591dc39032aec6d2e74cad27e8ffc3cf870f79678c5` (b42 removed; b43 was never published). The phone at
+  00:20 UTC: `loadfix` = 8, no `dumplinker`, `capture-java` on, genuine; `capwatch2.sh "build 44/fix55"` watches. The user
+  is told (00:19) to update to b44, sign in genuinely, stop and say what the dialog said.
+- **capture-out: 94,318 entries** (37.6 GB free).
