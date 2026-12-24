@@ -3382,3 +3382,71 @@ and the native UI asks Java for NOTHING when the Editor or the Files tab opens.*
   service loop is idle: Java -> native events traced too (KawaiiNativeUi's `a(int, int, String)`), the `connected` byte's way
   (which thread walks the records: engine+0x156bfe0), the DUI's strings for its states ("fullEditorLoaded", "Working",
   "Untitled.luau" at engine+0x345da1), the engine's threads at the capture of a GENUINE 2.0.2 run against ours (`/proc/<pid>/task`).
+
+**19zu. 24 Dec 2026, 18:40-20:15 UTC: why the tabs waited -- found in session.c and mended (build 71): the capture's JNI handle at
+engine+0x26fc470; the looks of build 70; the Editor, Files, Scripts and A.I. load; a script: `onNativeRequest` comes, `nativeQueue`
+refuses the permit.**
+- **Build 70 = fix86** (run `51655442573`, success; `Kawaii-2.0.2-session-b70.apk`, 209,521,953 bytes, sha256
+  `daae53dc0d1569dcc19a3f6218e6df863c716bab86f7b1f5b323ead17c5b66e9`; superseded by 71): the looks. `windowThreadStacksNative`
+  (minihook.c `stkLookAt`): one real-time signal (SIGRTMAX-2, whose disposition was the default's; SA_RESTART) to every other thread;
+  the handler walks the chain of frame records from x29 and keeps a thread's places when one lies in the engine's code; one line
+  "threads:" per such thread in minihook.log (tid, name, state, cpu ticks, places as E+0x / libc+0x / the address). Asked by the diag
+  ticker while the file `KawaiiDebug/thread-stacks` is there. `mini/test/stacks_test.c` runs it on this box (three threads named with
+  their chains, a fourth in libc's pause() not named; the threads go on). On the phone it named ONE thread of the engine's (the UI's
+  thread, 11968 "Thread-23") of the engine's fifteen or so: a chain is broken by any function without a frame record (the VM's code);
+  **since 20:05 the handler also looks through the thread's stack (from sp, 128 KiB) for words that are places in the engine's code
+  and says them ("[on its stack: ...]") -- not built yet** (72). With the file `ui-trace` the engine's slot for `pthread_create` is ours
+  (`wPthreadCreate`): each thread the engine starts is said with the call's place, its function, its argument, its id and its end. The
+  diag line "ui" reads the byte at engine+0x26fd4a0 and the frame loop's flags; "ui queue" the record queue (its pending count at
+  engine+0x26fc688: 0 means all consumed), its surface, its dirty flag. patch_nokey **P23** wraps the senders of KawaiiNativeUi's events
+  (`NoKey.uiEvent`: "ui event:" lines): in 70 and 71 five (a(III,String), a(IIFF), a(I,String,Object), a(String,String,Z,I) = type 12,
+  a(String,JSONObject) = type 13); the three-argument helper a(II,String), through which the types 4 to 11 go, is wrapped since the tree
+  of 72. The file `KawaiiDebug/peek` (lines `OFFSET LEN`, `@OFFSET LEN`, `!ADDRESS LEN`, hex, LEN <= 64) makes a tick say bytes -- its
+  refusal of the block 0x26f0000..0x26fc000 was written inverted in 70 and 71 (it says nothing for any engine offset): right in the tree.
+- **Three facts before the find.** (1) The "connected" byte the diag read as 0 (engine+0x26fc4a0) is another object's: the handler
+  (engine+0x15979d4) stores at engine+0x26fd4a0, where it reads 1. (2) The workspace's tabs are documents of the DUI's own ("generation",
+  "loading", "message", "hasNext", "entries", "fullEditorLoaded"), asked of Java by `KawaiiNativeUi.onNativeRequest(id, name, json, async)`
+  -> `NativeWorkspace.a(name, json, async)` -> event 12, and pushed by Java as the named JSON of event 13 (ten callers in
+  NativeWorkspace); the "Lua UI" (`controller.luau`, `onNativeUiBootstrap/Poll/Request`) is another interface, off by default (the pref
+  "interface" = "native"). (3) Neither the world's pace (`world-rate` 1 at 19:15 UTC: the Editor still turns at +86 s) nor the stretch of
+  the long sleeps (off at 18:55 and 18:58: the same) is what stops the tabs.
+- **The find.** The JNI trace of 69 had it unread: in the whole process the engine asks Java for 88 method ids and never one more --
+  Roblox's 60 and its own 28 `onNative*` -- although the native UI's `nativeStart` (engine+0x156a7cc) looks up NINE calls into
+  `KawaiiNativeUi` (`onNativePutPref` -> engine+0x26fc468; `onNativeAction`, `onNativeKeyboard`, `onNativeHaptic`, `onNativeClipboard`,
+  `onNativeSetClipboard`, `onNativeExecute`, `onNativeRequest`, `onNativeImage` -> engine+0x26fc478..+0x26fc4b0; in the capture's image
+  they hold the ids) whenever engine+0x26fc470, the class reference it makes, is empty (0x156a9c0..0x156ad5c: NewGlobalRef, then
+  GetStaticMethodID nine times; a missing one is logged "Missing upcall %s%s"). It was not empty: `wSessionApply` (session.c) writes a
+  handle-like word of the capture into every word where this process holds no handle of its own -- there it held 0 -- and
+  `wSessionRestoreAt` never put a handle-like word back. So after a session's sign-in engine+0x26fc470 held the capture's class handle
+  (0x5cca: the number of build 58's "attempt to remove stale Global 0x5cca (should be 0x5cc6)"), `nativeStart` skipped its lookups, and
+  the DUI could ask Java for nothing: every tab waited for a document that had never been asked for, and Execute had no id either. (Why
+  66's Editor loaded once: in that launch the UI's start ran before the window was armed, with nothing of the capture's in the segment.)
+- **The mend (build 71 = fix87, run `51656354556`, success): `Kawaii-2.0.2-session-b71.apk`, 209,521,953 bytes, sha256
+  `350cf8d3f58aa187ccf72cddfe6c9bf51f0c1b1cd7b17bca18b511f1c02a5a36`**, installed at 19:58 UTC: in `wSessionRestoreAt` a handle-like word
+  goes back like any other unless this process had a handle there too (the one case `wSessionApply` keeps it); `session_test.c` has the
+  case (a capture's handle written over a zero goes back to the zero; one the native changed stays; where this process had a handle the
+  word is left). On the phone (pid 21135): after the put-back "349 word(s)" (four more than before) the engine asked for the nine
+  (19:58:48.522-526), then made the UI's thread. **The Editor** with its tab "Untitled.luau" and the saved `print("hi")`, the toolbar and
+  Execute (19:59:57); **Files**: Scripts / Autoexec / Workspace, the real listing (the folders "AI", "JJZ", the script "Small Server");
+  **Scripts**: the hub ("4 sources", the cards "Infinite Yield", "Cobalt", "Page 1 - Featured"); **A.I.**: "Sign in with ChatGPT" /
+  "Use an API key" (20:01). Settings not looked at.
+- **A script in a game ("[UP] Just a baseplate.", 20:03-20:05 UTC):** the join is fine (`engine valid true` after it; `onNativeAutoexec`
+  asked, "autoexec: scripts handed to native = 1"). Execute: `onNativeRequest(20, string(6), string(64), 0)` came from the DUI's thread
+  (the upcall works), then `exec: begin file= Untitled.luau`, `nativeBeginExecution challenge[0..1]`, "a permit was made around the
+  engine's challenge (237 bytes)", **`nativeQueue REJECTED: A fresh execution permit is required.`** What NoKey.execute hands over: the
+  six lines "KAWAII-EXECUTION-V1", a session line, the two challenge parts, now, now + 20 -- and the session line is RANDOM
+  (`sSessionLine` is set only by the 2.0.1 flow; in the session flow it is null): the captured lease's seventh line (a 64-hex line; the
+  lease is 7 lines: a header of 20, two of 64 hex, issue, expiry (+120 s), two of 64 hex) is what the permits echo. The vendor's permit
+  comes from its server (`n2.a(Context, String, String, Z)`: the challenge in a JSON POST to `n2.e()`, the answer's `permit` base64 and a
+  64-byte output -> `nativeQueue`), bound to the server's session (`n2.o`), which the transplant does not give Java.
+- **Next:** (1) the permit: the captured lease's seventh line as the session line (`sSessionLease` is in NoKey already) -- and if the
+  refusal stays, the other five checks (2.0.1 forced lines 1, 2, 4 and 6 by stubs in code that 2.0.2 has virtualised); pid 8072's
+  captures hold five GENUINE runs of a script (`cap-8072-N-begin`, `-queue`, N = 1..5, 24 Dec 01:40-01:48 UTC: with their permits, stacks
+  and the engine's segment; the heap of N = 1) and `emuloc/runs202.py` replays them (PID=8072 NATIVE=queue); (2) build 72: the peek
+  file's inversion, the stack look, the wrapper of a(II,String), the diag line "ui" with engine+0x26fc468..0x26fc4c8; (3) the friend's
+  phone: 71 and the same files.
+- **On the phone now:** build 71; `ui-trace` (the JNI and thread traces), `diag`, `notif-log`, `notif-probe`, `offline-auth`,
+  `patch-engine`, `account.txt`, `session/`, `world-rate` 1000 as before; `thread-stacks` and `peek` removed; the application stopped
+  (20:15 UTC) so that the user's launch starts fresh. /sdcard/apks: b70, b71 (KEEP was set), b24, the vendor original, base.apk.
+- **Two slips, told so that they are not repeated:** a listing of nokey.log printed a file name of Roblox's that carries the device's
+  ANDROID_ID (19:01 UTC), and a logcat dump printed the vendor's push registration (19:17 UTC: a filter too wide). Nothing written.
