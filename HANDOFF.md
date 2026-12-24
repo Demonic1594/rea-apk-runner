@@ -3450,3 +3450,63 @@ refuses the permit.**
   (20:15 UTC) so that the user's launch starts fresh. /sdcard/apks: b70, b71 (KEEP was set), b24, the vendor original, base.apk.
 - **Two slips, told so that they are not repeated:** a listing of nokey.log printed a file name of Roblox's that carries the device's
   ANDROID_ID (19:01 UTC), and a logcat dump printed the vendor's push registration (19:17 UTC: a filter too wide). Nothing written.
+
+**19zv. 24 Dec 2026, 20:05-21:00 UTC: builds 72 and 73 -- the permit's session line and its times are not what the engine
+refuses; what the emulator and the old logs say of a script's natives; the state at the end of the night.**
+- **Build 72 = fix88** (run `51660256483`, success): the session line of the permit is the captured lease's seventh line (said by
+  its shape only: "the captured lease has 7 line(s); its seventh is a 64-hex session line: true"); the thread look also reads a
+  thread's stack when its chain of frame records is broken; P23 wraps the six senders (the three-argument helper a(II, String) among
+  them: the types 4 to 11 are logged); the diag line "ui" reads engine+0x26fc468..0x26fc4c8; the peek file's refusal of the block
+  is as meant. **Build 73 = fix89** (run `51664091261`, success): `Kawaii-2.0.2-session-b73.apk`, 209,521,953 bytes, sha256
+  `9e68793ee3395b232cc44566a632edda18d3087f582896f4e71bb98849b0aae7` -- the one on the phone. In a session's process `NoKey.execute`
+  tries two permits: the first written with the world's clock, and when that is refused one more challenge and a permit written with
+  the device's clock.
+- **In a game ("[UP] Just a baseplate."), builds 71, 72 and 73:** the DUI asks `editor {"action":"documents"}`, `{"action":"read"}`,
+  `{"action":"execute"}` (event 12), `NoKey.execute` runs, `nativeBeginExecution` gives its challenge, and `nativeQueue` answers
+  **"A fresh execution permit is required."** every time: with a random session line (71), with the lease's (72: at +177 s and at
+  +515 s after the sign-in), with the permit's times from the world's clock (1798076006) and from the device's (1798145765) (73).
+  So neither the session line nor the times are the refusal's cause.
+- **A forged permit IS accepted by 2.0.2's engine when the sign-in was genuine:** nokey.log of 23 Dec 19:32:59-19:33:19 (build 33,
+  pid 12872: the vendor's own sign-in with the user's key, "nativeAuthorize -> true"; then `NoKey.execute`): "nativeQueue(Untitled.luau,
+  11 chars, permit 237 bytes) -> null in 91 ms" five times. So the six lines as NoKey makes them (a random session line, the two
+  parts of the challenge, now, now + 20) pass the engine's checks in a process whose lease the engine verified itself; in a
+  session's process (the lease transplanted) something else is missing.
+- **The vendor's way** (`n2.a(Context, String, String, Z)`, decoded): the session (`n2.o`, `n2.n`) renewed if old; `q(ctx)`; the
+  challenge in a JSON (`c2.a`) POSTed to `n2.e()`; the answer's `permit` (base64) and an 80-byte value (`n2.a(json)`) go to
+  `nativeQueue(source, fileName, permit, output)`; 403 -> a renewal and one retry. The JNI calls of the genuine queue of 22541:
+  GetStringUTFLength x2, GetArrayLength x4, GetStringUTFChars x2, GetByteArrayRegion(permit, 0, 237), GetByteArrayRegion(output, 0, 80).
+- **The emulator on a script's natives (2.0.2, pid 12872's truth; `emuloc/out/t202-begin.out`, `t202-queue.out` of 23 Dec):**
+  `begin` reads 32 bytes of /dev/urandom, the clocks four times, getpid, gettid, and leaves 16 bytes at engine+0x26fc428..0x26fc460
+  (the pending challenge); x0 = 0x110010 after 21 M instructions. `queue`: x0 = 0 after 277 M instructions and 54 calls (the clock
+  six times raw and once through libc, the pid twice, the permit and the 64-byte output by GetByteArrayRegion, malloc x5 ...); it
+  leaves 44 bytes at engine+0x26f96c8..0x26f96f0 and engine+0x26fab60..0x26fab75. With the sign-in's segment transplanted over
+  that later state (`s202-queue`, `s202a-queue`): x0 = 0x110000 after 14 M instructions, "Execution authorization is invalid, expired,
+  or already used." -- refused before the permit is read. With the world's clocks shifted by 5 s or more, either way
+  (`clockshift*.out`): x0 = 0 after 496,097 instructions and two mutex calls. `cap201/qrun.sh NAME PID CALLNO NATIVE [ctx.py's
+  arguments]` replays a capture the truth's way; it answered at once (48 instructions) for pid 22541, whose engine did not lie at
+  0x4000000000 (0x7a71855000) -- probably a capture of 2.0.1's. `cap201/capdiffq.py PIDDIR native A B`: what differs in the engine's
+  data pieces between two captures: pid 8072's genuine runs (queue 2, 3, 4, 5, 24 Dec 01:47-01:48 UTC) differ in 50 to 218 bytes
+  of the data segment from one another (mostly engine+0x26fd900.. and the block's engine+0x26f7a80.., 0x26f96c0..).
+- **A decoded lease lies at engine+0x26fa9e8 (20 words)**: in 12872's genuine state the lease's issue time is at engine+0x26faa98
+  (the expiry is not stored as itself); the capture of 8072 has OTHER values there at its authorize's entry. Whether a session's
+  process holds the CURRENT lease's decode there after its native authorize is not known (nothing of the block is read by the diag).
+- **`capture-exec` (the native-side capture of begin and queue) breaks the sign-in:** with it the hook patches the two natives'
+  entries ("capture: armed; 2 of 9 natives are caught") and both hand-overs of a launch were refused ("nativeAuthorize -> false");
+  one launch did not get past the splash. The file is off. A capture of a session's own refused queue -- what the emulator would
+  need to find the missing state -- is still to be made (the Java-side `capture-java` captures at `queueExecution`, which
+  `NoKey.execute` does not go through).
+- **Slips of this stretch (all in tool outputs, nothing written to a file or the repository):** (1) a search of 22541's Java heap
+  printed 32 hex of an expired permit's session line (23 Dec); (2) at 20:58 UTC a comparison of the decoded lease's 20 words at
+  engine+0x26fa9e8 printed them in clear -- of 12872's genuine run (23 Dec, a lease that lived 120 s) and of 8072's entry image
+  (the values the capture had there BEFORE its sign-in: whose they are is not known). Rule for what follows: the block is compared
+  by offsets and "same or other", never printed.
+- **State at 21:00 UTC:** build 73 on the phone, the application stopped; the flags: `ui-trace`, `diag`, `notif-log`, `notif-probe`,
+  `offline-auth`, `patch-engine`, `account.txt`, `session/`, `world-rate` 1000, `loadfix` empty; /sdcard/apks: b73 alone of the
+  session builds. The tree in /tmp/opencode/kbi is that of fix89 (its README has 70 to 73). The kbi README's build 73 entry and
+  this section are the last changes.
+- **Next:** why a script's permit passes after a genuine sign-in and not after the transplant: (a) the decoded lease at
+  engine+0x26fa9e8 and the times beside it in a session's process -- `windowSessionPeekNative` from the diag can say whether the
+  words there are zero, the capture's or other (by a hash, never the value); (b) the genuine `beginauthorization` four seconds before
+  the authorize (what it leaves in the block: compare pid 8072's beginauthorization-entry and authorize-entry images by offsets);
+  (c) `--then` in the emulator: the transplanted authorize (ownT: 25 min on the box), then begin and queue in the state it left,
+  with `--then-java` for the permit; (d) the vendor's 80-byte output value (the truth passed with 64 zero bytes, so not it).
