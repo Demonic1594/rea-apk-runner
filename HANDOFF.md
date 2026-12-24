@@ -2878,3 +2878,17 @@ mapped; fix60 (build 47).**
 - Every other read of the engine's memory in the load window? `tryPatch`/`findWrapper` and the window's stubs run after the
   load has returned (the engine whole); `wEngineVersion`, `engineBase`, `notifEngineRange`, `lfEngineBaseNow` and the capture's
   base read the maps only.
+
+**19zk. 24 Dec 2026, 02:17-02:32 UTC: build 47 published; a standby build 48; the emulator's check of the new session's file.**
+- **Build 47 = fix60** (run `51489442008`, success, ALL CHECKS PASSED): `Kawaii-2.0.2-session-b47.apk`, 209,497,377 bytes,
+  sha256 `35a72399d3a6babc6e335fb5a6749357b3739260ce7a44f19da5cdcc1157242d` (b46 removed). The phone in bypass mode: the
+  corrected session's file (sha256 b36c1aa9..) at `KawaiiDebug/session/session.bin`, `loadfix` empty, `capture-java` off.
+  The user is told (02:18) to install b47 and run the bypass test (no sign-in typed, into a game, `print("hi")`).
+- **A standby, build 48 = fix61** (run `51492206922`; not published unless wanted): `windowSessionWorld` -- the world of the
+  session (the capture's clock, pid, tid) on BEFORE the native starts, as in the emulator's replays; in 47 the world comes
+  with the data at the native's first malloc, and the calls of the native's prologue before it are answered with this
+  process's on the first attempt of a process (its thread carries a "log" filter); the renewal's thread already carries the
+  world. If 47's first attempt is refused and its renewal accepted, 48 is the fix.
+- **The emulator's check of the file, in the background:** `PID=8072 SESSION=/tmp/opencode/priv/newT/session.bin CALLNO=1
+  runs202.py ownT-8072` (the authorize of capture 8072 replayed with the session applied at its first malloc, the world's
+  clocks): started 02:26:41, limit 50 min (`/tmp/opencode/emuloc/hunt2.log`). Not on the critical path.
