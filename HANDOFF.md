@@ -3510,3 +3510,10 @@ refuses; what the emulator and the old logs say of a script's natives; the state
   the authorize (what it leaves in the block: compare pid 8072's beginauthorization-entry and authorize-entry images by offsets);
   (c) `--then` in the emulator: the transplanted authorize (ownT: 25 min on the box), then begin and queue in the state it left,
   with `--then-java` for the permit; (d) the vendor's 80-byte output value (the truth passed with 64 zero bytes, so not it).
+- **21:00 UTC, one more try with the file `session-restore` = `26fc000-26fe000`, `2566f00-2567300`, `2709400-270c000`** (so
+  that only the native UI's own words and the start-up's done flags go back, and the rest of the segment stays as the capture's
+  image and the native left it: 338 word(s) put back instead of 349): sign-in accepted, `engine valid true`, the nine upcalls
+  asked, the Editor open in a game -- and `nativeQueue` still "A fresh execution permit is required." for both permits. So the words
+  outside the block that the default put-back restores are not the cause either. What is left against a genuine sign-in: the
+  6018 pointer words (this process's own where the capture's had theirs), the capture process's HEAP, and the vendor's
+  `nativeBeginAuthorization` four seconds before the authorize, which a session never runs. The file is off again (the default set).
