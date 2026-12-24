@@ -3185,3 +3185,73 @@ and 56 put words back after the sign-in -- "all" makes the engine say the author
 - **Open at 13:40 UTC:** which words of the footprint the check needs (the narrowed tests on the phone, each a relaunch: the flag page
   first), then the put-back that leaves both the authorisation and the UI whole, as the default of the next build (the friend's phone
   is to need no file); then the tab looked at in a game (the join, `print("hi")`).
+
+**19zq. 24 Dec 2026, 13:40-15:20 UTC: the narrowed put-back keeps the sign-in valid; the UI's start raced the sign-in (fixed); a wrapper
+that failed verification (57); the UI's start crashes, then hangs, on the real display (58); a start-up race in the hook (59); build 60
+on the agent's invisible display: the native UI starts and draws its dock; build 61 = the defaults.**
+- **Build 56 on the phone (13:36 UTC, pid 28182), the file `26fc000-26fd000`: THE SIGN-IN STAYS VALID** (239 words put back, 18 of the
+  native's left; `nativeAuthorizationValid` true at +4 s, `engine valid true` from +10 s) -- the check needs no word of the flag page.
+  The dock still not drawn, and `diag ui` says why: every flag zero at +10 s (started 0x26fc4e0, the singleton's once 0x26fca38,
+  0x26fc4a0). The timing: the overlay is created at the START of `KawaiiLuaBootstrap.attach` (`a(activity, bridge, 0)` ->
+  `KawaiiLuaOverlay.a` -> u2, BEFORE the patched gates that wait for the sign-in); `u2.e()` ran at 13:36:57.680, between the write
+  (57.377) and the put-back (57.872): `u2.onAttachedToWindow -> KawaiiNativeUi.a()` -> nativeStart read the capture's "started" and
+  returned at once; then the put-back wrote 0 there. Java says started (ak, L), the engine never was. The footprint of the transplant
+  said whole by 56: 394 word(s) in 102 range(s); `cap201/xref.py` names the code that references each word (a linear sweep of adrp +
+  add/ldr/str): 0x26fc4d0..0x26fd000 and 0x26fd238..0x26fde00 are the native UI's (referenced from 0x1560000..0x1600000 only), the
+  tables at 0x26fc6d0..0x26fce70 and 0x26f9d38.. have no direct reference (filled in loops, or the VM's), 0x2566f50..0x2567270 mostly
+  the UI's too (the DUI context at 0x2567210), 0x26f9d38..0x26fab60, 0x256df40, 0x256e370 and 0x2709498..0x270bf80 none or other
+  code's. The file session-restore also takes `except:start-end` (or `-start-end`) from 56: never put back.
+- **fix71 (build 57, run `51599477011`): the native UI's start waits for the sign-in.** patch_nokey P21: `KawaiiNativeUi.a()Z` (the
+  start: it calls nativeStart) becomes `a$orig()Z` behind a wrapper that asks `NoKey.uiStartGate()` first =
+  `windowSessionWaitNative` = the hook's `windowWait()` (while a window is open: windowOut puts the words back BEFORE gWindowIn goes).
+  nativeStart's first act is its check of "started" (0x156eb4c), before any malloc: the hook's holding of the other natives at their
+  first malloc never reached it. **Build 57 on the phone (14:03 UTC): NO OVERLAY AT ALL** -- "Verifier rejected class KawaiiNativeUi:
+  [0x3] invoke-super/virtual can't be used on private method": a$orig had been made private; the vendor's attach caught it ("IDE
+  attachment failed"). **fix72 (build 58, run `51601162132`, success): `Kawaii-2.0.2-session-b58.apk`, 209,509,665 bytes, sha256
+  `d6a4ddb5e94ebe7188e18a2b0338f7d098d1b5745a60babb4059d9a247b4d135`**: a$orig keeps a()Z's access; check_apks looks for the wrapper
+  (invoke-virtual {p0} -> a$orig()Z) and that a$orig is not private and calls nativeStart; `dalvik_lint.py` has the rule in general (the
+  kind of every call against its target's access, when the target is in the dex: it finds 57's fault on 57's own APK).
+- **Build 58 on the phone:**
+  - 14:14 UTC (pid 30092), the file `26fc000-26fe000`: the sign-in is over when the start runs (the gate holds), the UI STARTS, and
+    0.06 s after the put-back the main thread dies: memcpy(dst = 0, n = 0x24) from engine+0x139f1b4 (the frames: 0x156a93c after
+    `bl 0x156b798`, 0x156b824 = `bl 0x156bbcc(0x2566f58, ..)`, 0x156bc48): 36 bytes copied into a pointer that is this process's own
+    (null: the capture's was a pointer, so masked) at a length that is the capture's -- E+0x2566f50..0x2566f68 (n>s n>m z>s z>s), not
+    in that file's set.
+  - 14:17 UTC (pid 31844), `all except:26f9000-26fc000` (345 words put back): sign-in valid, and THE MAIN THREAD HANGS right after
+    (Roblox on "Loading...", ANR "Input dispatching timed out"; no "attach:" line; the diag ticker never said a word: its first call
+    into the engine waits with the hung thread). 14:27 UTC (pid 12952), `26fc000-26fe000 2566f00-2567300`: the same hang. On the
+    ANR's close ART died with "JNI ERROR (app bug): attempt to remove stale Global 0x5cca (should be 0x5cc6)" (the shutdown's).
+  Where the thread hung could not be read: debuggerd wants root, `dumpsys activity lastanr` has no stacks.
+- **fix73 (in 59): the record of a hung main thread.** The ticker looks at the screen FIRST of all (a call into the engine would wait
+  with the hung thread); at two looks in a row without an answer it writes the main thread's Java stack and sends SIGSEGV to that
+  thread (`windowThreadSignalNative(tid, 11)` = tgkill): the hook's handler writes its record (nCrashSay), then the signal goes on as
+  any crash (the process ends: it was hung). **Build 59 (run `51604606040`, success) on the phone (14:33-14:37 UTC): three launches,
+  three deaths 4 s in** -- SIGSEGV in the hook: `NoKey.startup -> notifStart -> notifEnterNative -> windowHook -> wGotSlot` read at
+  0x79aea77000: `wEngineBase()`'s FALLBACK (the loader's own read-only pages of the file's head, in /proc/self/maps a moment and taken
+  away the next; build 44 read at 0x721513f210 the same way). b59's timing put the start-up into it every time.
+- **fix74 (build 60, run `51608277412`, success): `Kawaii-2.0.2-session-b60.apk`, 209,513,761 bytes, sha256
+  `d0a02a8dac36f180c010a493d4984506f2abc4caa38380178e6a2c1bace88ab8`**: `wEngineBaseFirm` (a first page that is MAPPED: msync answers
+  -ENOMEM for a page that is not; an executable first segment wanted, up to 3 s waited -- "waited 20 ms for it" at every launch);
+  windowReady reads through a mapped page only; windowHook under a mutex. The file `KawaiiDebug/sleep-stretch-off`: no long sleep made
+  longer (a test). **On the phone:** with `26fc000-26fe000 2566f00-2567300` and the stretch off (14:54, 14:55 UTC: pids 991, 3706): no
+  hang, and a crash 0.8 s after the put-back on an engine thread named "Main": the routine at 0x156fc10 calls 0x2468b60 (a function-local
+  static's accessor: guard E+0x270b460, pointer E+0x270b458) and reads [0]: the guard came from the capture (E+0x270b460 z>L: "made"),
+  the pointer is this process's own and null -- the top of the segment (E+0x2709498..0x270bf80) holds "done" flags of the start-up.
+  **With `all except:26f9000-26fc000` and the stretch off (15:01 UTC, pid 10987), launched by the bridge on the AGENT'S DISPLAY
+  (`android_launch_app`, background mode: display 8, the app a band of 1440x665; `dumpsys activity activities` shows it): THE NATIVE UI
+  STARTS and the dock is drawn** (`diag ui: 0x26fc4e0..e7 0100000001010000`, `0x26fca38 0101`; `android_adb_screenshot`: the vendor's
+  dark tab with its chevron at the right edge); the authorisation lapses from +80 s (the stretch is off). **With the stretch ON (15:05
+  UTC, pid 13583): engine valid true from +10 s to +363 s, the UI started, the dock drawn, no hang, no crash.** Build 58's hang did not
+  come back on the agent's display. A tap on the tab through `input -d 8 tap` opened nothing.
+- **fix75 (build 61, run `51612210341`): the built-in set.** Without the file the words go back as `all except:26f9000-26fc000`; a file
+  still overrides; `none` puts nothing back. The test has both. Open at 15:20 UTC: build 61 on the USER'S display (the hang of 58 was
+  only seen there; the recorder is in), the dock touched (a tap, a drag: the workspace), a game joined and `print("hi")`.
+- **The Android bridge of and-code (`and-code-android`, the user's suggestion at 14:29): `android_adb_app_logs`** (one package's
+  crashes and ANRs with the tombstone's registers and frames), **`android_adb_screenshot`** (the agent's display in background mode;
+  saved under /workspace/.and-code/android-bridge/screenshots/), **`android_launch_app`** (there: the user's screen stays theirs),
+  `android_adb_ui_dump` (the user's display only: "not on screen" for an app on the agent's), `android_status` (displayId of the agent's
+  display). The venv has pillow now (crops of screenshots). `cap201/waitawake.sh` waits for the screen on and the keyguard away.
+- **A slip, told here so that it is not repeated:** at 14:20 UTC a grep over minihook.log without a date printed OLD lines of a build
+  before 36 into the tool output -- lines of the hook's own "jni:" diagnostics of that time, which wrote the device's ANDROID_ID in
+  clear (the rule of 14 Dec closed that from build 36 on). They are in the phone's minihook.log still (history, not this build's
+  writing); every grep of that file since is by a launch's line or with today's date. Nothing of it went into the repository.
