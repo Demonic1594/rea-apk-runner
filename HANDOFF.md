@@ -2782,3 +2782,23 @@ the refusal; build 46 = fix57 (the start-up of the hook library waits).**
   is the hook library loaded from the app's data directory (`System.load(path)`: its line in the maps is not in the APK's lib
   directory; the classloader namespace permits the app's data dir), which needs the file copied there at a start before.
   If accepted: "sigearly" / "patchearly" say which part of the start-up it saw, and the fixed address stands with it.
+
+**19zg. 24 Dec 2026, 01:15-01:30 UTC: the emulator stopped; a fast session's file; a standby build 47.**
+- **The emulator is too slow to drive this search:** the replay of the refused sign-in of capture 24210 (1.4 G instructions)
+  ran 50 minutes and timed out (`runs202.py`'s limit; well under a million instructions a second on this box); the job was
+  stopped. The user offered phone tests instead: each launch is three minutes and the switches (below) make it one variable.
+- **A session's file without the emulator:** `/tmp/opencode/emuloc/newsession_fast.sh PID [OUTDIR]` -- the hook writes the
+  engine's mappings before the native runs, so the data segment at the entry of the authorize is the capture's own dump
+  (`engine-<pid>/zstd.2564000.rw-.1000.bin` + `zstd.2565000.rw-.1a9000.bin` = 0x1aa000 bytes), `capture-arrays.py` reads the
+  lease and the answer out of the saved pieces, `mksession.py` makes the file (a dry run on capture 13911: 1,772,623 bytes, a
+  minute). It skips `newsession.sh`'s replay (that the authorize is the accepted one: the phone's log says) and
+  `aftercapture.sh`'s three replays (own / challenge / moved contexts): those can run afterwards as a cross-check.
+- **Build 47 = fix58/59 (standby, run `51482897942`; the first try, fix58, failed at javac: `FileOutputStream` not imported):**
+  the file's word "datapath" makes `preloadHook` copy the hook library into the application's data directory
+  (`files/.k/librsu.so`) and load it by its path (`System.load`): its line in the maps is then not in the APK's library
+  directory; the property `nokey.libdir` tells the hook where the engine's file is (`lfEngineSpan`, weak
+  `__system_property_get`: the box's compiler is musl's). If the data directory is not permitted to the classloader's
+  namespace, the hook is loaded from the APK as before (the log says which). For the case that launch 3 of build 46 is refused:
+  then the engine objects to the library's presence at its start, not to its doing. Stamps "47 (fix58)" / "47/fix58".
+- **Waiting at 01:30 UTC:** the user has not launched build 46 yet (`loadfix` = 6: launch 3 = the fixed address with the hook
+  library's start-up waiting for the engine's load).
