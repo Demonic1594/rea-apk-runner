@@ -3347,3 +3347,38 @@ Editor opens (build 66); the built-in range (67, 68); the JNI trace still blind.
   the device's ANDROID_ID and a fake one in clear (19zq had the same slip). Since: minihook.log is read from a launch's own line
   (the last "init: build" line) on, never by the clock.
 - The user is told (17:58): the gate is beaten, build 66 loads the editor; to try `print("hi")` in a game.
+
+**19zt. 24 Dec 2026, 18:15-18:40 UTC: the built-in range right (build 68); the JNI trace sees the engine's callbacks again (69) --
+and the native UI asks Java for NOTHING when the Editor or the Files tab opens.**
+- **Build 68 = fix82** (51641591471, success; `Kawaii-2.0.2-session-b69.apk` is 69 = fix83, 51643780459, success: the installed one):
+  the built-in range [engine+0x139b368, +0x139b370) holds the return address: the check's three readings "-> the world", no line,
+  without any file. **The Editor, though, showed its toolbar over a spinner** (opened at +125 s; still at +158 s) where in 66 it had
+  loaded at the first open (Untitled-1). Not repeatable at will: the difference between the two launches is not known (66 had the
+  file, the range 139b360-139b374, the same call site).
+- **Build 69 = fix83: the JNI trace mended.** The engine's asks of its callbacks are recognised by their NAME (`onNative*`),
+  wherever the call comes from: build 68's addresses showed every ask of the process -- Roblox's (getLocale, getUserId, ...) and
+  the engine's 28 -- returning to ONE place in another library (0x75e..9a70c: a library's base plus 0x9a70c; libroblox's, by its
+  neighbours), never to the engine's own mappings. So the engine calls Java through Roblox's JNI helper, and no return address of
+  it lies in the engine: the filter of 63-68 could never pass.
+- **What the trace says in 69 (the launch of 18:33 UTC, five minutes, the workspace opened at +82 s, the Files tab at +3 min):**
+  28 asks at the engine's load (+2.5 s), and ONE call: `onNativePurchaseState(2) -> -` at +2 s. Not one `onNativeUiBootstrap`,
+  `onNativeUiPoll`, `onNativeUiRequest`, `onNativeFilesystem`, `onNativeHttpRequest`, `onNativeDrawing`. **The native UI asks Java
+  for nothing**: the Editor's spinner and the Files tab's placeholder rows (Scripts / Autoexec / Workspace) and the Scripts tab's
+  placeholder cards are the UI waiting for something INSIDE the engine. (62: the same three calls in five minutes, with the
+  suspension.) The Java side would answer: `onNativeFilesystem` needs the bridge `n`, its Activity (the WeakReference `y`) and
+  the workspace folder `<w2.a()>/workspace`; `onNativeUiBootstrap` etc. are the vendor's.
+- **So what is not started** is the native UI's own service loop -- the one that would ask Java for the workspace's files and the
+  saved tabs and would poll. Candidates, none checked: the native "connected" byte (engine+0x26fc4a0, 0 in every launch while Java
+  says "Attached" three times in the first second; its handler engine+0x15979d4); a thread of the engine that the transplant's
+  put-back left "done" or "started" (E+0x2709498..0x270bf80: the start-up's done flags; the capture's UI was up when its image
+  was taken); the order of things (in the vendor's flow the UI starts at the app's start, before the sign-in; here it waits for
+  the sign-in: P21); or a service of the DUI that begins only with an event Java sends once the workspace is shown.
+- On the phone now: build 69 (the built-in clock range, no file); `ui-trace` still there (the JNI and clock traces log; they cost
+  little) -- to be removed once the UI's question is answered; `world-rate` 1000; `diag`, `loadfix`, `notif-log`, `notif-probe`,
+  `offline-auth`, `patch-engine`, `account.txt`, `session/` as before. /sdcard/apks: b69 alone of the session builds (61-68 removed;
+  b24, the vendor original, base.apk stay). The storage is 90% full (22.9 GB free).
+- **Next:** (1) the user's test of 69 on their display: does the Editor load at their first open; a game joined and `print("hi")`
+  run: what the console says (nokey.log `exec:` lines; the engine's `queue` gates in the bypass are untried); (2) why the UI's
+  service loop is idle: Java -> native events traced too (KawaiiNativeUi's `a(int, int, String)`), the `connected` byte's way
+  (which thread walks the records: engine+0x156bfe0), the DUI's strings for its states ("fullEditorLoaded", "Working",
+  "Untitled.luau" at engine+0x345da1), the engine's threads at the capture of a GENUINE 2.0.2 run against ours (`/proc/<pid>/task`).
