@@ -2892,3 +2892,35 @@ mapped; fix60 (build 47).**
 - **The emulator's check of the file, in the background:** `PID=8072 SESSION=/tmp/opencode/priv/newT/session.bin CALLNO=1
   runs202.py ownT-8072` (the authorize of capture 8072 replayed with the session applied at its first malloc, the world's
   clocks): started 02:26:41, limit 50 min (`/tmp/opencode/emuloc/hunt2.log`). Not on the critical path.
+
+**19zl. 24 Dec 2026, 03:17-03:40 UTC: the emulator's check of hunt2 was a mis-named run; three stale emulator runs on the phone found
+and ended; build 48 put in place of 47; a proper check started.**
+- **hunt2 said nothing.** `runs202.py ownT-8072`: the name's "-8072" is `NAME[+-SHIFT]`'s clock shift (the world's two clocks 8072 s
+  before the session's); its TIMEOUT (50 min) is not a verdict on the session's file. A run's name must not end in a signed number
+  unless a shift is meant (`tr8072-fixed` is the name now).
+- **Three emulator runs were still on the phone** at 03:20: `subprocess.run(timeout=)` had ended replay.py alone and its ctx.py had
+  gone on -- pid 2431 (ownT, 55 CPU-minutes), pid 31511 (ref24210, since 00:37: 2 h 41), pid 32644 (ref23342, since 01:27: 1 h 53):
+  three of the four CPUs the box may use, through the evening's phone tests (b46's capture stall of 21 s, the lost races of 01:54-01:59).
+  Ended at 03:23, each by its pid after its command line was read. `runs202.py` now ends the whole tree at its limit
+  (`RUN_TIMEOUT`, seconds, default 3000; under PRoot a signal to a process group reaches one process: the descendants are looked up
+  in /proc and ended one by one -- tried: a shell and two children, none left).
+- **Why the box's emulator is slower by night:** the guest runs in Android's background cpuset when the application is not in the
+  foreground (`/proc/self/cgroup`: `cpuset:/background`; cpu0-3 at most 1.55 GHz of the 3.53 the big ones reach). An own replay took
+  4 min 58 s at 19:58 (the user at the phone); the same is 2-3 times slower with the screen off.
+- **Build 48 = fix61 is the one to test, not 47:** the emulator's proof of the transplant on 2.0.2 (`s202-own`, 19x: x0 = 1 after
+  1,331,412,586 instructions) has the world's clocks from the native's first instruction (`--wall-ns`, `--boot-ns` for the whole run);
+  47 switches the world on at the native's first malloc (the prologue's calls are answered with this process's clock on the first
+  attempt of a process). 48 does what was proven. Run `51492206922` (success, ALL CHECKS PASSED):
+  **`Kawaii-2.0.2-session-b48.apk`, 209,497,377 bytes, sha256 `63e534bb9fb70e7681125a6393f3f6c94a9d0468289556fd512c4f7973872065`**
+  (stamps "48/fix61" and "no-key build 48 (fix61) starting" read back; `windowSessionWorldNative` in the library; the engine the
+  vendor's; signed). b47 removed from `/sdcard/apks/` (its artifact stays on the run); the user is told (03:36) to install b48.
+- **The file is right as far as the logs go:** its lease and answer carry the tags of the genuine authorize call 1 of pid 8072
+  (#232034 / #dce44b: the one that was true); the image has 0 byte missing; the pointer words are not read by the deciding authorize
+  (19z).
+- **hunt3 (in the background):** `RUN_TIMEOUT=1500 PID=8072 SESSION=/tmp/opencode/priv/newT/session.bin CALLNO=1 runs202.py
+  tr8072-fixed`: the authorize of capture 8072 with the corrected file in at the first malloc and the world's clocks from the start --
+  the emulator's twin of a b48 launch. Started 03:25:02; `/tmp/opencode/emuloc/hunt3.log`, `emuloc/out/tr8072-fixed.out`.
+  Expected when all is well: x0 = 1 after about 1.33 billion instructions (10-20 min with the screen off).
+- **A reader for the next launch:** `python3 /tmp/opencode/cap201/lastlaunch.py [N] [word ...]` prints the newest launch (N back) of
+  this hook build: the hook's lines from its "init:" line to the next launch's, and NoKey's from the same second; the lines of the
+  other Kawaii-based processes on the phone are left out, long tokens masked.
