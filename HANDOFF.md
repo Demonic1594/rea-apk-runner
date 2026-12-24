@@ -2860,3 +2860,21 @@ corrected.**
   beginauthorization-entry images of two captures -- still a fair comparison of the engine's state before the challenge.)
 - **For the next read:** "session (...): the captured sign-in was handed to the engine -> true", then the application's own
   `nativeAuthorizationValid`, the attach, the script natives (`nativeBeginExecution` / `nativeQueue` under the world).
+
+**19zj. 24 Dec 2026, 01:54-02:15 UTC: the next two bypass launches ended at once -- wSitesOk reading before the segment was
+mapped; fix60 (build 47).**
+- After the corrected session's file was put in place, two launches (pids 25612, 25723) ended within the first second: the
+  arming line and nothing more (no "is patched", no report, no CRASH line: with the start-up waiting, no handler is in place),
+  "it insta exits the app". The user saw it; logcat is not permitted from this box.
+- **The cause:** NoKey's start-up (`notifStart` -> `windowReady()` or, in bypass mode, `notifEnterNative` ->
+  `windowHookMaybe` -> `windowHook`) asks about the engine's words about 40 ms after the arming; `windowReady()` with the
+  engine's first segment already mapped (base found) runs `wSitesOk(base)`, a plain read at engine+0x3904210 and the other
+  places -- the segment holding them is mapped fifth of seven. A SIGSEGV: the process ends. The bypass launch of 01:46 asked
+  when the segments were in; genuine 46 (01:33) too. (The crashes of builds 42-44 were this same read with a wrong base.)
+- **fix60 (build 47, run `51489442008`):** `wWordsAre` reads through `process_vm_readv` on the own process (tried on this
+  phone's kernel from the box: a mapped page answers its bytes, PROT_NONE and unmapped pages -1 EFAULT); `lfMmap` logs the
+  loader's first 14 calls at once (`LF_LOGF`: `logf` in the library, nothing in the test); and the "datapath" switch (fix58/59).
+  All the tests pass. Stamps "47 (fix60)" / "47/fix60".
+- Every other read of the engine's memory in the load window? `tryPatch`/`findWrapper` and the window's stubs run after the
+  load has returned (the engine whole); `wEngineVersion`, `engineBase`, `notifEngineRange`, `lfEngineBaseNow` and the capture's
+  base read the maps only.
