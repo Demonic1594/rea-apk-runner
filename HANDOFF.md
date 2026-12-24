@@ -2838,3 +2838,25 @@ bypass mode with that sign-in's session (the first bypass test of 2.0.2).**
 - **capture-out: 153,743 entries, 25.8 GB free**: b39/b42/b44/b45's captures (refused sign-ins: no use) could go; the user's
   OK stands open.
 - Build 47 (fix58/59: "datapath") was built as a standby (run `51482897942`) and is not needed now.
+
+**19zi. 24 Dec 2026, 01:46-01:55 UTC: the first bypass test of 2.0.2 refused in 20 ms -- a wrong image in the session's file;
+corrected.**
+- **The launch (pid 18992, bypass mode):** the engine at 0x4000000000; "session: a captured sign-in is there: the engine's
+  data as it was (1744896 byte(s)), a lease of 303 byte(s), an answer of 80 byte(s), the world of pid 8072 (its engine was at
+  0x4000000000)"; the slots made ours ("for a session's window alone"); "session: in place (malloc): 212094 of 218112 word(s) of
+  a captured sign-in written into the engine's data at the native's first call ...; the engine is answered with the capture's pid
+  and clocks from now on; the engine lies where the capture's did, so the data fits: no stub, no park; all in 1081 us";
+  "session: the native is over after 19491 us; the verdict's stub did not act"; `session (at start): the captured sign-in was
+  handed to the engine -> false (the window armed; 71 ms)`; again at the renewal (thread in "mode world"): false, 19865 us. The
+  dialog came up ("the application asks again" -- the user did not type the key; the app fills it in itself after the first
+  time) and the toast: "nativeAuthorize refused the lease that was made here".
+- **The cause: the fast path's image was the wrong one.** `engine-<pid>/` (the 14 mappings "written out for the emulator") is
+  written at the FIRST capture of the process -- the beginauthorization: BEFORE the challenge --; the authorize capture has its
+  own 7 engine pieces (`cap-<pid>-1-authorize-data002/003`: +0x2564000/0x1000 and +0x2565000/0x1a9000: the data segment at the
+  authorize's entry). The two images differ in 29 of 218,112 words at +0x26f9d38.. (the pending challenge: 215 bytes, a flag).
+  `newsession_fast.sh` builds `entry.dump` from the authorize pieces now (0 bytes missing of 0x1aa000); the corrected file
+  (sha256 b36c1aa9..) is at `KawaiiDebug/session/session.bin` (bypass mode: the directory lives there). (The emulator's
+  `newsession.sh` dumps the segment from the replay at the entry: it never had this fault. `engdiff.py` compares the
+  beginauthorization-entry images of two captures -- still a fair comparison of the engine's state before the challenge.)
+- **For the next read:** "session (...): the captured sign-in was handed to the engine -> true", then the application's own
+  `nativeAuthorizationValid`, the attach, the script natives (`nativeBeginExecution` / `nativeQueue` under the world).
