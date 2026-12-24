@@ -2707,3 +2707,48 @@ was in a straight line).
   00:20 UTC: `loadfix` = 8, no `dumplinker`, `capture-java` on, genuine; `capwatch2.sh "build 44/fix55"` watches. The user
   is told (00:19) to update to b44, sign in genuinely, stop and say what the dialog said.
 - **capture-out: 94,318 entries** (37.6 GB free).
+
+**19ze. 24 Dec 2026, 00:24-00:55 UTC: build 44 on the phone -- the engine at the fixed address, the sign-in refused all the same;
+the crash explained; build 45 = fix56 with switches.**
+The user ran b44 eight times. **The fixed address works**: "the engine's reservations (the first of 137621504 byte(s), let go of
+by the loader; the second of N) were made at the fixed address 0x4000000000 by thread T, and the engine's library lies at
+0x4000000000 -- at the fixed address; the drawing taken: the drawing call at 0x721353b958 goes to 0x721353cff4 (its words
+52800000 d65f03c0 ...)", every launch. **The slots were never made ours** ("there is no session file, so no slot of its table of
+imports is made ours"). **And the genuine sign-in was refused again**: `authz: nativeAuthorize -> false` (pids 23342, 24210;
+"authorization signature could not be verified"). So neither the import table nor the random position is the cause.
+- **The crash (6 of 8 processes, SIGSEGV on the main thread < 1 s after the arming), found from the registers' offsets:** the CRASH
+  lines' addresses end in ...9ec (pc) and ...d4c (lr), 0x2360 apart; in the library only `wSitesOk + 0xc` (`ldr w10, [x0, x8]`)
+  and the return address after `bl windowReady` in `windowReadyNative` fit (the one with the hook's base known, pid 24045, was
+  `wGotSlot + 0x20` with x0 = 0x721183b000). So `windowReady()` ran while the engine was being loaded and `wEngineBase()` had
+  answered **0x721183b000: the LOADER'S OWN READ-ONLY MAPPING OF THE ENGINE'S FILE** (its first 744 bytes for the program headers
+  -- the first of the four file mappings in the b39 log --, wherever the kernel puts it: 0x72..., above everything) while the
+  engine itself was going to 0x4000000000, below it. "The lowest mapping of the file at offset 0" is not the engine's first
+  segment once the fixed address is forced. `wSitesOk` read at 0x721183b000 + 0x3904210 = 0x721513f210 (the crash addresses).
+  In b33 the hook library came after the engine: nothing of it ran in that window.
+- **fix56 (build 45, run `51476445541`, success, ALL CHECKS PASSED):**
+  - `engineBase` (minihook.c), `wEngineBase` (window.c), `notifEngineRange` (notif.c): the lowest EXECUTABLE mapping at offset
+    0 (a read-only one only when there is no other); `wEngineVersion` measures the span from that base on, up to 256 MiB.
+  - `windowHook` is not entered at all without the session's file (`windowSessionFileThere`, looked for once) from
+    `windowHookMaybe` and from the patch path. The CRASH line prints x0-x9, x16, x17, x19-x21, x29.
+  - **(C) removed: `lfMmap` puts the linker's words back right after the engine's LAST segment is mapped** (`lfLastSegPage`
+    and `lfLastSegVaddr`, from the program headers: the mapping that names that page's file offset at that address; for this
+    engine 0x39d4000 at T + 0x8094000), so the engine's constructors and JNI_OnLoad find the linker as the system's. Safe: all
+    the linker's work runs under one lock, which the thread holds. (The first form compared the unrounded file offset: the test's
+    /dev/zero mapping failed with EINVAL and caught it -- the loader maps the page the segment begins in.)
+  - **Switches, on a second line of `KawaiiDebug/loadfix` that Java keeps when it counts the first:** "dry" (the linker's words
+    ours and the drawing taken, the reservations passed on: C and D without B), "preload" (the hook library before the engine,
+    nothing more: D alone; first line empty), "addr 0x6000000000" (another fixed address: B).
+  - The report: "...; the linker's words were put back as soon as the engine's last segment was mapped, before its own start-up
+    code ran" / "a dry run: ...". Tests: take / refuse / nopad / dry (the last-segment call with /dev/zero).
+- **The suspects now:** (C) the loader's words changed while the engine starts (removed by fix56: launch 1 says), (D) the hook
+  library loaded before the engine (b33 loaded it after: "preload": launch 3), (B) the engine refuses the address 0x4000000000
+  ("dry" accepted: launch 2; then another address).
+- **Build 45:** `Kawaii-2.0.2-session-b45.apk`, 209,497,377 bytes, sha256
+  `6df143b8a5142f8715f7117aec9b6f3b8487d516fcc38fcdcad4b46f3e6c525e` (b44 removed). The phone at 00:55 UTC: `loadfix` = 6
+  (launch 1: the fixed address with the early restore), `capture-java` on, genuine; `capwatch2.sh "build 45/fix56"` watches
+  (20 min after the first process). The user is told (00:54) to install b45 and do launch 1, then wait for the switch.
+- **The emulator:** `layout.py 24210 23342` laid the refused captures out (24210 complete; 23342's authorize is 3 pieces short);
+  `runs202.py ref24210` (NOSESSION, the capture's own run) started 00:37:36 and was still running at 00:55 (15–25 min a
+  replay: too slow to drive the search -- the user offered phone tests instead; it stays as a cross-check, log
+  `/tmp/opencode/emuloc/hunt1.log`, output `/tmp/opencode/emuloc/out/ref24210.out`).
+- **capture-out: 113,296 entries** (34.0 GB free): b39's, b42's and b44's captures are all refused sign-ins.
