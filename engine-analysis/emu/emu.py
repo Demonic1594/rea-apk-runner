@@ -923,7 +923,8 @@ class Emu:
         (the last 40), and with --max-calls the run stops at that many (True when it stopped)"""
         self.last_calls.append(where)
         if os.environ.get("EMU_CALL_LIST"):                # EMU_CALL_LIST=1: every call with its number (the N of --patch-at / --poke-abs-at), 25 Dec 2026
-            log("emu: call %d: %s" % (len(self.calls), self.calls[-1][0] if self.calls else where))
+            log("emu: call %d at about %d instructions: %s %s" % (len(self.calls), getattr(self, "icount", -1), self.calls[-1][0] if self.calls else where,
+                 " ".join(("0x%x" % a) if isinstance(a, int) else str(a)[:12] for a in (self.calls[-1][1] if self.calls and isinstance(self.calls[-1][1], (tuple, list)) else ()))[:60]))
         if len(self.last_calls) > 40:
             del self.last_calls[0]
         pa = getattr(self.o, "patch_at", None) or getattr(self, "patch_at", None)

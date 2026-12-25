@@ -1160,12 +1160,14 @@ def main():
                 while repl_after and done >= repl_after[0][0]:    # --replace-after N:LO:HI:OLD=NEW: every place of OLD in LO..HI made NEW, at the first slice's end from N on
                     n_, lo_, hi_, oldn_, newn_ = repl_after[0]
                     mem_ = bytes(e.uc.mem_read(lo_, hi_ - lo_))
-                    k_, pos_ = 0, mem_.find(oldn_)
+                    k_, pos_, where_ = 0, mem_.find(oldn_), []
                     while pos_ >= 0:
                         e.wr(lo_ + pos_, newn_)
+                        where_.append("0x%x" % (lo_ + pos_))
                         k_ += 1
                         pos_ = mem_.find(oldn_, pos_ + 1)
                     repl_after.pop(0)
+                    print("ctx: --replace-after: the places: %s" % " ".join(where_[:8]), flush=True)
                     print("ctx: --replace-after: %d place(s) of %d byte(s) replaced in 0x%x..0x%x after %d instructions (asked: from %d)" % (k_, len(oldn_), lo_, hi_, done, n_), flush=True)
                 while poke_after and done >= poke_after[0][0]:   # --poke-abs-after N:ADDR=HEX: at the first slice's end from N instructions on
                     n_, rest_ = poke_after[0]
