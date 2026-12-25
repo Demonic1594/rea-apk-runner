@@ -3881,6 +3881,16 @@ its permissions and to picture-in-picture.**
   line of build_nokey.py (the misleading "manifest: the vendor's own, untouched" after a patched manifest: now only the AI's
   line). The vendor's dex trees of 2.0.2 disassembled at home: /tmp/opencode/t202/c1 (classes.dex), c2, c3, c4, with the
   patched copies c2p, c4p and the assembled classes2/classes4.patched.dex. main == origin/main + this.
+- **The list of 1.9.4's extras as given to the user (08:20 UTC), to choose from:** (1) the keep-alive -- done in 83 for 2.0.2;
+  (2) hiding the vendor's prompts (the upgrade text and the keysystem note) -- done in 83; the rest were changes to the vendor's
+  JAVA editor, console and AI panel, which 2.0.2 no longer has (its workspace is C++ in the engine): (3) the editor restyle
+  (whole-script colouring, per-line flagging, faster typing), (4) the console (16 ms flush, larger buffers), (5) the editor's
+  settings (8 and 10 sp, streamer privacy Both/Off), (6) the window scale 50-125 % in steps of 5 %, (7) the AI panel (rendering,
+  long-press menu, quick actions under a reply, thinking level and fast lane), (8) chips and quick actions, (9) no upsell widget
+  in the header; behind the panel, to be looked for in 2.0.2's own AI classes first: (10) the system prompt with the real
+  executor API, (11) five providers more (OpenRouter, Mistral, Perplexity, Cerebras, a custom URL) and the key dialog with
+  Paste, Custom URL and Test key, (12) the reliability of the stream (malformed chunks, retry, compaction), (13) the AI's API
+  reference; (14) the tunnel -- not needed (it was for the vendor's per-IP free windows when the app still talked to its server).
 - **Next:** (1) the phone unlocked: the five things above, one by one, with the Android tools (`android_launch_app`,
   `android_ui_action` taps on the agent's display, `android_adb_screenshot`; the display id changes at every loss); if the
   rows land in a section the UI does not call "Game", say so and they move; (2) the user's list of what else to bring from
