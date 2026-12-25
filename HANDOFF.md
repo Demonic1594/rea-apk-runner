@@ -3757,6 +3757,9 @@ agent's display). Build 82 takes a useless 500 ms out of a press (built, not on 
   `java/test/run.sh` runs after it: both at home in a minute with `KAWAII_VERSION=2.0.2`. A Java change is compiled, linked, verified
   and tested before a build is dispatched.
 - **State at 06:50 UTC:** build 81 on the phone, the app stopped. /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta).
+  b82 is sealed on the public `targets` (06:48 UTC) but its CLEAR copy is not on the private one: that upload was stopped at
+  06:51 UTC (the phone asleep on cellular: 210 MB more of it), to be done over Wi-Fi (`cap201/publish-apk.sh` again -- it copies
+  to /sdcard/apks too, where b82 is already: sha256 4cf46d0e...).
   main == origin/main + this. The editor's document "Untitled.luau" now reads `for i=1,4 do print("tick "..i) task.wait(1) end
   print("done")` (typed there by adb at 06:37 UTC for the test of a long run; the tab shows it unsaved); three taps on Execute at
   06:38:16-19 reached nothing (adb was going). The emulator's traces: none made.
