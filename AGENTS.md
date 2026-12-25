@@ -107,6 +107,8 @@ stands, its sections 19s-19v the licence of 2.0.x without the vendor's server (a
 the engine at one fixed address, not achieved there yet), its section 19w the vendor's 2.0.2 (23 Dec: ported on its
 Java side, the capture build 33 on the phone), and its sections 19za-19zzb the engine of 2.0.2 got round, 23-25 Dec:
 the engine at a fixed address, the sign-in and the script executions replayed from one capture (builds 46 to 82),
-ANY script through the queue (80), and the marks of a queue left to the engine's script thread (81: 31 of 31 presses
+ANY script through the queue (80), the marks of a queue left to the engine's script thread (81: 31 of 31 presses
+run), and build 83 -- the user's list: no toast, the licence card says a year, a keep-alive toggle and picture-in-picture
+in the native UI's settings (19zzb, 19zzc say what is on the phone and what waits).
 run; 19zzb says what is on the phone and what waits). Read it before
 `engine-analysis/REPORT-vm-of-the-engine.md`.

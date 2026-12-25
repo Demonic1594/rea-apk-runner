@@ -3805,7 +3805,7 @@ takes a useless 500 ms out of a press: 26 of 26 queues run, a second press durin
   script that never yields nor returns: the settle's 800 ms (`did NOT report`) -- not met yet; (3) the document "Untitled.luau" back to
   something short (the user's: the tools cannot type); (4) the friend's phone: 82 + the same files + `android_id.txt`; (5) Delta.
 
-**19zzc. 25 Dec 2026, 07:55 - (in progress): build 83 -- the user's list: no toast, the licence card says a year and "Keyless
+**19zzc. 25 Dec 2026, 07:55 - 09:15 UTC: build 83 -- the user's list: no toast, the licence card says a year and "Keyless
 Forever", no upgrade widget, the keysystem and refresh buttons do nothing, and in the settings a "Keep alive" toggle with buttons to
 its permissions and to picture-in-picture.**
 - **Asked at 07:55-08:12 UTC.** The toasts: one line of `NoKey.startup` ("Kawaii no-key build 14 running"), shown twice because the
@@ -3847,8 +3847,43 @@ its permissions and to picture-in-picture.**
   (the re-disassembly differs: roundtrip.py says so): P24 and P28 end in a `nop`. Home check: the Java compiles (42 classes, link
   check 1395 references, verify 0 problems), the patch applies to a copy of the tree, AssembleDex, BaksmaliDex, roundtrip exit 0,
   dalvik lint 307 methods 0 problems.
-- **Still to do:** Roblox's 30 s timeout for 2.0.2 (`ExperienceSession.shouldDisableExperienceIdleTimer` is in classes2.dex there:
-  the needles differ: `Ljl/d;->b:Z`, isCapturingMedia, isInInquiryFlow); the manifest (the keep-alive's permissions and service
-  for 2.0.2; `supportsPictureInPicture` (attr 0x010104d7) on ActivityNativeMain: its resource id in the map); build_nokey.py,
-  check_apks.py, the workflow's 2c step (lint), the JVM tests; then the build and the phone (the agent's display was lost at 08:05:
-  adb's bridge had no device).
+- **Done since (08:40-09:12 UTC):** `patch_roblox_dex.py` (loads-only also patches the 30 s timeout when `keepalive`:
+  ExperienceSession is in classes2.dex for Roblox 2.750.2046; `IDLE_TIMER_NEEDLES` per Roblox build: 2.750's first is
+  `Ljl/d;->b:Z`); `dalvik_lint.py` (`ROBLOX2`: that method in classes2.dex; `lint_roblox_dex` falls to it when the guard's class
+  is not in the dex); `patch_manifest.patch(manifest, pip=True)`: the keep-alive's permissions and service as before, and for
+  2.0.2 `supportsPictureInPicture="true"` appended to ActivityNativeMain's START chunk (20 bytes more, attrCount + 1), its
+  string in the pool and its id 0x010104d7 (android.R.attr.supportsPictureInPicture = 16844023, read from android-35.jar
+  with javap) in the resource map at the string's index, zeros between the vendor's 69 entries and it -- androguard names
+  that id "drawableTintMode" from its own table: check_apks looks for the attribute by its place and the id in the binary;
+  `build_nokey.py` (`KEEPALIVE`, `PIP_VERSIONS = {"2.0.2"}`: the manifest when `EXTRAS or KEEPALIVE`, the AI's reference only
+  with the extras); `check_apks.py` restructured (`if EXTRAS or KEEPALIVE:` the keep-alive block -- the manifest "the vendor's
+  own with only those additions" (the activity's extra attribute taken out of the comparison), the service, NoKeyKeep,
+  `NoKey.backgroundPlay`, the idle timer read from classes2.dex for 2.0.2 and linted; `if PIP_VERSIONS`: NoKeyGame, the five
+  rows in p3.b, every hook P23-P29, no toast; `if not EXTRAS:` the licence-only branch -- byte-for-byte manifest only when
+  no keep-alive, NoKeyKeep allowed in the dex); the workflow (KEEPALIVE asked and printed; 2c: the idle timer in loads-only and
+  `dalvik_lint.py ... roblox` on classes2 for 2.0.2); NoKeyTest: 11 checks of NoKeyGame (85). NoKeyGame no longer uses
+  `JSONObject.putOpt` (the JVM test's stand-in has no such method). **Built: run `51760002546`, first time, all green: JVM test
+  85; roundtrip 0 differing in the three trees; lints 0 problems; check_apks ALL CHECKS PASSED (130).**
+  `Kawaii-2.0.2-session-b83.apk`, 209,534,241 bytes, sha256 dc190ef449a2a75153e8f6e5e5347a136fb82e5380426b8ef639e8ca473dec69
+  (sealed on the public targets, clear on the private one, /sdcard/apks). **Installed at 09:10 UTC with the Android tools**
+  (the adb bridge was back on port 45173, the agent's display 8): boot line "no-key build 83 (fix99)" twice at the two starts,
+  the sign-in handed over ("late check: nativeAuthorizationValid() -> true").
+- **Not seen yet on the phone (the lock screen was up at 09:11: "UI access is blocked while the lock screen is active";
+  the battery 4 %, on the charger):** (1) the account card: "365d .." and "Keyless Forever", no upgrade widget, the two
+  buttons doing nothing; (2) the settings page: the five rows under the vendor's section "Environment" (whether the UI calls
+  that section "Game" as the user does is not known: the rows are where the vendor's Anti-AFK and FPS rows are); (3) the
+  toggle starting `NoKeyKeep` ("keep: the foreground service is running"); (4) the three permission buttons; (5) picture-
+  in-picture: whether Roblox's activity enters it at all (the attribute is in the manifest; nothing of Roblox's own was ever
+  seen in it) and whether the engine keeps stepping there. To read a test: `cap201/b81x/summ.py req:NAME --from HH:MM:SS
+  --to HH:MM:SS` and `winlog.py` on "game:" and "keep:" lines.
+- **State at 09:15 UTC:** build 83 on the phone (the app started on the agent's display, at its home page or in the game);
+  /sdcard/apks: b79, b80, b81, b82, b83 (and the vendor's 2.0.1, Delta). The tree /tmp/opencode/kbi is fix99 plus one log
+  line of build_nokey.py (the misleading "manifest: the vendor's own, untouched" after a patched manifest: now only the AI's
+  line). The vendor's dex trees of 2.0.2 disassembled at home: /tmp/opencode/t202/c1 (classes.dex), c2, c3, c4, with the
+  patched copies c2p, c4p and the assembled classes2/classes4.patched.dex. main == origin/main + this.
+- **Next:** (1) the phone unlocked: the five things above, one by one, with the Android tools (`android_launch_app`,
+  `android_ui_action` taps on the agent's display, `android_adb_screenshot`; the display id changes at every loss); if the
+  rows land in a section the UI does not call "Game", say so and they move; (2) the user's list of what else to bring from
+  1.9.4 (they will explain the remaining features: HANDOFF 19zzc's list; the AI's providers, prompt and reliability are the
+  candidates -- a look at 2.0.2's own AI classes first); (3) a hub of the user's for minutes; the day-long session; the
+  friend's phone: 83 + the same files; Delta.
