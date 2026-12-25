@@ -3617,3 +3617,37 @@ the pair is bound to the script and its name; open: other scripts.**
   place, or the check forced); (2) a renewal: a handing over again 140 s into the process was refused between a begin and its queue --
   whether the application's own renewal (after a day of the world's clock) is refused too: watch a process that long, or try a handing
   with no begin pending; (3) the friend's phone: 79 and the same files (the device's id: `android_id.txt`); (4) thin /sdcard/apks.
+
+**19zy. 25 Dec 2026, 03:05 - 03:50 UTC: the shape of the queue's checks (the emulator, pid 12872), and two attempts at other scripts.**
+- **The challenge's second part is the engine's fingerprint of the script: confirmed in the emulator.** `RUN=begin` with the source's
+  String poked to `print("ho")` (the same length): the nonce as before (the emulator's fixed random), the second string new (63 of 64
+  characters other); unpoked, the second string is the permit's line 4. So other scripts need line 4 = their fingerprint, in a permit
+  the engine accepts.
+- **The 80-byte value in two parts** (`cap201/byteseries.sh 0 4 8 .. 78`, one bit flipped per run): bytes 64..78 -> refused after
+  18,086,906 instructions, with any line of the permit (one early check of the permit's text and the value's last 16 bytes: the two
+  captures' values are different there and not zero); bytes 0..63 -> refused late in the run: 4, 12, 15, 16 at about 199.53 M, the rest
+  at about 236.75-236.80 M (the first 64 bytes are used while the script runs). No plain hash of the permit text (13 kinds, 15 shapes
+  of the text, first/last 8 bytes, both orders) equals value[64:72]: keyed, or not a hash of that text.
+- **The calls of the queue in number** (`EMU_CALL_LIST=1`, emu.py): 1-5 JNI lengths; 6 svc clock; 7 getpid; 8 svc clock; 9 the libc
+  clock; 10-11 mutex; 13 strlen; 14 memmove; 17 strlen; 18 memmove; 21 malloc (the permit's copy, 0xed); 22 memset; 23-24 JNI
+  GetByteArrayRegion (the permit to that buffer, the value to the stack); 25 ExceptionCheck; 26 mutex; 27 svc clock; 28-33 memchr x6;
+  34 svc clock; 35-36 malloc; 37-38 free -- and no call at all between the early check (18.07 M) and the fingerprint's refusal (40.48 M).
+  The permit's text is read by 8-byte loads from 2.0 M to 4.1 M (`cap201/valread.py`, `permwhere.py`), the value's last 16 bytes from
+  4.9 M; value[72:80] is loaded 1,080 times between 11.4 M and 18.6 M.
+- **Two changes between the checks** (`--poke-abs-after`, `--replace-after`, new in ctx.py): the permit copy's line 4 replaced by the
+  poked source's fingerprint at 22.0 M -> refused after 32,937,057 instructions (a check between reads the text again); at 36.0 M ->
+  refused after 40,483,320 as without it (the compare at 40.48 M does not read that copy; the decoded or hashed line 4 lies elsewhere:
+  not as plain bytes in the emulator's heap region or on the stack). The traces of the refusal (`SrcA38.live`, from 37.87 M): the
+  error code 0x110000 is first stored at about 40.07 M next to SHA-256's first words; the decision is before 37.87 M. Two runs are
+  not aligned by instruction count (a source one byte other drifts the count by 7 in 40 M) and `--live` lines carry no absolute index.
+- **The engine's file is stripped** (`lib/arm64-v8a/libroblox.so` of the original APK: .text 76 MB, sections `ls_rbx_*`,
+  `malloc_hook`; .dynsym only): no names for Luau's functions.
+- **A route not tried:** `print("hi")` is the script whose pair we have; what `print` does is the engine's C function, which calls Java's
+  `onNativeOutput` (the hook's uitrace sees the call: "onNativeOutput(string(5), string(2))", the script's thread). A hook on that
+  function's entry (its place from the return address of the JNI call, logged by the hook's table wrapper) could run the user's script
+  from a file in the same Lua state -- the permit would be the captured script's, the code ours. Needs: the function's start, and the
+  engine's own compile-and-run for a string (or Luau's `luaL_loadbuffer` / `lua_pcall`, to be found without symbols).
+- **State at 03:55 UTC:** build 79 on the phone, the app stopped; the flag `exec-replay` and the pair's two files are there (only the
+  captured `print("hi")` in "Untitled.luau" runs; another script is refused as before). /sdcard/apks: b76 and b79 of the session builds.
+  The emulator's traces are removed (/tmp/opencode/cap201/out: 19.1 GB free). The tree in /tmp/opencode/kbi is that of fix95; its README
+  has 74 to 79 with the results.
