@@ -3563,8 +3563,8 @@ refused (77) -- still open why.**
   sign-in's thread (the main thread) and cleared when the handing is over or the sign-in failed; `uiStartGate` waits for it (30 s at
   most; a line from 20 ms) and then asks the hook as before. On the phone (01:07 UTC): a cold start draws the dock, the panel and
   Execute work; with the capture on: "the native UI's start waited 452 ms for the sign-in's handing" and the UI started.
-  (My `adt.sh stop` had not stopped the app: the script reads the adb port from a file that still held the old one. Fixed: the file
-  holds the current port; `adbport.txt` is rewritten at every reconnect.)
+  (My `adt.sh stop` had not stopped the app: the script reads the adb port from a file that still held the old one. Fixed: `adt.sh` takes the serial
+  from `adb devices` and rewrites the file; `stop` names it.)
 - **Build 77 = fix93 (run `51700811283`): the replay of a genuine pair.** With `KawaiiDebug/exec-replay`, `NoKey.execute` makes the
   begin as usual and hands `nativeQueue` the permit of `KawaiiDebug/exec-permit.bin` and the value of `KawaiiDebug/exec-output.bin`
   (`cap201/genuine_bycontent.py 8072 1` -> `/tmp/opencode/priv/genuine8072-1/`). **On the phone (25 Dec 01:33:12 UTC, in the game,
