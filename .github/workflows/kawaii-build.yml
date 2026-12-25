@@ -132,6 +132,9 @@ jobs:
           EXTRAS="$(python3 -c "import os, sys; sys.path.insert(0, '.'); import vendornames; print('1' if vendornames.extras(os.environ.get('KAWAII_VERSION', '1.9.2')) else '0')" 2>&1)" || { echo "vendornames.extras did not answer: $EXTRAS"; exit 1; }
           [ "$EXTRAS" = 0 ] || [ "$EXTRAS" = 1 ] || { echo "vendornames.extras answered '$EXTRAS', not 0 or 1"; exit 1; }
           echo "the extras of this build: $EXTRAS (Kawaii $VERSION)"
+          # ... and the keep-alive? (vendornames.keepalive: the extras' builds, and 2.0.2 from build 83, where it is a toggle of the native UI's settings)
+          KEEPALIVE="$(python3 -c "import os, sys; sys.path.insert(0, '.'); import vendornames; print('1' if vendornames.keepalive(os.environ.get('KAWAII_VERSION', '1.9.2')) else '0')" 2>&1)" || { echo "vendornames.keepalive did not answer: $KEEPALIVE"; exit 1; }
+          echo "the keep-alive of this build: $KEEPALIVE (Kawaii $VERSION)"
           case "$VARIANT" in *mini*)
             NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk | tail -n 1)}"
             echo "######## 0. the one-hook native library ($NDK)"
@@ -212,10 +215,11 @@ jobs:
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox2.dex c3 > out/baksmali3.log 2>&1 || { tail -n 20 out/baksmali3.log; exit 1; }
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex /tmp/dl/roblox2.dex c3.orig > out/baksmali3-orig.log 2>&1 || { tail -n 20 out/baksmali3-orig.log; exit 1; }
                   echo "$RD smali files: $(find c3 -name '*.smali' | wc -l)"
-                  KAWAII_DEX=classes2 "$PY" patch_roblox_dex.py c3 loads-only
+                  KAWAII_DEX=classes2 "$PY" patch_roblox_dex.py c3 loads-only     # the load sites; and for 2.0.2 (build 83, 25 Dec 2026: vendornames.keepalive) the 30 s background timeout: ExperienceSession is in this dex
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c3 "out/${RD%.dex}.patched.dex" 27 > out/assemble3.log 2>&1 || { tail -n 20 out/assemble3.log; exit 1; }
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c3.check > out/baksmali3-check.log 2>&1 || { tail -n 20 out/baksmali3-check.log; exit 1; }
                   "$PY" roundtrip.py c3.orig c3 c3.check
+                  case "$VERSION" in 2.0.2) "$PY" dalvik_lint.py "out/${RD%.dex}.patched.dex" roblox ;; esac     # a method written by hand in this dex from build 83
                   ls -la "out/${RD%.dex}.patched.dex" | awk '{print $5, $9}'
                   ;;
               esac
