@@ -3790,6 +3790,11 @@ takes a useless 500 ms out of a press: 26 of 26 queues run, a second press durin
   **The engine's autoexec path is not the permit's queue**: no "exec:" line, no begin, no plan, no marks -- only the session's
   authorisation. (My guess to the user that it would be refused was wrong.) For an autoexec script: wait for LocalPlayer
   (`while not Players.LocalPlayer do task.wait() end`), then for the character.
+- **The A.I. tab works too (the user's test, 07:49-07:52 UTC; their report, and the log with it).** The tab's state as Java sends it
+  to the UI: `{"ready":false,"signedIn":false,..,"provider":{"id":"CHATGPT","label":"ChatGPT","apiKey":false},"plan":"Using ChatGPT
+  plan",..}` at 07:49:50-07:50:10 (not signed in yet); at 07:51:44 a script of 1,868 characters went through Execute -- queue ACCEPTED,
+  the engine's report 29 ms later. Whether the AI's answers come through the vendor's server or straight from the provider was not
+  looked for. **So in 82 every tab works by test: Editor, Files, Scripts, A.I., autoexec; Settings never looked at.**
 - **State at 07:40 UTC:** build 82 on the phone, the app in the baseplate game ON THE AGENT'S DISPLAY with Infinite Yield loaded and
   nothing asked of it (the user closes the app from the screen to end that), the editor holding two tabs: "Untitled.luau" = the 4-second
   script, and "Infinite Yield.luau". /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta); b82 sealed on the public
