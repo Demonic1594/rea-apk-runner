@@ -3804,3 +3804,51 @@ takes a useless 500 ms out of a press: 26 of 26 queues run, a second press durin
   ERROR state long into a run, a lapse (`onNativeAuthorizationLapsed`), the renewal after a day of the world's clock (19zx); (2) a
   script that never yields nor returns: the settle's 800 ms (`did NOT report`) -- not met yet; (3) the document "Untitled.luau" back to
   something short (the user's: the tools cannot type); (4) the friend's phone: 82 + the same files + `android_id.txt`; (5) Delta.
+
+**19zzc. 25 Dec 2026, 07:55 - (in progress): build 83 -- the user's list: no toast, the licence card says a year and "Keyless
+Forever", no upgrade widget, the keysystem and refresh buttons do nothing, and in the settings a "Keep alive" toggle with buttons to
+its permissions and to picture-in-picture.**
+- **Asked at 07:55-08:12 UTC.** The toasts: one line of `NoKey.startup` ("Kawaii no-key build 14 running"), shown twice because the
+  application starts twice at a cold start. Taken out; `NoKey.BUILD` bumped to "83 (fix99)" (81 and 82 still said 80 (fix96)).
+- **How 2.0.2's settings page is built (read in the tree `/tmp/opencode/t202/c4`, the vendor's classes4 of 2.0.2 disassembled at home
+  -- `java -cp apktool.jar:/workspace/apkpatch/tools BaksmaliDex`, the JVM working): Java makes the list, the engine draws it.**
+  `p3.b(Context)` (`.registers 27`) is the list of rows `p3$a0(section, key, title, type, value, choices, flag)` through three
+  helpers: actions `a(List, section, key, title)`, booleans `a(List, section, key, title, Z default, Z flag)` (the synthetic
+  8-argument form takes the Kotlin mask 0x20), choices and numbers; `p3.a(Context)` serialises it (value: the store
+  "kawaii-workspace" unless the flag says "glass-study"; the section and the title through `p2.a(Context, String, Object[])`, a
+  lookup that gives unknown texts back). The vendor's rows: Quick Actions (rejoin, forceExit, forceRejoin), Workspace (interface,
+  uiScale, pcKeyboardEnabled), Appearance, Editor, Console, Environment (fpsUnlocker, fpsCap, antiAfk, antiCrashAction, rakNet,
+  synapse, bit, compatibilityMode), Security, Window, MCP, Kawaii (reset, unload). The first row is the account's: section "License &
+  free time", key licenseRemaining, type info, value `s2.a(Context)`.
+  A tap on an action row comes to Java as a request of the service "ui" (`NativeWorkspace.g(JSONObject)`, `.registers 27`):
+  `{"action":"settingAction","action":<key>}`; a changed toggle as `{"action":"setSetting","key":..,"value":..}`, which ends in
+  `p3.a(Context, key, value)` (stored, "Unknown Kawaii setting." for a key without a row). The service "settings"
+  (`NativeWorkspace.c(String, JSONObject)`, `.registers 21`) has the store's `upgrade` (`H()`: `o2.b`). The account card's buttons
+  are native actions: `KawaiiNativeUi.onNativeAction(action, arg)` -> `c(String, String)` (`.registers 7`): "keysystem" ->
+  `o2.e(Context)`, "refreshLicense" -> `z()`. The card itself is the type 10 (the JSON of `q2$b0.a()`: title, remaining,
+  keysystemNote, showKeysystem, refreshLabel, keysystemUrl, keysystemHours...), the widget the type 13 named "settings"
+  (`{"upgrade":true,"text":..,"price":"$1","hint":..}`): both through the senders P23 wraps.
+- **Done in the tree (/tmp/opencode/kbi), checked at home:** `NoKeyGame.java` (new): `uiText` (type 10: remaining + 356 days,
+  keysystemNote "Keyless Forever"), `uiJson` (upgrade false, its text, hint, price empty), `remainingText`, `nativeAction`
+  (keysystem and refreshLicense: true and nothing done; our keys done), `uiRequest` / `settingsRequest` (our keys; "upgrade":
+  answered and nothing opened), `settingChanged` (nkKeepAlive -> the service), the buttons (battery optimiser's dialog or list,
+  the app's notifications page, the maker's page or the app's), `pip` (allowed by the app's own setting: the game's activity
+  enters; else that setting is opened), `keepOn` / `keepApply` / `keepStart`. `NoKeyKeep.stop`. `NoKey`: `KEEPALIVE`
+  (@@KEEPALIVE@@), `anyContext()`, `gameActivity()`, `backgroundPlay()` asks the toggle first, the service is started when
+  `EXTRAS || KEEPALIVE`. `vendornames.keepalive(version)` (the extras' builds, and 2.0.2; `KAWAII_KEEPALIVE` overrides);
+  `expand.py <src> <out> <cert> [extras [keepalive]]` (NoKeyKeep kept for a keep-alive build; NoKeyExtras written with
+  `NoKeyGame.keepStart`); `java/build.sh` passes it. patch_nokey.py: P23's wrappers hand the text on through `uiText` and the
+  named JSON through `uiJson`; P24 `KawaiiNativeUi.c` -> `nativeAction`; P25 `NativeWorkspace.g` -> `uiRequest`; P26
+  `NativeWorkspace.c` -> `settingsRequest`; P27 five rows appended to `p3.b` (nkKeepAlive "Keep alive", nkBattery "Battery
+  optimisation", nkNotifications "Notifications", nkAutostart "Autostart settings", nkPip "Picture-in-picture": section
+  "Environment"); P28 `p3.a(Context, String, Object)` -> `settingChanged`; P29 `s2.a(Context)` wrapped -> `remainingText`.
+  **Two things the assembler taught:** a plain `invoke-static {p0, ..}` cannot name registers above v15 (both dispatchers keep
+  theirs there: `/range`), and an odd number of code units inserted before a method with a switch payload makes the assembler pad
+  (the re-disassembly differs: roundtrip.py says so): P24 and P28 end in a `nop`. Home check: the Java compiles (42 classes, link
+  check 1395 references, verify 0 problems), the patch applies to a copy of the tree, AssembleDex, BaksmaliDex, roundtrip exit 0,
+  dalvik lint 307 methods 0 problems.
+- **Still to do:** Roblox's 30 s timeout for 2.0.2 (`ExperienceSession.shouldDisableExperienceIdleTimer` is in classes2.dex there:
+  the needles differ: `Ljl/d;->b:Z`, isCapturingMedia, isInInquiryFlow); the manifest (the keep-alive's permissions and service
+  for 2.0.2; `supportsPictureInPicture` (attr 0x010104d7) on ActivityNativeMain: its resource id in the map); build_nokey.py,
+  check_apks.py, the workflow's 2c step (lint), the JVM tests; then the build and the phone (the agent's display was lost at 08:05:
+  adb's bridge had no device).
