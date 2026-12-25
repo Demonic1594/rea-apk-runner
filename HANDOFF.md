@@ -3680,3 +3680,28 @@ between its checks take another script through (build 80, not yet on the phone: 
   memchr x6, memset(640) x1, the copy not freed yet; its line 4 made the script's fingerprint; back to the pair's; .. us and .. us").
   If the record shows another order (no memchr on the copy, no 640-byte memset), the markers are to be moved to what it lists.
 - /sdcard/apks: b79 and b80 of the session builds. The emulator's traces are removed.
+
+**19zza. 25 Dec 2026, 05:03 - 05:12 UTC: build 80 ON THE PHONE -- any script runs (`print("hil")`, `print("hi")`); one refusal left to explain.
+The battery at 1 %: stopped here by the user ("I'll come back").**
+- **What the user saw (05:06-05:08 UTC, build 80 = fix96, the app cold-started twice):** `print("hil")` and `print("hi")` both print;
+  pressed fast, some Executes answer "Authorization binding is unavailable for this script."; pressed slowly, fewer, but some.
+- **nokey.log, 05:06:52 - 05:08:06: 42 queues, 42 ACCEPTED, 0 REJECTED** -- the refusal the console shows is NOT in nokey.log as a
+  "exec:" line. Every accepted one has the plan's record: "malloc(237) x1, memchr x6, memset(640) x3, the copy freed; its line 4 made
+  the script's fingerprint; back to the pair's; 2.1-5.8 ms and 10-37 ms after the copy's malloc" -- the markers are where the emulator
+  said (10.4 M and 59.5 M) on the phone too, the queue taking about 110-140 ms for 277 M instructions.
+- **So "Authorization binding is unavailable for this script." comes from somewhere else.** Not said by the engine in any emulator run
+  or earlier build; the string is to be looked for (the engine's rodata, the dex). What it could be (not checked): (a) the DUI's own
+  line -- the editor's request `{"action":"execute","id":..}` refused by the DUI before `onNativeExecute` (count the "ui event: type 12"
+  execute asks against the "exec: begin" lines: more asks than begins = the DUI refused); (b) a second path of execution (the engine's
+  own, e.g. a re-run of the pending document) that needs a real binding; (c) said by Java (`w2.a` / `n2`) on a path that never reaches
+  NoKey.execute. First: `grep` nokey.log for the minute of a refusal and compare the counts; `ui-trace` lines (minihook.log) for the
+  same second; logcat is not available without adb.
+- **State at 05:12 UTC:** build 80 on the phone (installed by the user), `KawaiiDebug/exec-replay`, `exec-permit.bin`, `exec-output.bin`
+  there; wireless debugging OFF (since 03:40); battery 1 %. /sdcard/apks: b79 and b80 of the session builds. main == origin/main
+  (c563abe + this). The emulator's traces are removed.
+- **Next:** (1) the refusal above: where the string comes from, and whether it is the DUI asking twice for one press (fast presses ->
+  two asks, the second finding the challenge consumed) -- if so: NoKey.execute's second attempt or a short "already running" guard;
+  (2) long runs: hubs (the user's workspace has Aeonic, Vyn, Moondiety, OJBS: loadstring/require-heavy) -- watch for the late checks
+  with big sources (the per-byte pass costs 70-110 K instructions a byte of the PERMIT, not of the script: the script's cost is its
+  compile); (3) the renewal after a day of the world's clock (19zy); (4) the friend's phone: 80 + the same files + `android_id.txt`;
+  (5) Delta: not touched since 19 Dec.
