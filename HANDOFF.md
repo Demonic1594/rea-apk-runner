@@ -3579,3 +3579,41 @@ refused (77) -- still open why.**
   76); the app stopped; /sdcard/apks: b73, b74, b75, b76, b77 of the session builds (b24, the vendor original, base.apk, Delta).
   A series on the emulator (12872; the phone idle): `Wq-47` (the clock 45 s before the issue), `D3` (a fresh begin, then the genuine
   pair), `D2` / `D2R` (the pair twice, without / with the 44 bytes put back) -> `cap201/e-then.log`.
+
+**19zx. 25 Dec 2026, 01:40 - 03:20 UTC: the engine takes a replayed genuine pair -- SCRIPTS RUN in a session's process (build 79);
+the pair is bound to the script and its name; open: other scripts.**
+- **Where the queue's challenge lies (8072's queue capture, the data piece):** after the begin two records at engine+0x26fc428 and
+  engine+0x26fc440, { u64 81, u64 64, u64 pointer } -- the two 64-hex texts `nativeBeginExecution` gave, in buffers of the native heap
+  (pointers tagged 0xb4..), and 1 at engine+0x26fc460. The emulator (12872, `--then` after the first native; `cap201/thenargs.py`):
+  the clock 47 s before the issue: accepted; the same pair twice: the second refused (x0 = 0x110000); a fresh begin and then the pair
+  of the challenge before it: x0 = 0x110040.
+- **Builds 78 = fix94 (run `51704696993`) and 79 = fix95 (run `51707843574`, `Kawaii-2.0.2-session-b79.apk`, 209,526,049 bytes).**
+  78: after the begin `NoKey.execute` (replay mode) has the pair's lines 3 and 4 written into the two records
+  (`windowChallengeSetNative`; 78 read the second 16 bytes after the first: only the first was written, "-> 1", and the pair was taken
+  all the same) -- **02:09:49 UTC: "exec: nativeQueue ACCEPTED (the replayed pair)".** 78 also handed the sign-in over again before a
+  replay that followed an accepted one: `nativeAuthorize -> false` 140 s into the process (between a begin and its queue), and with it
+  "Authorization expired. Sign in again before running scripts." -- taken out. 79: the second record at +24; the marks a queue leaves
+  put back after an accepted one (`windowExecMarkTakeNative` / `PutNative`: E+0x26f96c8..0x26f96f3, E+0x26fab60..0x26fab77,
+  E+0x26fc378..0x26fc37b; the emulator's D2Rall: after an accepted queue 44 byte(s) of the data segment changed in six ranges, and with
+  the segment as before it the same pair is taken again). **02:22 UTC: three Executes in a row accepted, the Console shows `hi` three
+  times.** `engine valid true` through +132 s afterwards.
+- **The binding:** a second line in the editor -> refused. The emulator: the source's or the name's String changed -> refused after
+  40,483,320 instructions. The permit's line 4 is the challenge's second part = the engine's fingerprint of (script, name): equal in
+  12872's and 8072's pairs (the same script), different sessions. Any line of the permit flipped -> refused after 18,086,906
+  instructions; the value all zero or its last byte flipped -> the same; its byte 0 flipped -> 236,755,088; its byte 20 -> not before
+  18.6 M (a series over the bytes: `cap201/byteseries.sh`, `e-bytes.log`).
+- **Tools of the night (cap201):** `nklog.py SINCE [N] [SKIP]` and `mhlog.py SINCE [N] [SKIP]` (nokey.log / minihook.log of a launch,
+  masked); `genuine.py`, `genuine_bycontent.py` (the pairs of a capture), `findraw.py`, `tokensearch.py`, `thenargs.py`,
+  `bigslice.py` (a streaming backward slice through a --live trace), `diverge.py`, `engreads.py`, `valread.py`, `fastexec.py` (the
+  game's top bar wait, three tries at the dock). The emulator's ctx.py: `--then-restore` works in a plain run and says that LO:HI
+  wants 0x.
+- **State at 03:20 UTC:** build 79 on the phone with `KawaiiDebug/exec-replay`, `exec-permit.bin`, `exec-output.bin` (8072's run 1);
+  without the flag it behaves as 76 (the forged permit, refused). The app is stopped. /sdcard/apks: b73..b79 of the session builds
+  (to be thinned: keep 79). Traces of the emulator in /tmp/opencode/cap201/out (SigT.live, SigTruth.live: 500 MB each: to be removed).
+  A slip: the lines "2 string(s) made by the engine" of an emulator run printed the challenge of 23 Dec (a nonce long dead) in a tool
+  output; nothing written.
+- **Next:** (1) other scripts: find how the engine verifies the pair (the window 18-40 M: the fingerprint recomputed from the Strings
+  and compared with line 4; the signature over the permit: where the key comes from) and make it ours (a key of ours in the engine's
+  place, or the check forced); (2) a renewal: a handing over again 140 s into the process was refused between a begin and its queue --
+  whether the application's own renewal (after a day of the world's clock) is refused too: watch a process that long, or try a handing
+  with no begin pending; (3) the friend's phone: 79 and the same files (the device's id: `android_id.txt`); (4) thin /sdcard/apks.
