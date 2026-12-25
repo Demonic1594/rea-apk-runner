@@ -30,7 +30,23 @@ def mask(s):
     return re.sub(r"[A-Za-z0-9+/=_-]{28,}", "<long>", s)
 
 
-taps = [float(l.split()[0]) for l in open(D + "taps-%s.txt" % name) if l[0].isdigit() and l.split()[1] != "end"]
+def requests(lo_, hi_):
+    """the times of the editor's execute requests in a window (minihook.log's JNI trace): the presses, as the phone saw them"""
+    out = []
+    for l in open("/sdcard/KawaiiDebug/minihook.log", "rb"):
+        m = re.match(rb"minihook: \[(\d\d):(\d\d):(\d\d)\.(\d\d\d) UTC\] (.*)", l)
+        if m and b"onNativeRequest" in m.group(5) and b"string(64)" in m.group(5):
+            t = calendar.timegm(time.gmtime()[:3] + (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0, 0, 0)) + int(m.group(4)) / 1000.0
+            if lo_ <= t < hi_:
+                out.append(t)
+    return out
+
+
+if name.startswith("req:"):      # no taps file: the presses are the requests of the --from/--to window
+    lo, hi = tod(a[a.index("--from") + 1]), tod(a[a.index("--to") + 1])
+    taps = requests(lo, hi)
+else:
+    taps = [float(l.split()[0]) for l in open(D + "taps-%s.txt" % name) if l[0].isdigit() and l.split()[1] != "end"]
 lo = tod(a[a.index("--from") + 1]) if "--from" in a else taps[0] - 4
 hi = tod(a[a.index("--to") + 1]) if "--to" in a else taps[-1] + 6
 rows = []

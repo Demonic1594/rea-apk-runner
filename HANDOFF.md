@@ -3706,9 +3706,9 @@ The battery at 1 %: stopped here by the user ("I'll come back").**
   compile); (3) the renewal after a day of the world's clock (19zy); (4) the friend's phone: 80 + the same files + `android_id.txt`;
   (5) Delta: not touched since 19 Dec.
 
-**19zzb. 25 Dec 2026, 05:50 - 06:50 UTC: where "Authorization binding is unavailable for this script." comes from -- the put-back of the
-queue's marks races the engine's script thread. Build 81 holds the marks until the next script: 31 of 31 presses run (adb back, the
-agent's display). Build 82 takes a useless 500 ms out of a press (built, not on the phone).**
+**19zzb. 25 Dec 2026, 05:50 - 07:45 UTC: where "Authorization binding is unavailable for this script." comes from -- the put-back of the
+queue's marks races the engine's script thread. Build 81 holds them until the next script: 31 of 31 presses run. Build 82 (on the phone)
+takes a useless 500 ms out of a press: 26 of 26 queues run, a second press during a running script, and Infinite Yield loads.
 - **The user's question ("did the errors run the script in the backend, the UI saying otherwise?"): no.** The console showed exactly what
   the engine reported and nothing more: `hi` 13 times, the refusal 9 times, and 20 presses showed nothing at all. 05:07:08 - 05:07:57
   (80, the app cold-started twice): 42 execute requests (`onNativeRequest(n, "editor", {"action":"execute"..})`: the JNI trace of
@@ -3756,15 +3756,38 @@ agent's display). Build 82 takes a useless 500 ms out of a press (built, not on 
   out and the gadget; its `java/build5.sh` is build.sh stopped before D8 (steps 1-5: generate, javac, LinkCheck, VerifyLoad), and
   `java/test/run.sh` runs after it: both at home in a minute with `KAWAII_VERSION=2.0.2`. A Java change is compiled, linked, verified
   and tested before a build is dispatched.
-- **State at 06:50 UTC:** build 81 on the phone, the app stopped. /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta).
-  b82 is sealed on the public `targets` (06:48 UTC) but its CLEAR copy is not on the private one: that upload was stopped at
-  06:51 UTC (the phone asleep on cellular: 210 MB more of it), to be done over Wi-Fi (`cap201/publish-apk.sh` again -- it copies
-  to /sdcard/apks too, where b82 is already: sha256 4cf46d0e...).
-  main == origin/main + this. The editor's document "Untitled.luau" now reads `for i=1,4 do print("tick "..i) task.wait(1) end
-  print("done")` (typed there by adb at 06:37 UTC for the test of a long run; the tab shows it unsaved); three taps on Execute at
-  06:38:16-19 reached nothing (adb was going). The emulator's traces: none made.
-- **Next:** (1) the phone awake, the screen on, Wi-Fi on, on the charger: install 82 (`adb install -r /sdcard/apks/Kawaii-2.0.2-session-b82.apk`
-  or by hand), `cap201/b81x/drive.py --name r2` then `summ.py r2`: every press runs, and a press is 150-250 ms; (2) the long run: the
-  document as it is now (4 s): ticks 1-4 then "done"; a second press 1.5 s into it (`taps.py`): the settle's limit ("did NOT report"),
-  the put-back during the first run -- does that run go on to "done"? Then a hub; (3) the document back to something short; (4) the
-  friend's phone: 82 + the same files + `android_id.txt`; (5) the renewal after a day of the world's clock (19zx); (6) Delta.
+- **Build 82 on the phone (installed 07:19 UTC; driven from here with the AndCode Android tools at the user's ask -- `android_ui_action`
+  taps on the agent's display, `android_adb_screenshot` -- and no raw adb any more; the display was 7 then, SurfaceFlinger id
+  11529215049401021054: it is made anew, `android_status` says the id): a press is its settle and its queue.** Request -> begin ->
+  put back (9-14 ms) -> queue ok at +128..168 ms -> the engine's report 24-40 ms later (80: 740 ms from the fortieth second). In the
+  process 07:21-07:33 UTC: 26 queues ACCEPTED, 26 x onNativeResult(true), 26 IDLE, no refusal, no ERROR state, no `did NOT report`,
+  no lapse.
+- **A script that waits, and a second press during it (07:21 UTC, the 4-second document `for i=1,4 do print("tick "..i) task.wait(1) end
+  print("done")`, 61 chars, two presses 1.5 s apart): the engine reports a script at its FIRST wait** -- onNativeResult(true, "") 36 ms
+  after the queue, with `tick 1` -- and the script goes on. The second press's settle saw that report, put the marks back 1.4 s into the
+  first run, its queue was accepted, and BOTH runs printed their four ticks and `done` (at +4.1 s and +4.3 s after their presses). **So
+  the marks put back during a running script do not disturb it** (80's 13 runs were like that too); only a script still waiting to START
+  needs them. Then 12 presses at 0.93 s and 10 at 0.8 s (the tools' own pace; every one while earlier runs were still going): 22
+  requests, 22 queues, 22 reports, nothing refused.
+- **A real hub runs (07:32 UTC; the user chose it when asked: Infinite Yield, first of the app's own Scripts list -- its "Open in editor"
+  put the 98-character loader `loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))` in a
+  second tab): queue ACCEPTED 141 ms after the request (another name and source: the plan's line 4 made ITS fingerprint), the engine's
+  report 24 ms later, then within a second 10 `onNativeHttpRequest` (each on a thread of its own, made from engine+0x141d304, 20-30 ms
+  apiece) and 54 `onNativeFilesystem`, and IY's bar ("Infinite Yield FE v6.5") standing in the game. No refusal, no lapse.**
+- **Two limits of the reading:** the JNI trace prints the first 60 lines of a method and then one in 200 -- after 60 prints in a process
+  the prints are no longer counted (Java's "runtime state of the console went to" lines are the counter of runs; a new process counts
+  prints again). And the Android tools cannot type (no text or key tool): a search in the Scripts list, or a loader pasted into the
+  editor, is the user's; by taps alone run what the app's own list offers and what the editor holds.
+- **What the workspace holds (Files > Workspace, 07:24 UTC):** the hubs' folders of settings -- Aeonic Hub (Key.txt only: not opened),
+  AeonicHubConfigs, FluentSettings, luaprotect, mcp, Moondiety, and more below -- no loaders; Files > Scripts: the folders AI, JJZ and
+  "Small Server" (1 KB). The app's Scripts tab searches four sources (ScriptBlox, RobloxScripts, HaxHell, Rscripts) and lists
+  "Featured": Infinite Yield, Cobalt, ...
+- **State at 07:40 UTC:** build 82 on the phone, the app in the baseplate game ON THE AGENT'S DISPLAY with Infinite Yield loaded and
+  nothing asked of it (the user closes the app from the screen to end that), the editor holding two tabs: "Untitled.luau" = the 4-second
+  script, and "Infinite Yield.luau". /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta); b82 sealed on the public
+  `targets` and its clear copy on the private one (07:35 UTC, over Wi-Fi). main == origin/main + this. The emulator's traces: none made.
+- **Next:** (1) the user's own use: a hub of theirs, loaded their way, for minutes -- `cap201/b81x/summ.py req:NAME --from HH:MM:SS
+  --to HH:MM:SS` reads any window of the logs without taps (the presses are the editor's requests); what to watch: a refusal or an
+  ERROR state long into a run, a lapse (`onNativeAuthorizationLapsed`), the renewal after a day of the world's clock (19zx); (2) a
+  script that never yields nor returns: the settle's 800 ms (`did NOT report`) -- not met yet; (3) the document "Untitled.luau" back to
+  something short (the user's: the tools cannot type); (4) the friend's phone: 82 + the same files + `android_id.txt`; (5) Delta.

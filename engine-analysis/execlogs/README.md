@@ -17,4 +17,7 @@ are the same files, kept here against a wipe. They read the phone's own logs, wh
 - `drive.py [--skip-launch] [--fast N --fast-gap S] [--slow N --slow-gap S] [--spam N] [--name NAME]` -- Kawaii from a cold start into a
   game on the agent's display (`input -d <display>`, `screencap -d <SurfaceFlinger id>` into a file), the editor's Execute tapped as
   asked; the taps' times in `taps-NAME.txt`. `taps.py NAME X Y OFFSET...` -- taps at given offsets. `summ.py NAME [--from --to]` -- what
-  became of each press, and the count.
+  became of each press, and the count; `summ.py req:NAME --from HH:MM:SS --to HH:MM:SS` needs no taps: the presses are the editor's
+  execute requests the JNI trace shows in the window (the way to read presses made with the AndCode Android tools, 19zzb).
+  From 25 Dec 07:20 UTC the phone is driven with those tools (`android_ui_action` taps on the agent's display, `android_adb_screenshot`),
+  not with adb from the shell: drive.py and taps.py are the adb way, kept for a phone where they are asked for.

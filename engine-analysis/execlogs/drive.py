@@ -17,8 +17,8 @@ import numpy as np
 from PIL import Image
 
 ADB = ["/usr/bin/adb", "-s", open("/tmp/opencode/adbport.txt").read().strip()]
-SF = os.environ.get("SFID", "11529215049059785468")
-DID = os.environ.get("DID", "6")
+SF = os.environ.get("SFID", open("/tmp/opencode/cap201/b81x/display.txt").read().split("SFID=")[1].split()[0])
+DID = os.environ.get("DID", open("/tmp/opencode/cap201/b81x/display.txt").read().split("DID=")[1].split()[0])
 OUT = "/tmp/opencode/cap201/b81x"
 T0 = time.time()
 
@@ -137,6 +137,10 @@ else:
     exe = (arg("--exe-x", 1187, int), arg("--exe-y", 1317, int))
     say("no launch: Execute taken as %s" % (exe,))
 
+open(os.path.join(OUT, "exe.txt"), "w").write("%d %d\n" % (exe[0], exe[1]))     # for taps.py and summ.py: where Execute is
+if "--no-press" in sys.argv:
+    say("--no-press: Execute is at %s, written to exe.txt; nothing pressed" % (exe,))
+    raise SystemExit(0)
 time.sleep(1.0)
 log = open(os.path.join(OUT, "taps-%s.txt" % name), "w")
 log.write("%.3f start exe=%d,%d\n" % (time.time(), exe[0], exe[1]))
