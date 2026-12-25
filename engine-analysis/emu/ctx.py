@@ -153,7 +153,7 @@ def main():
     ap.add_argument("--blockhash", default=None, help="FILE: at the start of every block, 16 bytes: a hash of x0..x30, sp and the flags, the block's address and the number of the fetch (needs --fetchlog): two runs of a native with one changed input are compared block by block with blockcmp.py")
     ap.add_argument("--call", default=None, help="call the native at this engine-relative address from the saved state (x0 = this emulator's JNIEnv, x1 = x2 = x3 = 0) and stop when it returns")
     ap.add_argument("--then", action="append", default=[], help="with --call: CALL:ARG, run after the native has returned, in the state it left (x0 = ARG, hex; CALL is engine-relative, or pthread:N for the start routine of the engine's N-th pthread_create): a thread the emulator never starts on its own")
-    ap.add_argument("--then-restore", action="append", default=[], help="with --call and --then: LO:HI (absolute, hex): the bytes are taken at the start and written back before every --then call (what the hook does for a refused first authorize: the challenge's state put back so that the second call is a first one)")
+    ap.add_argument("--then-restore", action="append", default=[], help="with --call and --then: LO:HI (absolute, hex, with 0x): the bytes are taken at the start and written back before every --then call (what the hook does for a refused first authorize: the challenge's state put back so that the second call is a first one)")
     ap.add_argument("--then-patch-at", action="append", default=[], help="with --call and --then: N:OFF:HEXBYTES (hex): as --patch-at, but for the FIRST --then call only (the second native of the flow: the stubs it alone needs)")
     ap.add_argument("--then-arg", action="append", default=[], help="with --call and --then: REG=VALUE (hex): before every --then call that register is set (the capture's own jobject handles, e.g.)")
     ap.add_argument("--then-java", action="append", default=[], help="with --call and --then: REG=bytes:FILE - before every --then call that register gets this Java byte array of the emulator (a second call of the native with other arguments: 22 Dec 2026, the seal of the answer read out of a refused first call and given to a second)")
@@ -948,6 +948,7 @@ def main():
         old_ = bytes(e.uc.mem_read(base + off_, len(new_)))
         e.wr(base + off_, new_)
         print("ctx: patched E+0x%x: %s -> %s" % (off_, old_.hex(), new_.hex()), flush=True)     # stdout: --no-io silences stderr
+    restore_snapshot = {}                                        # --then-restore's, also in a plain run (25 Dec 2026: UnboundLocalError without --call-pos)
     try:
         if o.watch is None and o.trace_from is None and o.watch_stack is None and o.flowhash is None and not o.call_pos and not o.count_at and not o.pairs_at and not o.regs_at and not o.regs_each and not o.reads_at and not o.unpatch_when:
             e.uc.emu_start(pc, 0, timeout=4 * 3600 * 1000000, count=o.max_instructions)
