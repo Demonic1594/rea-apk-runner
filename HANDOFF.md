@@ -3517,3 +3517,65 @@ refuses; what the emulator and the old logs say of a script's natives; the state
   outside the block that the default put-back restores are not the cause either. What is left against a genuine sign-in: the
   6018 pointer words (this process's own where the capture's had theirs), the capture process's HEAP, and the vendor's
   `nativeBeginAuthorization` four seconds before the authorize, which a session never runs. The file is off again (the default set).
+
+**19zw. 24 Dec 2026, 21:00 - 25 Dec 2026 01:40 UTC: builds 74 to 77; the dock gone after a capture run (found, mended: 76); the permit
+and the 80-byte value are the server's and verified as a whole (the emulator's tampers); a genuine pair replayed on the phone and
+refused (77) -- still open why.**
+- **Builds 74 = fix90 and 75 = fix91** (`Kawaii-2.0.2-session-b75.apk`, run `51685401907`, sha256
+  `8da3eac998c12ea6b4cc16b69eb2a0ad3a6fb0d83ec54ba68eb1eab30d94f7c3`): 74 asks for the capture of a script's begin and queue from
+  `NoKey.execute` (`capture-java` with `capture-exec-java`); 75 hands `nativeQueue` 80 zero bytes as the fourth argument (64 up to 74).
+  **75 on the phone (25 Dec 00:10:54 UTC): the forged permit is refused as "Execution authorization is invalid, expired, or already
+  used."** -- no longer "A fresh execution permit is required.": the lengths were the early refusal; the permit itself is the next.
+- **The emulator -- two corrections of 19zv.** `emuloc/runs202.py` runs the native named by `RUN` (default `authorize`) in the context
+  of `NATIVE`: the replays "x0 = 0 after 688,462 instructions" (23 Dec 23:15 - 24 Dec 23:40) and the clock-shift series of 24 Dec
+  20:45 ("496,097 instructions, two mutex calls") ran WITHOUT `RUN=queue`: they were the authorize at a queue's context. With
+  `RUN=queue NOSESSION=1` the truth of pid 12872's queue is 277,407,161 instructions and x0 = 0, as on 23 Dec, and the options
+  perturb nothing (two no-op tampers: the same 277,407,161).
+- **The emulator's tampers on the genuine queue (12872, run 1, 25 Dec 00:05-00:40 UTC; `cap201/q-tamper2.log`, `q-tamper3.log`):**
+  any line of the permit changed by one bit (header, session line, echo, line 4, issue, expiry) and the last byte of the 80-byte value
+  -> x0 = 0x110000 after 18,086,906 instructions, always the same count, with the string "Execution authorization is invalid,
+  expired, or already used."; the value all zero: the same; byte 0 of the value flipped: refused after 236,755,088 instructions
+  (40 M before the end), the same string. **So the pair (permit, value) is verified as a whole early in the queue, some 7 M
+  instructions -- the size of one public-key verification -- and the value's first bytes once more late: a permit made at home
+  cannot pass 2.0.2.** (19zv's reading of 23 Dec's five accepted runs of pid 12872 as NoKey's forged permits was wrong: their log
+  lines are the bridge wrappers' (`exec: nativeQueue(.., permit 237 bytes) -> null`), i.e. the vendor's flow with the server's pair.)
+- **The clock (12872, `WORLDONLY=1 RUN=queue`, both world clocks shifted from the sign-in's reading 19:32:12.6; `Wq*.out`):**
+  accepted at -30, -1, 0 and +47 s; at +67 s (the permit's expiry is +47 + 20 s) refused with the "invalid, expired, or already
+  used" string after 42,304,973 instructions (the expiry is looked at while the script runs); at +160 and +200 s "Authorization
+  expired. Sign in again before running scripts." after 9,000,972 instructions (the lease's two minutes). The issue time is not
+  compared with the clock.
+- **What the vendor's flow hands `nativeQueue` (2.0.2's `n2.a(Context, String, String, Z)`, the smali of `v202/tree/202`):** the
+  challenge (`nativeBeginExecution`) in a JSON (`c2.a`) POSTed to `n2.e()`; of the answer: `Base64.decode(getString(f1))` = the
+  permit (237 bytes) and `n2.a(JSONObject)` = a first array of 16 bytes made 80 with `Arrays.copyOf` and a second of 64 bytes copied
+  at offset 16 -- the value is [16 bytes][64 bytes]; both arrays are zeroed (`Arrays.fill`) as soon as the queue returns.
+  **The genuine pairs out of the captures** (`cap201/genuine_bycontent.py PID N`; 8072's queue has stale JNI slots, so the permit's
+  byte[] is found by its text and the value as the byte[80] of its class nearest after it: +0x328 in both captures, and for 12872
+  it is the array the emulator resolves by the handle): the permit's six lines as NoKey writes them; line 2 = the lease's seventh
+  line (8072's run 1 = the phone's session: true); the queue came 1 s after the issue, 45 s after the authorize the phone's world
+  starts at. The 16 bytes at engine+0x26fc428 that begin writes are two flags (2 of 16 non-zero); of the challenge only hex TEXT
+  exists in memory, all of it Java's (dalvik main space); `cap201/tokensearch.py` finds no hash or HMAC of it anywhere (156
+  patterns): the engine keeps no token of its challenge.
+- **The dock gone (the user, 25 Dec 00:22 UTC: "the dock's UI is gone"): found.** With `capture-java` the bridge wrapper asks for the
+  capture (1.3-2.6 s) before `sessionAuthorize`, so the window opened later than the overlay's start; `uiStartGate` (= `windowWait`)
+  waits only while the window is OPEN; the start went through before it and the put-back wrote 0 over the "started" flags the native's
+  start had just set (`diag ui`: 0x26fc4e0 zero, 0x26fca38 zero, 0x26fd4a0 zero; Java had the nine upcalls, the UI's thread was made):
+  no dock in pids 4372 and 9751. **Build 76 = fix92 (run `51695814975`): `NoKey.sSignInBusy`** set on the thread that makes the
+  sign-in's thread (the main thread) and cleared when the handing is over or the sign-in failed; `uiStartGate` waits for it (30 s at
+  most; a line from 20 ms) and then asks the hook as before. On the phone (01:07 UTC): a cold start draws the dock, the panel and
+  Execute work; with the capture on: "the native UI's start waited 452 ms for the sign-in's handing" and the UI started.
+  (My `adt.sh stop` had not stopped the app: the script reads the adb port from a file that still held the old one. Fixed: the file
+  holds the current port; `adbport.txt` is rewritten at every reconnect.)
+- **Build 77 = fix93 (run `51700811283`): the replay of a genuine pair.** With `KawaiiDebug/exec-replay`, `NoKey.execute` makes the
+  begin as usual and hands `nativeQueue` the permit of `KawaiiDebug/exec-permit.bin` and the value of `KawaiiDebug/exec-output.bin`
+  (`cap201/genuine_bycontent.py 8072 1` -> `/tmp/opencode/priv/genuine8072-1/`). **On the phone (25 Dec 01:33:12 UTC, in the game,
+  the same source `print("hi")` and name): "exec: nativeQueue REJECTED (the replayed pair): Execution authorization is invalid,
+  expired, or already used."** -- the string of a tampered pair, in a session's process, 50 s (real) after the sign-in. Not yet
+  known which check: the world's clock is 45 s before the pair's issue (the emulator accepted -30 s, not -45); whether the queue
+  needs the begin's own challenge (no token of it found); whether something else of a genuine sign-in is missing (as 19zv's
+  `s202-queue` said: a transplanted segment refuses before the permit is read).
+- **In the tree, not built (for 78):** before a replay that follows an accepted one the sign-in is handed over again
+  (`sessionAuthorize("before a replay")`), so that the block is as after the sign-in -- if "already used" is kept in the block.
+- **State at 01:40 UTC:** build 77 on the phone (the flag `exec-replay` and the two files are there; without the flag it behaves as
+  76); the app stopped; /sdcard/apks: b73, b74, b75, b76, b77 of the session builds (b24, the vendor original, base.apk, Delta).
+  A series on the emulator (12872; the phone idle): `Wq-47` (the clock 45 s before the issue), `D3` (a fresh begin, then the genuine
+  pair), `D2` / `D2R` (the pair twice, without / with the 44 bytes put back) -> `cap201/e-then.log`.
