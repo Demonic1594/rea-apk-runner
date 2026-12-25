@@ -922,6 +922,8 @@ class Emu:
         """every call through the table of imports and every system call goes through here: the place it came from is kept
         (the last 40), and with --max-calls the run stops at that many (True when it stopped)"""
         self.last_calls.append(where)
+        if os.environ.get("EMU_CALL_LIST"):                # EMU_CALL_LIST=1: every call with its number (the N of --patch-at / --poke-abs-at), 25 Dec 2026
+            log("emu: call %d: %s" % (len(self.calls), self.calls[-1][0] if self.calls else where))
         if len(self.last_calls) > 40:
             del self.last_calls[0]
         pa = getattr(self.o, "patch_at", None) or getattr(self, "patch_at", None)

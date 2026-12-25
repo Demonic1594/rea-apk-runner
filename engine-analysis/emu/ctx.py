@@ -131,6 +131,8 @@ def main():
     ap.add_argument("--set", action="append", default=[], help="REG=VALUE (hex): a register set after the state's (x30=..., x29=...: a call's frame, which a capture asked for from Java does not have)")
     ap.add_argument("--poke-abs", action="append", default=[], help="ADDR=HEXBYTES: bytes written at an absolute address before the run (a frame record on the thread's stack)")
     ap.add_argument("--poke-abs-file", action="append", default=[], help="ADDR=FILE: a file's bytes written at ADDR before the run (ADDR below 2^32: from the engine's load address -- a whole data segment of another capture, the transplant of a session)")
+    ap.add_argument("--replace-after", action="append", default=[], help="N:LO:HI:OLDHEX=NEWHEX: every place of these bytes in the absolute range LO..HI replaced at the first slice's end from the N-th instruction on (25 Dec 2026: a value between two checks, wherever the engine keeps its copies)")
+    ap.add_argument("--poke-abs-after", action="append", default=[], help="N:ADDR=HEXBYTES (hex): bytes written at the absolute address ADDR at the first slice's end from the N-th instruction on (25 Dec 2026: a change between two checks that no call separates)")
     ap.add_argument("--poke-abs-at", action="append", default=[], help="N:ADDR=HEXBYTES (hex): bytes written at the absolute address ADDR when the run makes its N-th call (an experiment: what a stub's own writes below the stack pointer do)")
     ap.add_argument("--max-calls", type=int, default=0, help="stop after N calls (through the table of imports and system calls): a loop with a call in it ends here, and the log says which")
     ap.add_argument("--bare", action="store_true", help="no hook on the engine's code at all (no fetch log, no block count): Unicorn's own speed, some 100 times that of a fetch log; the outcome only (the instruction limit is Unicorn's count)")
@@ -1116,6 +1118,12 @@ def main():
                     a_, d_, off_, len_ = f_[:4]
                     unp.append([a_, d_, off_, None, bytes(e.uc.mem_read(base + off_, len_)), False, len_, 0, f_[4] if len(f_) > 4 else None])
                 print("ctx: --unpatch-when: the cell 0x%x read for the bytes E+0x%x..+0x%x" % (unp[0][0], unp[0][2], unp[0][2] + unp[0][6]), flush=True)
+            poke_after = sorted((int(x_.split(":", 1)[0], 0), x_.split(":", 1)[1]) for x_ in o.poke_abs_after)   # --poke-abs-after N:ADDR=HEX
+            repl_after = []                                       # --replace-after N:LO:HI:OLD=NEW
+            for x_ in o.replace_after:
+                n_, lo_, hi_, on_ = x_.split(":")
+                repl_after.append((int(n_, 0), int(lo_, 0), int(hi_, 0), bytes.fromhex(on_.split("=")[0]), bytes.fromhex(on_.split("=")[1])))
+            repl_after.sort(key=lambda r_: r_[0])
             restore_snapshot = {}                                # --then-restore: the bytes as they are before the native runs (what a forked child would still hold)
             for rg_ in o.then_restore:
                 lo_, hi_ = (int(x_, 0) for x_ in rg_.split(":"))
@@ -1149,6 +1157,22 @@ def main():
                             e.uc.ctl_flush_tb()
                             print("ctx: unpatched E+0x%x..+0x%x with %s at instruction %d (the cell 0x%x was written %d instructions before)" % (
                                 u_[2], u_[2] + u_[6], u_[4].hex(), done, u_[0], u_[1]), flush=True)
+                while repl_after and done >= repl_after[0][0]:    # --replace-after N:LO:HI:OLD=NEW: every place of OLD in LO..HI made NEW, at the first slice's end from N on
+                    n_, lo_, hi_, oldn_, newn_ = repl_after[0]
+                    mem_ = bytes(e.uc.mem_read(lo_, hi_ - lo_))
+                    k_, pos_ = 0, mem_.find(oldn_)
+                    while pos_ >= 0:
+                        e.wr(lo_ + pos_, newn_)
+                        k_ += 1
+                        pos_ = mem_.find(oldn_, pos_ + 1)
+                    repl_after.pop(0)
+                    print("ctx: --replace-after: %d place(s) of %d byte(s) replaced in 0x%x..0x%x after %d instructions (asked: from %d)" % (k_, len(oldn_), lo_, hi_, done, n_), flush=True)
+                while poke_after and done >= poke_after[0][0]:   # --poke-abs-after N:ADDR=HEX: at the first slice's end from N instructions on
+                    n_, rest_ = poke_after[0]
+                    ad_, hx_ = rest_.split("=", 1)
+                    e.wr(int(ad_, 0), bytes.fromhex(hx_))
+                    poke_after.pop(0)
+                    print("ctx: --poke-abs-after: %d byte(s) written at 0x%x after %d instructions (asked: from %d)" % (len(bytes.fromhex(hx_)), int(ad_, 0), done, n_), flush=True)
                 if e.stopped is not None:
                     break
                 pc_now = e.uc.reg_read(A.UC_ARM64_REG_PC)
