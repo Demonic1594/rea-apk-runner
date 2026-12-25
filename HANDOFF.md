@@ -3782,6 +3782,14 @@ takes a useless 500 ms out of a press: 26 of 26 queues run, a second press durin
   AeonicHubConfigs, FluentSettings, luaprotect, mcp, Moondiety, and more below -- no loaders; Files > Scripts: the folders AI, JJZ and
   "Small Server" (1 KB). The app's Scripts tab searches four sources (ScriptBlox, RobloxScripts, HaxHell, Rscripts) and lists
   "Featured": Infinite Yield, Cobalt, ...
+- **Autoexec works in 82 (the user's test, 07:45 UTC: three .luau files in Files > Autoexec, the game left and joined again).**
+  `onNativeAutoexec()` at 07:45:28.781 (Java: "autoexec: scripts handed to native = 7"; 1 until then), and 4 and 18 ms later the
+  console's state went to ERROR twice -- the engine had run them at once: `autoexec/autojump.luau:10: attempt to index nil with
+  'Character'` and the same for `autowalk.luau` (the scripts handed to the user, 19zzb's end: `Players.LocalPlayer` is nil when an
+  autoexec script runs -- before the player is in the DataModel --; the ESP of the three needed nothing of it and drew at once).
+  **The engine's autoexec path is not the permit's queue**: no "exec:" line, no begin, no plan, no marks -- only the session's
+  authorisation. (My guess to the user that it would be refused was wrong.) For an autoexec script: wait for LocalPlayer
+  (`while not Players.LocalPlayer do task.wait() end`), then for the character.
 - **State at 07:40 UTC:** build 82 on the phone, the app in the baseplate game ON THE AGENT'S DISPLAY with Infinite Yield loaded and
   nothing asked of it (the user closes the app from the screen to end that), the editor holding two tabs: "Untitled.luau" = the 4-second
   script, and "Infinite Yield.luau". /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta); b82 sealed on the public
