@@ -1,7 +1,9 @@
 # Operator notes (agent-facing)
 
 This repo exists because the controlling environment is an Android/PRoot box:
-aarch64, Node v24.22.3 usable, **no working JVM** (HotSpot cannot start), no Docker.
+aarch64, Node v24.22.3 usable, a JVM that starts (`/usr/bin/javac`, `/usr/bin/java`: JDK 17; checked 17 Dec and
+25 Dec 2026 -- the Kawaii build's Java is compiled and its JVM tests run at home in a minute, `HANDOFF.md` 19zzb),
+no Docker.
 Heavy REA work (JADX Android analysis, native engines) must run on GitHub Actions here.
 
 `GH_TOKEN` in the environment is already authenticated (account Demonic1594, scopes
@@ -42,7 +44,8 @@ gh run download -R Demonic1594/rea-apk-runner --name rea-results -D results
   (`HANDOFF.md` section 5: what it does, how it is dispatched, the licence-only builds of 2.0.x).
 - `dex-smali.yml` — one dex file of a vendor APK (`asset`, sealed on `targets`; `dex`; `tag`) disassembled on the runner,
   the smali tree returned sealed as the artifact `smali-<tag>` (2 min). For a NEW vendor build: its tree at home, and the
-  patches of `classes4.dex` (`patch_nokey.py`) are written against it in seconds; the box has no JVM (`HANDOFF.md` 19w).
+  patches of `classes4.dex` (`patch_nokey.py`) are written against it in seconds (`HANDOFF.md` 19w); the Java of the
+  build compiles and its tests run on this box (`HANDOFF.md` 19zzb).
 - `ghidra.yml` — native `.so` via REA's Ghidra provider (`{so}`/`{apk}` placeholders,
   `lib_path` picks the library inside the APK; Ghidra 12.2 pinned by URL+size on Temurin JDK 25, rea-agents 7.2.0: rea-agents@latest
   asked for Ghidra >= 12.2 on 18 Dec and the run failed with "provider is unavailable"; Ghidra 12.2
@@ -97,10 +100,13 @@ Nothing that is not for everyone is in the repository, in its history, or in its
 
 ## Where the work stands
 
-`HANDOFF.md` (root) is the handoff of 15 Dec 2026, brought up to date on 23 Dec: what exists (the 1.9.4 build and
+`HANDOFF.md` (root) is the handoff of 15 Dec 2026, brought up to date on 25 Dec: what exists (the 1.9.4 build and
 its 29 stubs), where every file is (the releases of this repository and of the private one, the phone), the rules the
-user has set, and the path to a new vendor version. Its section 11 is where Kawaii 2.0.1 (the target since 20 Dec)
+user has set, and the path to a new vendor version. Its section 11 is where Kawaii 2.0.1 (the target from 20 Dec)
 stands, its sections 19s-19v the licence of 2.0.x without the vendor's server (a captured sign-in replayed as data;
-the engine at one fixed address, not achieved yet), and its section 19w the vendor's 2.0.2 (23 Dec: ported on its
-Java side, the capture build 33 on the phone, the engine's half open). Read it before
+the engine at one fixed address, not achieved there yet), its section 19w the vendor's 2.0.2 (23 Dec: ported on its
+Java side, the capture build 33 on the phone), and its sections 19za-19zzb the engine of 2.0.2 got round, 23-25 Dec:
+the engine at a fixed address, the sign-in and the script executions replayed from one capture (builds 46 to 82),
+ANY script through the queue (80), and the marks of a queue left to the engine's script thread (81: 31 of 31 presses
+run; 19zzb says what is on the phone and what waits). Read it before
 `engine-analysis/REPORT-vm-of-the-engine.md`.

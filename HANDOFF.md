@@ -3705,3 +3705,63 @@ The battery at 1 %: stopped here by the user ("I'll come back").**
   with big sources (the per-byte pass costs 70-110 K instructions a byte of the PERMIT, not of the script: the script's cost is its
   compile); (3) the renewal after a day of the world's clock (19zy); (4) the friend's phone: 80 + the same files + `android_id.txt`;
   (5) Delta: not touched since 19 Dec.
+
+**19zzb. 25 Dec 2026, 05:50 - 06:50 UTC: where "Authorization binding is unavailable for this script." comes from -- the put-back of the
+queue's marks races the engine's script thread. Build 81 holds the marks until the next script: 31 of 31 presses run (adb back, the
+agent's display). Build 82 takes a useless 500 ms out of a press (built, not on the phone).**
+- **The user's question ("did the errors run the script in the backend, the UI saying otherwise?"): no.** The console showed exactly what
+  the engine reported and nothing more: `hi` 13 times, the refusal 9 times, and 20 presses showed nothing at all. 05:07:08 - 05:07:57
+  (80, the app cold-started twice): 42 execute requests (`onNativeRequest(n, "editor", {"action":"execute"..})`: the JNI trace of
+  minihook.log counts every one; nokey.log logs six of a type and no more), 42 begins, 42 queues ACCEPTED, and 22 reports of the engine
+  into Java, `KawaiiLuaRuntimeBridge.onNativeResult` on thread 27622 (the main thread): 13 x (true, ""), each followed by
+  `onNativeOutput(print, "hi\n")`; 9 x (false, string(53)) -- 53 is the length of the refusal's text. **It is the engine's own text**: no
+  literal of classes4 has it, plain or decoded (`cap201/b80x/findtext.py`: dexdec's --find with every failure swallowed, 765 decoded;
+  the engine's file has nothing in plain), and the engine hands it to Java, which only forwards it to the console (`ui event: type 8, 2, 0`).
+  Not the DUI asking twice: one request, one begin, one queue per press.
+- **The order, by the ms** (`cap201/b80x/mt.py`: the hook's notif lines carry the time of each syscall of the engine's threads;
+  `mtstat.py` counts; `tl.py`, `winlog.py`: the two logs by time; `b80x/nk-0506.txt`, `mh-0506.txt`: the window itself; copies of all of them in the repository: `engine-analysis/execlogs/`,
+  which read the logs at /sdcard/KawaiiDebug or copies given as `KLOGS`). The engine's
+  main thread starts the script about when the queue returns: `clock_gettime` x3 (from engine+0x14cec28) and `getpid` (+0x138e3c4),
+  then 6-12 ms later the print and onNativeResult(true, ""). Counted over the 42 put-backs, the main thread's clock calls in the 15 ms
+  BEFORE `windowExecMarkPutNative`: **ran (13): two in 2, three or more in 11 (one run had ended entirely before it); refused (9): none
+  in 2, one in 5, two in 2, never three; nothing (20): none, in all 20.** (e.g. #3: 08.739-08.741 then the put-back at 08.743 -> ran;
+  #4: 09.572, the put-back 09.573 -> refused at 09.578; #5: the put-back 09.732 with no main-thread call near it -> nothing.)
+  **So the three ranges of the marks (E+0x26f96c8.., E+0x26fab60.., E+0x26fc378..) are the engine's binding of the authorisation to
+  the script, which its script thread reads at the script's start; the put-back of 79 and 80, at the queue's return, erased it under
+  that thread in 29 presses of 42.** A race between that thread and the queue's (28176: the requests' worker), which fast pressing
+  only makes more of. In 79 four slow presses had all won it.
+- **Build 81 = fix97 (run `51739417633`, all checks, the JVM test 74; `Kawaii-2.0.2-session-b81.apk`, 209,530,145 bytes, sha256
+  360f3036e1829f6e7f6c42de81c2d0dc15085ffa41329814dd990852215f637f; the same size as 80 by the repacker's padding): the marks are not
+  put back after an accepted queue.** They stay as the queue wrote them -- the state the vendor's own flow is in after every execution
+  -- until the next script: there `NoKey.execute` (replay mode), BEFORE the begin, waits for the engine's report of the run before -- the
+  UI event of type 8 that `onNativeResult` ends with (2.0.2's `NativeWorkspace.setRuntimeState` -> `KawaiiNativeUi.a(I)`: the console's
+  state, IDLE 0 / EXECUTING 1 / ERROR 2, which patch P23 already hands to `NoKey.uiEvent`; now counted in `execResult`, every one a line
+  "exec: the runtime state of the console went to IDLE (the type 8, code 0), 6 ms after the last queue returned") -- for at most 800 ms
+  (`KawaiiDebug/exec-settle` with a number is that wait in ms; 0 is the put-back of 80), then `windowExecMarkPutNative`: "exec: the marks
+  of the queue before put back -> 7 (waited 13 ms of 800; the engine reported that run)". A script that never reports (an endless loop)
+  is waited for and then left as 80 left it. Nothing changed in the hook.
+- **Build 81 on the phone (installed over 80 at 06:31 UTC; adb over the wireless debugging again at 06:20, port 34809; the agent's
+  display is 6, SurfaceFlinger id 11529215049059785468; `cap201/b81x/drive.py` = fastexec's way with the screenshots taken into a file
+  of /sdcard, `summ.py` / `tl.py` read a run by its taps): one press, 8 at 1.5 s, 12 at 0.12 s, 10 spammed -- 31 requests, 31 queues
+  ACCEPTED, 31 x onNativeResult(true), 31 prints, no refusal, nothing silent; every put-back waited 11-23 ms and saw the engine's
+  report. "engine valid true" at +60..+91 s.** (80 under the same pressing: 13 of 42.)
+- **Seen with it: from the fortieth second of a session every press took 740 ms** -- `execute` finds the sign-in 40 s old, "makes the
+  lease again" (0 ms: `offlineAuthorize` answers "not needed" at once in a session, its interval being SESSION_EVERY_MS) and sleeps
+  500 ms -- so presses faster than that pile up on the engine's request thread and run late, in order (31 began and ran, the last 12 s
+  after the last tap). **Build 82 = fix98 (run `51740721472`, all checks, the JVM test 74; sha256
+  4cf46d0efe8f879b305de071b1e7978dc50717f8dacad67ddb1a3b869a0928d0) adds `&& !session()` to that block**: no lease made again, no sleep;
+  a press should be its settle (about 15 ms) and its queue (about 120 ms). **Not on the phone yet**: at 06:38 UTC the phone went to
+  sleep -- the screen off, Wi-Fi off (the network cellular), 30 % and not charging -- and adb was gone (34809 refuses).
+- **This box's JVM works (06:16 UTC): `javac` and `java` 17 run.** `cap201/b81/kbi-test` is a copy of the kbi tree without smali.orig,
+  out and the gadget; its `java/build5.sh` is build.sh stopped before D8 (steps 1-5: generate, javac, LinkCheck, VerifyLoad), and
+  `java/test/run.sh` runs after it: both at home in a minute with `KAWAII_VERSION=2.0.2`. A Java change is compiled, linked, verified
+  and tested before a build is dispatched.
+- **State at 06:50 UTC:** build 81 on the phone, the app stopped. /sdcard/apks: b79, b80, b81, b82 (and the vendor's 2.0.1, Delta).
+  main == origin/main + this. The editor's document "Untitled.luau" now reads `for i=1,4 do print("tick "..i) task.wait(1) end
+  print("done")` (typed there by adb at 06:37 UTC for the test of a long run; the tab shows it unsaved); three taps on Execute at
+  06:38:16-19 reached nothing (adb was going). The emulator's traces: none made.
+- **Next:** (1) the phone awake, the screen on, Wi-Fi on, on the charger: install 82 (`adb install -r /sdcard/apks/Kawaii-2.0.2-session-b82.apk`
+  or by hand), `cap201/b81x/drive.py --name r2` then `summ.py r2`: every press runs, and a press is 150-250 ms; (2) the long run: the
+  document as it is now (4 s): ticks 1-4 then "done"; a second press 1.5 s into it (`taps.py`): the settle's limit ("did NOT report"),
+  the put-back during the first run -- does that run go on to "done"? Then a hub; (3) the document back to something short; (4) the
+  friend's phone: 82 + the same files + `android_id.txt`; (5) the renewal after a day of the world's clock (19zx); (6) Delta.
