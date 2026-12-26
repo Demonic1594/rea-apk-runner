@@ -240,6 +240,14 @@ def main():
     t.max_calls = o.max_calls
     t.timeout = 3600; t.max_instructions = o.max_instructions; t.quiet = True; t.apk = o.apk; t.libdir = "/nonexistent"; t.trace = None
     t.count_blocks = not (o.no_block_count and o.max_instructions < 2000000000)     # the count is kept when the wall clock moves with it (emu.Emu.time)
+    # The emulator's malloc HEAP sits at a fixed low address (emu.HEAP). The engine is kept at its phone base
+    # (emu.BASE = the capture's base); on 2.1.0 that base is 0x4000000000, exactly where HEAP starts, so the two
+    # overlap. The overlap made map() fail its one big mem_map and fall into a 65536-page fallback that never
+    # finished (the whole run hung in setup) -- and malloc would have handed out addresses inside the engine. If
+    # HEAP overlaps the engine, move it into the free gap just above the engine (16 MiB-aligned); only triggers
+    # when they collide, so the 2.0.x layout (engine elsewhere) is left exactly as it was.
+    if emu.HEAP < emu.BASE + emu.ENGINE_SIZE and emu.HEAP + emu.HEAP_SIZE > emu.BASE:
+        emu.HEAP = (emu.BASE + emu.ENGINE_SIZE + 0xFFFFFF) & ~0xFFFFFF
     e = emu.Emu(t)
     emu.READ_MEM = e.uc.mem_read                        # --tamper N:abs:LO:HI:ADDR reads what a stub copied into our cells
     cnt_sites = 0
