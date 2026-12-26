@@ -67,7 +67,7 @@ jobs:
           echo "Ghidra dir: $HOME/tools/$dir"
           {
             echo "GHIDRA_INSTALL_DIR=$HOME/tools/$dir"
-            echo "REA_GHIDRA_STARTUP_TIMEOUT_MS=900000"
+            echo "REA_GHIDRA_STARTUP_TIMEOUT_MS=3600000"
           } >> "$GITHUB_ENV"
 
       - name: Extract target library from APK
