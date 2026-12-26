@@ -1,9 +1,10 @@
 name: kawaii-build
 
-# Builds the Kawaii instrumented APKs on the runner instead of on the phone (the vendor's 1.9.1 to 2.0.2).
+# Builds the Kawaii instrumented APKs on the runner instead of on the phone (the vendor's 1.9.1 to 2.1.0).
 #
-# A build of 2.0.0, 2.0.1 or 2.0.2 carries the licence only (vendornames.extras): no extras of the interface (its workspace
-# is C++ inside the engine), no keep-alive, no tunnel client. The steps that belong to them are left out there.
+# A build of 2.0.0, 2.0.1, 2.0.2 or 2.1.0 carries the licence only (vendornames.extras): no extras of the interface (its
+# workspace is C++ inside the engine), no tunnel client; 2.0.2 and 2.1.0 do carry the built-in keep-alive (vendornames.keepalive).
+# The steps that belong to the extras are left out of these builds.
 #
 # Inputs come from the "targets" release of this repo:
 #   base.apk                   the original APK of 1.9.1; base_new.apk for 1.9.2
@@ -38,7 +39,7 @@ on:
         required: false
         default: 'debug'
       version:
-        description: 'The vendor version: 1.9.1 (base.apk), 1.9.2 (base_new.apk), 1.9.3 (base_newest.apk), 1.9.4 (base_194.apk), 2.0.0 (base_200.apk), 2.0.1 (base_201.apk) or 2.0.2 (base_202.apk)'
+        description: 'The vendor version: 1.9.1 (base.apk), 1.9.2 (base_new.apk), 1.9.3 (base_newest.apk), 1.9.4 (base_194.apk), 2.0.0 (base_200.apk), 2.0.1 (base_201.apk), 2.0.2 (base_202.apk) or 2.1.0 (base_210.apk)'
         required: false
         default: '1.9.2'
 
@@ -90,7 +91,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           mkdir -p /tmp/dl
-          case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; 1.9.4) ASSET=base_194.apk;; 2.0.0) ASSET=base_200.apk;; 2.0.1) ASSET=base_201.apk;; 2.0.2) ASSET=base_202.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
+          case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; 1.9.4) ASSET=base_194.apk;; 2.0.0) ASSET=base_200.apk;; 2.0.1) ASSET=base_201.apk;; 2.0.2) ASSET=base_202.apk;; 2.1.0) ASSET=base_210.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
           assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
@@ -141,7 +142,7 @@ jobs:
             ./mini/build.sh "$NDK" mini/minihook.so
             echo "######## 0a. the capture's code against real files: x86-64, then aarch64 under qemu (a hooked native really called)"
             rm -rf /tmp/captest && mkdir -p /tmp/captest/lib
-            case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.3) BASEAPK=base_newest.apk;; 1.9.4) BASEAPK=base_194.apk;; 2.0.0) BASEAPK=base_200.apk;; 2.0.1) BASEAPK=base_201.apk;; 2.0.2) BASEAPK=base_202.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac
+            case "$VERSION" in 1.9.1) BASEAPK=base.apk;; 1.9.2) BASEAPK=base_new.apk;; 1.9.3) BASEAPK=base_newest.apk;; 1.9.4) BASEAPK=base_194.apk;; 2.0.0) BASEAPK=base_200.apk;; 2.0.1) BASEAPK=base_201.apk;; 2.0.2) BASEAPK=base_202.apk;; 2.1.0) BASEAPK=base_210.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac
             python3 -c "import zipfile,sys; open('/tmp/captest/lib/libzstd-jni-1.5.7-6.so','wb').write(zipfile.ZipFile('/storage/emulated/0/apks/'+sys.argv[1]).read('lib/arm64-v8a/libzstd-jni-1.5.7-6.so'))" "$BASEAPK"
             cc -O1 -o /tmp/captest/captest-x86 mini/test/capture_test.c || exit 1
             /tmp/captest/captest-x86 /tmp/captest/lib/libzstd-jni-1.5.7-6.so mini/test/maps-phone.txt /tmp/captest/out-x86 || { echo "the capture's code fails its test on x86-64"; exit 1; }
@@ -190,7 +191,7 @@ jobs:
           case "$VERSION" in
             1.9.[4-9]|1.[1-9][0-9].*|[2-9].*)
               echo "######## 2b. Roblox's dex of this vendor build: the start-up no longer kills the process when the engine says no"
-              case "$VERSION" in 1.9.1) BASE2=base.apk;; 1.9.2) BASE2=base_new.apk;; 1.9.3) BASE2=base_newest.apk;; 1.9.4) BASE2=base_194.apk;; 2.0.0) BASE2=base_200.apk;; 2.0.1) BASE2=base_201.apk;; 2.0.2) BASE2=base_202.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac
+              case "$VERSION" in 1.9.1) BASE2=base.apk;; 1.9.2) BASE2=base_new.apk;; 1.9.3) BASE2=base_newest.apk;; 1.9.4) BASE2=base_194.apk;; 2.0.0) BASE2=base_200.apk;; 2.0.1) BASE2=base_201.apk;; 2.0.2) BASE2=base_202.apk;; 2.1.0) BASE2=base_210.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac
               RD=classes2.dex; case "$VERSION" in 2.0.*|2.1.*) RD=classes.dex;; esac
               rm -rf c2 c2.orig c2.check && mkdir -p c2
               python3 -c "import zipfile,sys; open('/tmp/dl/roblox.dex','wb').write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))" "/storage/emulated/0/apks/$BASE2" "$RD"
@@ -207,7 +208,7 @@ jobs:
               # (NativeQuoteInterface, zstd's Native$2): the same load sites go through NoKey.loadEngine (patch_roblox_dex.py
               # loads-only; HANDOFF 19v). Only the invoke's target changes: no hand-written method, so no lint of its own.
               case "$VERSION" in
-                2.0.1|2.0.2)
+                2.0.1|2.0.2|2.1.0)
                   echo "######## 2c. Roblox's second dex of this vendor build: the engine's load sites go through NoKey.loadEngine"
                   RD=classes2.dex
                   rm -rf c3 c3.orig c3.check && mkdir -p c3
@@ -219,7 +220,7 @@ jobs:
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" AssembleDex c3 "out/${RD%.dex}.patched.dex" 27 > out/assemble3.log 2>&1 || { tail -n 20 out/assemble3.log; exit 1; }
                   "$J/java" -Xmx1500m -cp "$TOOLS/apktool.jar:$TOOLS" BaksmaliDex "out/${RD%.dex}.patched.dex" c3.check > out/baksmali3-check.log 2>&1 || { tail -n 20 out/baksmali3-check.log; exit 1; }
                   "$PY" roundtrip.py c3.orig c3 c3.check
-                  case "$VERSION" in 2.0.2) "$PY" dalvik_lint.py "out/${RD%.dex}.patched.dex" roblox ;; esac     # a method written by hand in this dex from build 83
+                  case "$VERSION" in 2.0.2|2.1.0) "$PY" dalvik_lint.py "out/${RD%.dex}.patched.dex" roblox ;; esac     # a method written by hand in this dex from build 83 (2.1.0: classes2.dex is byte-identical to 2.0.2's)
                   ls -la "out/${RD%.dex}.patched.dex" | awk '{print $5, $9}'
                   ;;
               esac
