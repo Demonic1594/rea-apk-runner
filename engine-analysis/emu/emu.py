@@ -161,6 +161,25 @@ PROFILE = {
         "data": ((0x24b0000, 0x270f000), (0x8090000, 0x82f5000)),
         "seg": (0x2564000, 0x270e000),
     },
+    # 2.1.0 (26 Dec 2026): read from the file's dynamic section and program headers (SYMTAB/STRTAB/GNU_HASH off its
+    # intact PT_DYNAMIC - the section headers are stripped, so nm/readelf --dyn-syms see nothing), and from the
+    # capture of pid 24870 (/sdcard/KawaiiDebug/capture-out/engine-24870/maps.txt): the cave is the one rwxp page
+    # pair in the whole file, engine+0x2766000..0x2768000 (every other mapping is r-xp, r--p or rw-p); the VM's
+    # code is that whole anonymous r-xp run, engine+0x2766000 to the ---p gap at engine+0x4739000, 0x3000 bytes
+    # before the file-backed blob resumes at engine+0x473c000. (The capstone decode-ratio scan of a live dump tried
+    # earlier for this boundary gave two other, wrong candidates - a dense ISA makes "looks like real AArch64" an
+    # unreliable signal; the permission map from an actual capture is what the 2.0.2 entry above already used.)
+    "2.1.0": {
+        "size": 0x8364000, "natives": {
+            "bootstrap": 0x139659c, "install": 0x138b9cc, "installcrashguard": 0x138b2e4, "valid": 0x1394600,
+            "suspend": 0x1395480, "revoke": 0x1395ec4, "unload": 0x1396344, "begin": 0x138cf10, "queue": 0x138df28,
+            "authorize": 0x139194c, "beginauthorization": 0x138f9c4,
+        },
+        "rela": [(0x8361084, 0x228), (0x83612ac, 0x2088)], "symtab": 0x8101800, "strtab": 0x8105ee0,
+        "hooked_image": False, "javavm": None, "memcpy": None,
+        "vmcode": (0x2766000, 0x4739000), "code": (0x8000, 0x4739000),
+        "data": ((0x2595000, 0x273e000), (0x8100000, 0x8364000)),
+    },
 }
 P = PROFILE["1.9.1"]
 SEG = (0x2550000, 0x26fb000)                 # the segment of a session: P["seg"] once a profile is chosen (the engines before 2.0.1 have none)

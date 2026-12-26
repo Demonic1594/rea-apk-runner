@@ -64,7 +64,7 @@ MEET = 4                       # instructions in a row by which two paths are kn
 SYNC = 12                      # find_select: instructions in a row that must be the same where two parted paths meet again
 MIN_RUN = 48                   # ... and the number of lines the two runs then keep to the same instructions
 CAVE0 = 0x2459100              # the zeroed cave at the start of the protected segment (the stubs live there): 1.9.2 .. 1.9.4
-CAVE = {"2.0.1": 0x26fd100}    # where it is in the builds whose protected segment lies elsewhere (emu.py: PROFILE, vmcode)
+CAVE = {"2.0.1": 0x26fd100, "2.1.0": 0x2766100}    # where it is in the builds whose protected segment lies elsewhere (emu.py: PROFILE, vmcode)
 
 
 def cave_of(version):
@@ -83,9 +83,9 @@ NATIVES = {
     "2.0.1": {"bootstrap": 0x13896b4, "install": 0x1380eec, "valid": 0x1388b9c, "begin": 0x138225c, "queue": 0x1382a24,
               "authorize": 0x1386adc, "beginauthorization": 0x13842a0},
     # read from the file's own dynamic section (SYMTAB/STRTAB/GNU_HASH off its intact PT_DYNAMIC program header,
-    # the section headers are stripped): 26 Dec 2026, libzstd-jni-1.5.7-6.so of base_210.apk. CAVE for 2.1.0 is not
-    # known yet - its protected segment's start needs a live capture's rw-/r-x map (as 2.0.2's was found), not a
-    # content guess (a capstone decode-ratio scan of a live dump gave two conflicting candidates and is not trusted).
+    # the section headers are stripped): 26 Dec 2026, libzstd-jni-1.5.7-6.so of base_210.apk. CAVE (above) is from
+    # the capture of pid 24870: the one rwxp mapping in the whole engine, engine+0x2766000..0x2768000 (emu.py:
+    # PROFILE["2.1.0"]["vmcode"]).
     "2.1.0": {"bootstrap": 0x139659c, "install": 0x138b9cc, "valid": 0x1394600, "begin": 0x138cf10, "queue": 0x138df28,
               "authorize": 0x139194c, "beginauthorization": 0x138f9c4},
 }
