@@ -82,6 +82,12 @@ NATIVES = {
               "authorize": 0x1232adc, "beginauthorization": 0x1231a24},
     "2.0.1": {"bootstrap": 0x13896b4, "install": 0x1380eec, "valid": 0x1388b9c, "begin": 0x138225c, "queue": 0x1382a24,
               "authorize": 0x1386adc, "beginauthorization": 0x13842a0},
+    # read from the file's own dynamic section (SYMTAB/STRTAB/GNU_HASH off its intact PT_DYNAMIC program header,
+    # the section headers are stripped): 26 Dec 2026, libzstd-jni-1.5.7-6.so of base_210.apk. CAVE for 2.1.0 is not
+    # known yet - its protected segment's start needs a live capture's rw-/r-x map (as 2.0.2's was found), not a
+    # content guess (a capstone decode-ratio scan of a live dump gave two conflicting candidates and is not trusted).
+    "2.1.0": {"bootstrap": 0x139659c, "install": 0x138b9cc, "valid": 0x1394600, "begin": 0x138cf10, "queue": 0x138df28,
+              "authorize": 0x139194c, "beginauthorization": 0x138f9c4},
 }
 CHAIN_SPEC = {               # what a chain does to the genuine run
     "sig-authorize": {"native": "authorize", "tamper": "2:0:0", "what": "the signature of the lease (nativeAuthorize)"},
