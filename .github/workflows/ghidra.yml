@@ -77,7 +77,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          set -x
           mkdir -p work out
           python3 -m pip install --quiet cryptography
           source tools/assets.sh

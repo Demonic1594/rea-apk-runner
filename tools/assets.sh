@@ -16,7 +16,7 @@ assets_by_id() {      # the same through the list of releases: the listing by ta
 
 assets() {
   local dest=$1 n; shift
-  local repo="${GITHUB_REPOSITORY:-Demonic1594/rea-apk-runner}" url try stem
+  local repo="${GITHUB_REPOSITORY:-Demonic1594/rea-apk-runner}" url try stem listing
   mkdir -p "$dest"
   for n in "$@"; do
     # The asset's API address by its name, then the bytes. Two listings and a patience of two minutes: on 21 Dec 2026
@@ -26,13 +26,17 @@ assets() {
     # inputs_asset is the whole file name, kawaii-build-inputs-fixNN.tar.gz - the lookups below say so at once.)
     url=""
     for try in 1 2 3 4 5 6 7 8 9; do
-      url=$( { assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>"$dest/.assets.err" | awk -v n="$n.enc" '$1 == n { print $2; exit }')
+      # The whole listing into a variable first, then filtered: piping straight into `awk { exit }` races the
+      # still-writing `gh api --paginate` of assets_by_tag/assets_by_id against awk's early exit, which can
+      # SIGPIPE it (26 Dec 2026, ghidra.yml against a 53-asset release: exit 141, no output at all).
+      listing=$( { assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>"$dest/.assets.err" )
+      url=$(printf '%s\n' "$listing" | awk -v n="$n.enc" '$1 == n { print $2; exit }')
       if [ -n "$url" ]; then break; fi
       if [ "$try" = 1 ]; then
         stem="${n%%.*}"
         echo "assets: the listings of $repo/releases do not give the address of $n.enc (gh $(gh --version | head -n 1)); the assets whose name contains \"$stem\":"
-        { assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>/dev/null | awk -v s="$stem" 'index($1, s) { print "        " $1 }' | sort -u | head -n 8
-        echo "        ($({ assets_by_tag "$repo" targets; assets_by_id "$repo" targets; } 2>/dev/null | cut -d" " -f1 | sort -u | wc -l) assets on the release in all; what the API answered when a listing failed, if it did:)"
+        printf '%s\n' "$listing" | awk -v s="$stem" 'index($1, s) { print "        " $1 }' | sort -u | head -n 8
+        echo "        ($(printf '%s\n' "$listing" | cut -d" " -f1 | sort -u | wc -l) assets on the release in all; what the API answered when a listing failed, if it did:)"
         head -c 400 "$dest/.assets.err"; echo
       fi
       [ "$try" = 9 ] || { echo "assets: $n.enc is not there yet (look $try of 9) - waiting 15 s"; sleep 15; }
