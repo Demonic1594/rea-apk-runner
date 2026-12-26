@@ -6,7 +6,10 @@
 //
 // Run with analyzeHeadless ... -noanalysis -postScript TargetedDecompile.java
 //   <outputPath> <name1>=<0xOFFSET> [<name2>=<0xOFFSET> ...]
-// Offsets are relative to the program's image base.
+// Offsets are relative to the start of the program's loaded memory (the
+// address given to -loader-baseAddr for a raw binary) - NOT getImageBase(),
+// which is a separate relocation-base concept that stays 0 for a raw binary
+// even when -loader-baseAddr placed the actual memory block elsewhere.
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
@@ -23,11 +26,11 @@ public class TargetedDecompile extends GhidraScript {
             return;
         }
         String outputPath = a[0];
-        Address base = currentProgram.getImageBase();
+        Address base = currentProgram.getMemory().getMinAddress();
         DecompInterface decomp = new DecompInterface();
         decomp.openProgram(currentProgram);
         StringBuilder out = new StringBuilder();
-        out.append("image base = ").append(base).append("\n\n");
+        out.append("memory base = ").append(base).append(" (image base = ").append(currentProgram.getImageBase()).append(")\n\n");
         for (int i = 1; i < a.length; i++) {
             String[] kv = a[i].split("=", 2);
             if (kv.length != 2) {
