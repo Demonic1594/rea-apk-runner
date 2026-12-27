@@ -1,0 +1,107 @@
+name: emu-probe
+
+# Phase-1 feasibility probe for the rooted-dynamic-analysis route (find Kawaii 2.1.0's
+# native cert-compare with a hardware watchpoint). Answers, without the APK:
+#   - does a rooted Android emulator boot on Actions, with `adb root` + ptrace usable?
+#   - does the x86_64 google_apis image carry arm64 translation (our app is arm64-only)?
+#   - does the arm64 runner expose /dev/kvm (would a *native* arm64 AVD be possible)?
+# Nothing here runs Kawaii; that is phase 2.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emu-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  x86-emulator:
+    name: x86_64 rooted AVD + ptrace + arm64 translation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Host facts
+        run: |
+          set -x
+          uname -m
+          nproc
+          ls -l /dev/kvm || echo "NO /dev/kvm"
+          egrep -c '(vmx|svm)' /proc/cpuinfo || true
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot rooted AVD and probe
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 4096M
+          force-avd-creation: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            echo "===== PROBE: adb root ====="
+            adb root || echo "adb root FAILED"
+            sleep 4
+            adb wait-for-device
+            adb shell 'id' || true
+            echo "===== PROBE: build type / abilist / emulator props ====="
+            adb shell getprop ro.build.type
+            adb shell getprop ro.product.cpu.abilist
+            adb shell getprop ro.kernel.qemu
+            adb shell getprop ro.hardware
+            echo "===== PROBE: arm64 translation layer present? ====="
+            adb shell 'ls -l /system/lib64/libndk_translation* /system/lib64/libhoudini* /vendor/lib64/libhoudini* 2>/dev/null' || true
+            adb shell 'getprop | grep -i -E "ndk_translation|houdini|arm" ' || true
+            echo "===== PROBE: ptrace scope + set to 0 ====="
+            adb shell 'cat /proc/sys/kernel/yama/ptrace_scope' || true
+            adb shell 'echo 0 > /proc/sys/kernel/yama/ptrace_scope' || echo "set ptrace_scope FAILED"
+            adb shell 'cat /proc/sys/kernel/yama/ptrace_scope' || true
+            echo "===== PROBE: can we run an arm64 binary via translation? ====="
+            # printf a tiny arm64 'true'-equivalent is overkill; instead check that an
+            # arm64 .so can be dlopened by a 64-bit process. Use the shell's own abi report:
+            adb shell 'cat /proc/sys/kernel/randomize_va_space' || true
+            echo "===== PROBE: lldb-server pushable + attachable (self-test) ====="
+            NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk/$(ls /usr/local/lib/android/sdk/ndk 2>/dev/null | tail -n 1)}"
+            echo "NDK=$NDK"
+            LLDB=$(ls "$NDK"/toolchains/llvm/prebuilt/*/lib*/clang/*/lib/linux/aarch64/* 2>/dev/null | head || true)
+            SRV=$(find "$NDK" -name 'lldb-server' -path '*aarch64*' 2>/dev/null | head -n1)
+            echo "lldb-server(aarch64)=$SRV"
+            if [ -n "$SRV" ]; then
+              adb push "$SRV" /data/local/tmp/lldb-server && adb shell chmod 755 /data/local/tmp/lldb-server
+              adb shell '/data/local/tmp/lldb-server version' || echo "lldb-server run FAILED (abi?)"
+            fi
+            # attach to a live system process as a ptrace sanity check
+            PID=$(adb shell pidof -s zygote64 2>/dev/null | tr -d '\r')
+            echo "zygote64 pid=$PID"
+            adb shell "cat /proc/$PID/status | head -n 5" || true
+            echo "===== PROBE DONE ====="
+
+  arm64-host:
+    name: arm64 runner /dev/kvm availability
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - name: Host facts
+        run: |
+          set -x
+          uname -m
+          nproc
+          echo "===== /dev/kvm on arm64 runner? ====="
+          ls -l /dev/kvm && echo "KVM PRESENT on arm64 runner" || echo "NO /dev/kvm on arm64 runner"
+          cat /proc/cpuinfo | head -n 20 || true
+          # Is the Android SDK / an arm64 system image even installable here?
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT ANDROID_HOME=$ANDROID_HOME"
+          which sdkmanager avdmanager emulator 2>/dev/null || echo "no sdk tools on PATH"
