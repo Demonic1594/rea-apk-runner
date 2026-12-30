@@ -46,6 +46,10 @@ on:
         description: 'Override the vendor base APK asset for this VERSION (e.g. base_farmer.apk for the Kawaii Farmer edition of 2.1.2); blank uses the version default. Build logic still follows VERSION.'
         required: false
         default: ''
+      edition:
+        description: 'Which edition to patch: normal | farmer. farmer handles the Farmer fork''s restructured start-up. Blank = normal.'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -135,6 +139,7 @@ jobs:
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           VERSION: ${{ inputs.version }}
           BASE_ASSET: ${{ inputs.base_asset }}
+          EDITION: ${{ inputs.edition }}
         run: |
           cd /workspace/rea-apk-runner/work/kawaii-nokey
           export KAWAII_VERSION="$VERSION"
@@ -244,6 +249,14 @@ jobs:
               esac
               ;;
           esac
+          # resolve this build's obfuscated vendor class names by shape (robust to re-obfuscation and the Farmer fork);
+          # non-fatal -- on any failure the patch falls back to vendornames' static per-version tables
+          export KAWAII_EDITION="${EDITION:-normal}"
+          if "$PY" resolve_vendor.py /tmp/dl/classes4.dex out/vendor-map.json "$KAWAII_EDITION"; then
+            export KAWAII_VENDOR_MAP="$PWD/out/vendor-map.json"
+          else
+            echo "resolve_vendor failed; falling back to the static name tables"
+          fi
           for set in $PATCH_SETS; do
             case "$set" in
               nokey) unset KAWAII_SIGNEDIN ;;
