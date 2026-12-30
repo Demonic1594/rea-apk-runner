@@ -97,10 +97,17 @@ jobs:
         run: |
           mkdir -p /tmp/dl
           case "$VERSION" in 1.9.1) ASSET=base.apk;; 1.9.2) ASSET=base_new.apk;; 1.9.3) ASSET=base_newest.apk;; 1.9.4) ASSET=base_194.apk;; 2.0.0) ASSET=base_200.apk;; 2.0.1) ASSET=base_201.apk;; 2.0.2) ASSET=base_202.apk;; 2.1.0) ASSET=base_210.apk;; 2.1.2) ASSET=base_212.apk;; *) echo "unknown vendor version: $VERSION"; exit 1;; esac   # the vendor's APK of that version, sealed in the targets
+          DEFAULT_ASSET="$ASSET"                        # the version's canonical base APK (step 0a's capture self-test runs on its engine)
           [ -n "$BASE_ASSET" ] && ASSET="$BASE_ASSET"   # a base-APK override (e.g. the farmer edition): the build still follows VERSION
           python3 -m pip install --quiet cryptography
           source tools/assets.sh
-          assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
+          if [ "$ASSET" = "$DEFAULT_ASSET" ]; then
+            assets /tmp/dl "$ASSET" "$INPUTS" apkpatch.tar.gz
+          else                                          # an override: fetch the canonical base too, for the harness self-test
+            assets /tmp/dl "$ASSET" "$DEFAULT_ASSET" "$INPUTS" apkpatch.tar.gz
+            mv "/tmp/dl/$DEFAULT_ASSET" "/storage/emulated/0/apks/$DEFAULT_ASSET"
+            sha256sum "/storage/emulated/0/apks/$DEFAULT_ASSET"
+          fi
           mv "/tmp/dl/$ASSET" "/storage/emulated/0/apks/$ASSET"
           sha256sum "/storage/emulated/0/apks/$ASSET"
           tar xzf /tmp/dl/apkpatch.tar.gz -C /workspace/apkpatch
